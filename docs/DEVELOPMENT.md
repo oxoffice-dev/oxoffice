@@ -172,7 +172,7 @@ by type.
 cargo check -p <crate> --all-targets
 cargo test -p <crate>                     # one crate
 cargo test -p <crate> --test <binary>     # one integration binary, `<module>::` after it for one module
-cargo nextest run --profile smoke ...     # what macOS and Windows run on a pull request (CI uses cargo-nextest)
+cargo nextest run --profile system ...    # the system tests, what macOS and Windows run on a pull request (CI uses cargo-nextest)
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --workspace --all-targets --all-features --profile scaling -- -D warnings   # without debug assertions, as lint does
 cargo fmt --all

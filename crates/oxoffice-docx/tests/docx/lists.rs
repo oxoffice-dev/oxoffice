@@ -1252,50 +1252,6 @@ fn exports_keep_a_list_open_around_its_unmarked_sub_paragraphs() {
     assert_eq!(markers(&reread), ["1.", "", "2.", "", "3."]);
 }
 
-#[test]
-fn exports_keep_counting_a_clause_whose_body_text_follows_its_sub_items() {
-    // A clause, its sub-item (a), then body text of the clause on a `none`
-    // level shallower than the sub-item, then the next clause.
-    let (mut doc, id) = single_list(&[
-        ListLevel::decimal(),
-        ListLevel::new(ListNumberFormat::None),
-        ListLevel::new(ListNumberFormat::LowerLetter).level_text("%3."),
-    ]);
-    add_items(&mut doc, id, &[0, 2, 1, 0]);
-    assert_eq!(markers(&doc), ["1.", "a.", "", "2."]);
-
-    let markdown = doc.to_markdown();
-    assert!(
-        !markdown.lines().any(|line| line == "item 3"),
-        "the body text stays in the list:\n{markdown}"
-    );
-    let html = doc.to_html_fragment();
-    // One outer list from the first clause to the second.
-    let outer = html.find("<ol>").unwrap();
-    let second = html.find("item 4").unwrap();
-    assert!(
-        !html[outer..second].contains("</ol>\n<p>item 3</p>\n<ol>"),
-        "the outer list does not close around the body text: {html}"
-    );
-    assert_eq!(
-        html.matches("</ol>").count(),
-        html.matches("<ol").count(),
-        "{html}"
-    );
-    // The body text sits in the clause's item, after its sub-list, so an
-    // HTML reader keeps it.
-    assert!(
-        html.contains("<li>item 2</li>\n</ol>\n<p>item 3</p></li>"),
-        "{html}"
-    );
-    let reread = Document::from_html(&doc.to_html()).unwrap().document;
-    assert_eq!(texts(&reread), ["item 1", "item 2", "item 3", "item 4"]);
-    assert!(
-        html[..second].rfind("<ol>").unwrap() < html.find("item 3").unwrap(),
-        "no list opens again before the second clause: {html}"
-    );
-}
-
 /// The document after `edit` changed the XML of one of its parts, saved and
 /// reopened: markup Word writes that the facade does not.
 fn with_part(doc: &mut Document, part: &str, edit: impl Fn(String) -> String) -> Document {
@@ -1659,4 +1615,52 @@ fn a_level_text_the_file_holds_as_a_reference_xml_cannot_carry_still_lets_number
     let doc = Document::from_bytes(&doc.to_bytes().expect("the document saves")).unwrap();
     let saved = doc.part_xml("word/numbering.xml").unwrap();
     assert!(saved.contains(r#"w:val="%1:""#), "{saved}");
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn exports_keep_counting_a_clause_whose_body_text_follows_its_sub_items() {
+        // A clause, its sub-item (a), then body text of the clause on a `none`
+        // level shallower than the sub-item, then the next clause.
+        let (mut doc, id) = single_list(&[
+            ListLevel::decimal(),
+            ListLevel::new(ListNumberFormat::None),
+            ListLevel::new(ListNumberFormat::LowerLetter).level_text("%3."),
+        ]);
+        add_items(&mut doc, id, &[0, 2, 1, 0]);
+        assert_eq!(markers(&doc), ["1.", "a.", "", "2."]);
+
+        let markdown = doc.to_markdown();
+        assert!(
+            !markdown.lines().any(|line| line == "item 3"),
+            "the body text stays in the list:\n{markdown}"
+        );
+        let html = doc.to_html_fragment();
+        // One outer list from the first clause to the second.
+        let outer = html.find("<ol>").unwrap();
+        let second = html.find("item 4").unwrap();
+        assert!(
+            !html[outer..second].contains("</ol>\n<p>item 3</p>\n<ol>"),
+            "the outer list does not close around the body text: {html}"
+        );
+        assert_eq!(
+            html.matches("</ol>").count(),
+            html.matches("<ol").count(),
+            "{html}"
+        );
+        // The body text sits in the clause's item, after its sub-list, so an
+        // HTML reader keeps it.
+        assert!(
+            html.contains("<li>item 2</li>\n</ol>\n<p>item 3</p></li>"),
+            "{html}"
+        );
+        let reread = Document::from_html(&doc.to_html()).unwrap().document;
+        assert_eq!(texts(&reread), ["item 1", "item 2", "item 3", "item 4"]);
+        assert!(
+            html[..second].rfind("<ol>").unwrap() < html.find("item 3").unwrap(),
+            "no list opens again before the second clause: {html}"
+        );
+    }
 }

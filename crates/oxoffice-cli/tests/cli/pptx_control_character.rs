@@ -52,25 +52,29 @@ fn oxoffice(args: &[&str], deck: &Deck) -> Output {
         .expect("oxoffice runs")
 }
 
-#[test]
-fn a_part_holding_a_control_character_is_refused_with_where_it_is() {
-    let deck = Deck::new();
+mod system {
+    use super::*;
 
-    let text = oxoffice(&["pptx", "text"], &deck);
-    assert_eq!(text.status.code(), Some(1));
-    let error = String::from_utf8_lossy(&text.stderr);
-    assert!(
-        error.contains("/ppt/slides/slide1.xml holds U+0001 at line 2, column ")
-            && error.contains("remove the character from the part"),
-        "{error}"
-    );
+    #[test]
+    fn a_part_holding_a_control_character_is_refused_with_where_it_is() {
+        let deck = Deck::new();
 
-    let validate = oxoffice(&["pptx", "validate"], &deck);
-    assert_eq!(validate.status.code(), Some(1));
-    let report = String::from_utf8_lossy(&validate.stderr);
-    assert!(
-        report.contains("/ppt/slides/slide1.xml /: holds U+0001 at line 2, column ")
-            && report.contains("PowerPoint cannot read that part either"),
-        "{report}"
-    );
+        let text = oxoffice(&["pptx", "text"], &deck);
+        assert_eq!(text.status.code(), Some(1));
+        let error = String::from_utf8_lossy(&text.stderr);
+        assert!(
+            error.contains("/ppt/slides/slide1.xml holds U+0001 at line 2, column ")
+                && error.contains("remove the character from the part"),
+            "{error}"
+        );
+
+        let validate = oxoffice(&["pptx", "validate"], &deck);
+        assert_eq!(validate.status.code(), Some(1));
+        let report = String::from_utf8_lossy(&validate.stderr);
+        assert!(
+            report.contains("/ppt/slides/slide1.xml /: holds U+0001 at line 2, column ")
+                && report.contains("PowerPoint cannot read that part either"),
+            "{report}"
+        );
+    }
 }

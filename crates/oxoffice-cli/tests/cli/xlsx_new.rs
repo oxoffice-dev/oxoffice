@@ -55,68 +55,6 @@ fn sheets(workbook: &Path) -> Vec<String> {
 }
 
 #[test]
-fn new_makes_the_same_workbook_every_time_and_replaces_nothing_unless_asked() {
-    let dir = scratch("new");
-    let path = |name: &str| dir.join(name);
-    let run = |args: &[&str], name: &str| {
-        let output = path(name);
-        let mut all = vec!["new"];
-        all.extend_from_slice(args);
-        all.extend(["-o", output.to_str().unwrap()]);
-        oxoffice(&all)
-    };
-    assert!(run(&[], "a.xlsx").status.success());
-    assert!(run(&[], "b.xlsx").status.success());
-    assert_eq!(
-        fs::read(path("a.xlsx")).unwrap(),
-        fs::read(path("b.xlsx")).unwrap()
-    );
-    assert_eq!(sheets(&path("a.xlsx")), ["Sheet1"]);
-
-    assert!(
-        run(&["--sheet", "Data", "--sheet", "Summary"], "named.xlsx")
-            .status
-            .success()
-    );
-    assert_eq!(sheets(&path("named.xlsx")), ["Data", "Summary"]);
-
-    // A file is not replaced unless asked, and what is there stays.
-    let before = fs::read(path("named.xlsx")).unwrap();
-    let output = run(&[], "named.xlsx");
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        stderr(&output).contains("output already exists"),
-        "{}",
-        stderr(&output)
-    );
-    assert_eq!(fs::read(path("named.xlsx")).unwrap(), before);
-    assert!(run(&["--force"], "named.xlsx").status.success());
-    assert_eq!(sheets(&path("named.xlsx")), ["Sheet1"]);
-
-    // A refused name writes nothing.
-    let output = run(&["--sheet", "A", "--sheet", "a"], "refused.xlsx");
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        stderr(&output).contains("exists already"),
-        "{}",
-        stderr(&output)
-    );
-    assert!(!path("refused.xlsx").exists());
-
-    // An extension that names another format writes nothing and says which to use.
-    let output = run(&[], "report.xls");
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        stderr(&output).contains("save it as a .xlsx workbook"),
-        "{}",
-        stderr(&output)
-    );
-    assert!(!path("report.xls").exists());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn edit_applies_its_map_in_order_and_all_or_nothing() {
     let dir = scratch("edit");
     let path = |name: &str| dir.join(name);
@@ -264,236 +202,6 @@ fn cells(workbook: &Path, range: &str) -> Vec<Value> {
 }
 
 #[test]
-fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
-    let dir = scratch("set");
-    let path = |name: &str| dir.join(name);
-    let source = path("source.xlsx");
-    assert!(
-        oxoffice(&[
-            "new",
-            "--sheet",
-            "Data",
-            "--sheet",
-            "Q1 data",
-            "-o",
-            source.to_str().unwrap()
-        ])
-        .status
-        .success()
-    );
-    let run = |args: &[&str], input: &Path, name: &str| {
-        let output = path(name);
-        // The options before the positional arguments, as a shell user may
-        // write them.
-        let mut all = vec![args[0], input.to_str().unwrap()];
-        all.extend(["-o", output.to_str().unwrap(), "--force"]);
-        all.extend_from_slice(&args[1..]);
-        let result = oxoffice(&all);
-        assert!(result.status.success(), "{args:?}: {}", stderr(&result));
-        output
-    };
-    // VALUE read as a CSV field, or as text, or a formula; a sheet prefix.
-    let mut current = source.clone();
-    for (index, args) in [
-        &["set", "A1", "007"][..],
-        &["set", "A2", "1.5"],
-        &["set", "A3", "TRUE", "--text"],
-        &["set", "A4", "2026-01-05"],
-        &["set", "A5", "=SUM(A2:A2)*2", "--formula"],
-        &["set", "'Q1 data'!B2", "x"],
-        &["set", "B1", "--formula", "--spill", "SORT(A1:A3)"],
-        &[
-            "set",
-            "H1",
-            "SORT(A1:A3)",
-            "--formula",
-            "--spill-range",
-            "H1:H3",
-        ],
-        &["set", "A6", "-5"],
-        &["set", "--sheet", "Q1 data", "B5", "-7"],
-        &["set", "A7", "--formula", "--", "-A2*2"],
-    ]
-    .iter()
-    .enumerate()
-    {
-        current = run(args, &current, &format!("step{index}.xlsx"));
-    }
-    let read = cells(&current, "A1:B5");
-    let field = |cell: &Value, key: &str| cell[key].clone();
-    let by_ref = |reference: &str| {
-        read.iter()
-            .find(|cell| cell["ref"] == reference)
-            .unwrap_or_else(|| panic!("{reference} in {read:?}"))
-            .clone()
-    };
-    assert_eq!(field(&by_ref("A1"), "value"), json!("007"));
-    assert_eq!(field(&by_ref("A2"), "value"), json!(1.5));
-    assert_eq!(field(&by_ref("A3"), "value"), json!("TRUE"));
-    assert_eq!(field(&by_ref("A4"), "text"), json!("2026-01-05"));
-    assert_eq!(field(&by_ref("A5"), "formula"), json!("SUM(A2:A2)*2"));
-    assert_eq!(field(&by_ref("B1"), "formula_kind"), json!("array"));
-    assert_eq!(field(&by_ref("B1"), "array_range"), json!("B1:B3"));
-    let negative = cells(&current, "A6:A7");
-    assert_eq!(negative[0]["value"], json!(-5.0));
-    assert_eq!(negative[1]["formula"], json!("-A2*2"));
-    let spilled = cells(&current, "H1");
-    assert_eq!(spilled[0]["array_range"], json!("H1:H3"));
-    let other = cells(&current, "'Q1 data'!B2:B5");
-    assert_eq!(other[0]["value"], json!("x"));
-    assert_eq!(other[1]["value"], json!(-7.0));
-
-    // A refused formula writes nothing.
-    let output = oxoffice(&[
-        "set",
-        current.to_str().unwrap(),
-        "C1",
-        "IF(A2>0;1;0)",
-        "--formula",
-        "-o",
-        path("refused.xlsx").to_str().unwrap(),
-    ]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        stderr(&output).contains("write `,` between arguments"),
-        "{}",
-        stderr(&output)
-    );
-    assert!(!path("refused.xlsx").exists());
-    // Past the 200 custom number formats every Excel keeps (the date of A4
-    // took one), an edit map is refused whole.
-    let formats: Vec<String> = (0..200)
-        .map(|n| format!(r#"{{"range": "A1", "number_format": "0.0\" u{n}\""}}"#))
-        .collect();
-    let map = path("formats.json");
-    fs::write(&map, format!("[{}]", formats.join(","))).unwrap();
-    let output = oxoffice(&[
-        "edit",
-        current.to_str().unwrap(),
-        "--map",
-        map.to_str().unwrap(),
-        "-o",
-        path("formats.xlsx").to_str().unwrap(),
-    ]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        stderr(&output).contains("entry 199: the workbook holds 200 custom number formats"),
-        "{}",
-        stderr(&output)
-    );
-    assert!(!path("formats.xlsx").exists());
-
-    // A CSV from a cell, typed or as text.
-    let csv = path("data.csv");
-    fs::write(&csv, "\u{feff}north,12\r\nsouth,007\r\n").unwrap();
-    let imported = run(
-        &["import-csv", csv.to_str().unwrap(), "--at", "D1"],
-        &current,
-        "imported.xlsx",
-    );
-    let read = cells(&imported, "D1:E2");
-    let values: Vec<Value> = read.iter().map(|cell| cell["value"].clone()).collect();
-    assert_eq!(
-        values,
-        [json!("north"), json!(12.0), json!("south"), json!("007")]
-    );
-    let as_text = run(
-        &["import-csv", csv.to_str().unwrap(), "--text"],
-        &current,
-        "text.xlsx",
-    );
-    assert_eq!(cells(&as_text, "B1")[0]["value"], json!("12"));
-
-    // The edit map's cell entries, and the cached values dropped.
-    let map = path("cells.json");
-    fs::write(
-        &map,
-        json!([
-            {"sheet": "Data", "cell": "C1", "value": 3},
-            {"cell": "C2", "formula": "C1*2"},
-            {"cell": "C3", "date": "2026-01-05T08:30"},
-            {"range": "C1:C3", "style": {"bold": true, "fill": "FFFF00"}},
-            {"range": "C1", "number_format": "0.00"},
-            {"range": "C2", "style": {
-                "border_bottom": "thin", "border_bottom_color": "C00000", "indent": 2,
-            }},
-            {"cell": "C4", "value": 4},
-            {"range": "C4", "style": {"italic": true, "border": "thin"}},
-            {"range": "C3", "style": {
-                "font_vertical_align": "superscript", "locked": false, "fill": "none",
-                "font_color": "auto", "reset": ["border"],
-            }},
-            {"copy_style": "Data!C3", "to": "C4"},
-            {"range": "A1:A2", "clear": "contents"},
-        ])
-        .to_string(),
-    )
-    .unwrap();
-    let edited = run(
-        &[
-            "edit",
-            "--map",
-            map.to_str().unwrap(),
-            "--drop-cached-values",
-        ],
-        &current,
-        "edited.xlsx",
-    );
-    let read = cells(&edited, "A1:C4");
-    let c1 = read.iter().find(|cell| cell["ref"] == "C1").unwrap();
-    assert_eq!(
-        (c1["text"].clone(), c1["style"]["font"]["bold"].clone()),
-        (json!("3.00"), json!(true))
-    );
-    assert_eq!(c1["style"]["font_size_inherited"], json!(false));
-    // One side and an indent (which makes the general alignment left).
-    let c2 = read.iter().find(|cell| cell["ref"] == "C2").unwrap();
-    assert_eq!(c2["style"]["border"]["bottom"]["style"], "thin");
-    assert_eq!(c2["style"]["border"]["bottom"]["color"]["rgb"], "C00000");
-    assert_eq!(c2["style"]["border"]["top"]["style"], "none");
-    assert_eq!(
-        (
-            c2["style"]["alignment"]["indent"].clone(),
-            c2["style"]["alignment"]["horizontal"].clone()
-        ),
-        (json!(2), json!("left"))
-    );
-    let c3 = read.iter().find(|cell| cell["ref"] == "C3").unwrap();
-    assert_eq!(c3["text"], json!("2026-01-05 08:30:00"));
-    // Parts put back, and the style of C3 given to C4 (its own italic and
-    // border gone, its values kept).
-    let c4 = read.iter().find(|cell| cell["ref"] == "C4").unwrap();
-    assert_eq!(c4["value"], json!(4.0));
-    assert_eq!(c3["style"], c4["style"]);
-    assert_eq!(
-        (
-            c4["style"]["font"]["vertical_align"].clone(),
-            c4["style"]["font"]["color"]["source"].clone(),
-            c4["style"]["font"]["italic"].clone(),
-            c4["style"]["fill"]["pattern"].clone(),
-            c4["style"]["border"]["top"]["style"].clone(),
-            c4["style"]["protection"]["locked"].clone(),
-        ),
-        (
-            json!("superscript"),
-            json!("auto"),
-            json!(false),
-            json!("none"),
-            json!("none"),
-            json!(false)
-        )
-    );
-    assert!(
-        read.iter()
-            .all(|cell| cell["ref"] != "A1" && cell["ref"] != "A2")
-    );
-    let sheet = part(&edited, "xl/worksheets/sheet1.xml");
-    assert!(sheet.contains("<f>SUM(A2:A2)*2</f></c>"), "{sheet}");
-    assert!(part(&edited, "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn the_edit_map_writes_into_the_first_visible_worksheet_when_no_sheet_is_named() {
     use std::io::Write;
 
@@ -546,4 +254,300 @@ fn the_edit_map_writes_into_the_first_visible_worksheet_when_no_sheet_is_named()
     assert!(part(&edited, "xl/worksheets/sheet2.xml").contains(r#"<c r="B2"><v>3</v></c>"#));
     assert!(!part(&edited, "xl/worksheets/sheet1.xml").contains("B2"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn new_makes_the_same_workbook_every_time_and_replaces_nothing_unless_asked() {
+        let dir = scratch("new");
+        let path = |name: &str| dir.join(name);
+        let run = |args: &[&str], name: &str| {
+            let output = path(name);
+            let mut all = vec!["new"];
+            all.extend_from_slice(args);
+            all.extend(["-o", output.to_str().unwrap()]);
+            oxoffice(&all)
+        };
+        assert!(run(&[], "a.xlsx").status.success());
+        assert!(run(&[], "b.xlsx").status.success());
+        assert_eq!(
+            fs::read(path("a.xlsx")).unwrap(),
+            fs::read(path("b.xlsx")).unwrap()
+        );
+        assert_eq!(sheets(&path("a.xlsx")), ["Sheet1"]);
+
+        assert!(
+            run(&["--sheet", "Data", "--sheet", "Summary"], "named.xlsx")
+                .status
+                .success()
+        );
+        assert_eq!(sheets(&path("named.xlsx")), ["Data", "Summary"]);
+
+        // A file is not replaced unless asked, and what is there stays.
+        let before = fs::read(path("named.xlsx")).unwrap();
+        let output = run(&[], "named.xlsx");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("output already exists"),
+            "{}",
+            stderr(&output)
+        );
+        assert_eq!(fs::read(path("named.xlsx")).unwrap(), before);
+        assert!(run(&["--force"], "named.xlsx").status.success());
+        assert_eq!(sheets(&path("named.xlsx")), ["Sheet1"]);
+
+        // A refused name writes nothing.
+        let output = run(&["--sheet", "A", "--sheet", "a"], "refused.xlsx");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("exists already"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!path("refused.xlsx").exists());
+
+        // An extension that names another format writes nothing and says which to use.
+        let output = run(&[], "report.xls");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("save it as a .xlsx workbook"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!path("report.xls").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_import_csv_and_the_edit_map_write_cells_values_formulas_and_styles() {
+        let dir = scratch("set");
+        let path = |name: &str| dir.join(name);
+        let source = path("source.xlsx");
+        assert!(
+            oxoffice(&[
+                "new",
+                "--sheet",
+                "Data",
+                "--sheet",
+                "Q1 data",
+                "-o",
+                source.to_str().unwrap()
+            ])
+            .status
+            .success()
+        );
+        let run = |args: &[&str], input: &Path, name: &str| {
+            let output = path(name);
+            // The options before the positional arguments, as a shell user may
+            // write them.
+            let mut all = vec![args[0], input.to_str().unwrap()];
+            all.extend(["-o", output.to_str().unwrap(), "--force"]);
+            all.extend_from_slice(&args[1..]);
+            let result = oxoffice(&all);
+            assert!(result.status.success(), "{args:?}: {}", stderr(&result));
+            output
+        };
+        // VALUE read as a CSV field, or as text, or a formula; a sheet prefix.
+        let mut current = source.clone();
+        for (index, args) in [
+            &["set", "A1", "007"][..],
+            &["set", "A2", "1.5"],
+            &["set", "A3", "TRUE", "--text"],
+            &["set", "A4", "2026-01-05"],
+            &["set", "A5", "=SUM(A2:A2)*2", "--formula"],
+            &["set", "'Q1 data'!B2", "x"],
+            &["set", "B1", "--formula", "--spill", "SORT(A1:A3)"],
+            &[
+                "set",
+                "H1",
+                "SORT(A1:A3)",
+                "--formula",
+                "--spill-range",
+                "H1:H3",
+            ],
+            &["set", "A6", "-5"],
+            &["set", "--sheet", "Q1 data", "B5", "-7"],
+            &["set", "A7", "--formula", "--", "-A2*2"],
+        ]
+        .iter()
+        .enumerate()
+        {
+            current = run(args, &current, &format!("step{index}.xlsx"));
+        }
+        let read = cells(&current, "A1:B5");
+        let field = |cell: &Value, key: &str| cell[key].clone();
+        let by_ref = |reference: &str| {
+            read.iter()
+                .find(|cell| cell["ref"] == reference)
+                .unwrap_or_else(|| panic!("{reference} in {read:?}"))
+                .clone()
+        };
+        assert_eq!(field(&by_ref("A1"), "value"), json!("007"));
+        assert_eq!(field(&by_ref("A2"), "value"), json!(1.5));
+        assert_eq!(field(&by_ref("A3"), "value"), json!("TRUE"));
+        assert_eq!(field(&by_ref("A4"), "text"), json!("2026-01-05"));
+        assert_eq!(field(&by_ref("A5"), "formula"), json!("SUM(A2:A2)*2"));
+        assert_eq!(field(&by_ref("B1"), "formula_kind"), json!("array"));
+        assert_eq!(field(&by_ref("B1"), "array_range"), json!("B1:B3"));
+        let negative = cells(&current, "A6:A7");
+        assert_eq!(negative[0]["value"], json!(-5.0));
+        assert_eq!(negative[1]["formula"], json!("-A2*2"));
+        let spilled = cells(&current, "H1");
+        assert_eq!(spilled[0]["array_range"], json!("H1:H3"));
+        let other = cells(&current, "'Q1 data'!B2:B5");
+        assert_eq!(other[0]["value"], json!("x"));
+        assert_eq!(other[1]["value"], json!(-7.0));
+
+        // A refused formula writes nothing.
+        let output = oxoffice(&[
+            "set",
+            current.to_str().unwrap(),
+            "C1",
+            "IF(A2>0;1;0)",
+            "--formula",
+            "-o",
+            path("refused.xlsx").to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("write `,` between arguments"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!path("refused.xlsx").exists());
+        // Past the 200 custom number formats every Excel keeps (the date of A4
+        // took one), an edit map is refused whole.
+        let formats: Vec<String> = (0..200)
+            .map(|n| format!(r#"{{"range": "A1", "number_format": "0.0\" u{n}\""}}"#))
+            .collect();
+        let map = path("formats.json");
+        fs::write(&map, format!("[{}]", formats.join(","))).unwrap();
+        let output = oxoffice(&[
+            "edit",
+            current.to_str().unwrap(),
+            "--map",
+            map.to_str().unwrap(),
+            "-o",
+            path("formats.xlsx").to_str().unwrap(),
+        ]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr(&output).contains("entry 199: the workbook holds 200 custom number formats"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!path("formats.xlsx").exists());
+
+        // A CSV from a cell, typed or as text.
+        let csv = path("data.csv");
+        fs::write(&csv, "\u{feff}north,12\r\nsouth,007\r\n").unwrap();
+        let imported = run(
+            &["import-csv", csv.to_str().unwrap(), "--at", "D1"],
+            &current,
+            "imported.xlsx",
+        );
+        let read = cells(&imported, "D1:E2");
+        let values: Vec<Value> = read.iter().map(|cell| cell["value"].clone()).collect();
+        assert_eq!(
+            values,
+            [json!("north"), json!(12.0), json!("south"), json!("007")]
+        );
+        let as_text = run(
+            &["import-csv", csv.to_str().unwrap(), "--text"],
+            &current,
+            "text.xlsx",
+        );
+        assert_eq!(cells(&as_text, "B1")[0]["value"], json!("12"));
+
+        // The edit map's cell entries, and the cached values dropped.
+        let map = path("cells.json");
+        fs::write(
+            &map,
+            json!([
+                {"sheet": "Data", "cell": "C1", "value": 3},
+                {"cell": "C2", "formula": "C1*2"},
+                {"cell": "C3", "date": "2026-01-05T08:30"},
+                {"range": "C1:C3", "style": {"bold": true, "fill": "FFFF00"}},
+                {"range": "C1", "number_format": "0.00"},
+                {"range": "C2", "style": {
+                    "border_bottom": "thin", "border_bottom_color": "C00000", "indent": 2,
+                }},
+                {"cell": "C4", "value": 4},
+                {"range": "C4", "style": {"italic": true, "border": "thin"}},
+                {"range": "C3", "style": {
+                    "font_vertical_align": "superscript", "locked": false, "fill": "none",
+                    "font_color": "auto", "reset": ["border"],
+                }},
+                {"copy_style": "Data!C3", "to": "C4"},
+                {"range": "A1:A2", "clear": "contents"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let edited = run(
+            &[
+                "edit",
+                "--map",
+                map.to_str().unwrap(),
+                "--drop-cached-values",
+            ],
+            &current,
+            "edited.xlsx",
+        );
+        let read = cells(&edited, "A1:C4");
+        let c1 = read.iter().find(|cell| cell["ref"] == "C1").unwrap();
+        assert_eq!(
+            (c1["text"].clone(), c1["style"]["font"]["bold"].clone()),
+            (json!("3.00"), json!(true))
+        );
+        assert_eq!(c1["style"]["font_size_inherited"], json!(false));
+        // One side and an indent (which makes the general alignment left).
+        let c2 = read.iter().find(|cell| cell["ref"] == "C2").unwrap();
+        assert_eq!(c2["style"]["border"]["bottom"]["style"], "thin");
+        assert_eq!(c2["style"]["border"]["bottom"]["color"]["rgb"], "C00000");
+        assert_eq!(c2["style"]["border"]["top"]["style"], "none");
+        assert_eq!(
+            (
+                c2["style"]["alignment"]["indent"].clone(),
+                c2["style"]["alignment"]["horizontal"].clone()
+            ),
+            (json!(2), json!("left"))
+        );
+        let c3 = read.iter().find(|cell| cell["ref"] == "C3").unwrap();
+        assert_eq!(c3["text"], json!("2026-01-05 08:30:00"));
+        // Parts put back, and the style of C3 given to C4 (its own italic and
+        // border gone, its values kept).
+        let c4 = read.iter().find(|cell| cell["ref"] == "C4").unwrap();
+        assert_eq!(c4["value"], json!(4.0));
+        assert_eq!(c3["style"], c4["style"]);
+        assert_eq!(
+            (
+                c4["style"]["font"]["vertical_align"].clone(),
+                c4["style"]["font"]["color"]["source"].clone(),
+                c4["style"]["font"]["italic"].clone(),
+                c4["style"]["fill"]["pattern"].clone(),
+                c4["style"]["border"]["top"]["style"].clone(),
+                c4["style"]["protection"]["locked"].clone(),
+            ),
+            (
+                json!("superscript"),
+                json!("auto"),
+                json!(false),
+                json!("none"),
+                json!("none"),
+                json!(false)
+            )
+        );
+        assert!(
+            read.iter()
+                .all(|cell| cell["ref"] != "A1" && cell["ref"] != "A2")
+        );
+        let sheet = part(&edited, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<f>SUM(A2:A2)*2</f></c>"), "{sheet}");
+        assert!(part(&edited, "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

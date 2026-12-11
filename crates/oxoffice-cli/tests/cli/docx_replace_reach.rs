@@ -764,32 +764,36 @@ fn the_page_numbers_of_a_word_table_of_contents_are_refused_or_left_and_named() 
     assert!(text(&output).contains("Introduction\t3"));
 }
 
-#[test]
-fn a_match_in_the_result_of_a_field_that_spans_paragraphs_is_refused() {
-    let scratch = Scratch::new("ref-spans");
-    let body = concat!(
-        r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
-        r#"<w:r><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
-        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ACME said</w:t></w:r></w:p>"#,
-        r#"<w:p><w:r><w:t>ACME again</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
-    );
-    let input = new_with(&scratch, body, "ref");
-    for regex in [false, true] {
-        let output = scratch.0.join(format!("out-{regex}.docx"));
-        let mut args = vec!["docx", "replace", input.to_str().unwrap()];
-        if regex {
-            args.push("--regex");
+mod system {
+    use super::*;
+
+    #[test]
+    fn a_match_in_the_result_of_a_field_that_spans_paragraphs_is_refused() {
+        let scratch = Scratch::new("ref-spans");
+        let body = concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> REF quote \h </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>ACME said</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>ACME again</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        );
+        let input = new_with(&scratch, body, "ref");
+        for regex in [false, true] {
+            let output = scratch.0.join(format!("out-{regex}.docx"));
+            let mut args = vec!["docx", "replace", input.to_str().unwrap()];
+            if regex {
+                args.push("--regex");
+            }
+            args.extend_from_slice(&["-p", "ACME", "-v", "Globex", "-o", output.to_str().unwrap()]);
+            let refused = oxoffice(&args);
+            let message = String::from_utf8_lossy(&refused.stderr);
+            assert!(!refused.status.success(), "{regex}: {message}");
+            let named = if regex {
+                message.contains("the match \"ACME\" in the paragraph \"See ACME said\" is the result of a field (and 1 more)")
+            } else {
+                message.contains("See ACME said") && message.contains("ACME again")
+            };
+            assert!(named, "{regex}: {message}");
+            assert!(!output.exists());
         }
-        args.extend_from_slice(&["-p", "ACME", "-v", "Globex", "-o", output.to_str().unwrap()]);
-        let refused = oxoffice(&args);
-        let message = String::from_utf8_lossy(&refused.stderr);
-        assert!(!refused.status.success(), "{regex}: {message}");
-        let named = if regex {
-            message.contains("the match \"ACME\" in the paragraph \"See ACME said\" is the result of a field (and 1 more)")
-        } else {
-            message.contains("See ACME said") && message.contains("ACME again")
-        };
-        assert!(named, "{regex}: {message}");
-        assert!(!output.exists());
     }
 }

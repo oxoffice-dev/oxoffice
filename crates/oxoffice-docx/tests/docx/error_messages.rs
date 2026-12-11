@@ -14,25 +14,6 @@ fn names_missing(message: &str, path: &str) -> bool {
 }
 
 #[test]
-fn a_file_that_cannot_be_read_or_written_is_named_by_the_path_as_given() {
-    let missing = Document::open("missing/never.docx")
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(names_missing(&missing, "missing/never.docx"), "{missing}");
-    let missing = Document::open_markdown("missing/never.md")
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(names_missing(&missing, "missing/never.md"), "{missing}");
-    let saved = doc_with(&["a"])
-        .save("missing/out.docx")
-        .unwrap_err()
-        .to_string();
-    assert!(names_missing(&saved, "missing/out.docx"), "{saved}");
-}
-
-#[test]
 fn a_counted_replacement_names_the_look_alike_character_it_missed() {
     let nbsp = "\u{00a0}";
     for (held, searched, character, offset, name) in [
@@ -249,5 +230,28 @@ fn an_id_that_is_not_a_whole_number_is_refused_with_its_element_and_value() {
             .unwrap_or_else(|| panic!("{expected} is refused"))
             .to_string();
         assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_read_or_written_is_named_by_the_path_as_given() {
+        let missing = Document::open("missing/never.docx")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(names_missing(&missing, "missing/never.docx"), "{missing}");
+        let missing = Document::open_markdown("missing/never.md")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(names_missing(&missing, "missing/never.md"), "{missing}");
+        let saved = doc_with(&["a"])
+            .save("missing/out.docx")
+            .unwrap_err()
+            .to_string();
+        assert!(names_missing(&saved, "missing/out.docx"), "{saved}");
     }
 }

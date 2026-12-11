@@ -10,26 +10,29 @@ fail-fast = false
 # A test that hangs is reported after a minute and killed after ten.
 slow-timeout = { period = "60s", terminate-after = 10 }
 
-# What macOS and Windows run on a pull request, `--profile smoke`: the code
-# that touches the operating system (files written and replaced in place,
-# paths, the command line's streams and its stack, system fonts), with the
-# save and stack tests of the facades and the size guards of their types
-# (docx has no thread-stack test: three tests that save a document to a file). The whole suites run on every push to
-# main. Counted over the whole workspace, so that it builds with the same
-# features as the shards and shares their cache. ci.yml fails the job when
-# the profile selects fewer tests than its floor (SMOKE_FLOOR): a clause that
-# matches nothing after a rename would shrink it unseen.
-[profile.smoke]
+# The system tests, `--profile system`: the tests that reach the operating
+# system (files and paths, the command line as a process, the main thread's
+# stack, system fonts, the clock, the system math library). macOS and Windows
+# run only these on a pull request; the whole suites run on every push to main.
+# A test belongs to the group because it sits in a module named `system`, at
+# the end of the file or `mod tests` it already lives in:
+#
+#     mod system {
+#         use super::*;
+#         #[test]
+#         fn a_save_replaces_the_source() { ... }
+#     }
+#
+# The stack tests of docx, pptx and xlsx (`stack::`, `stack_size::` at the root
+# of their test binary) are in it too. The profile counts over the whole
+# workspace, so that it builds with the same features as the shards and shares
+# their cache.
+[profile.system]
 default-filter = '''
-    package(oxoffice-opc)
-  | package(oxoffice-core)
-  | package(oxoffice-cli)
-  | package(oxoffice-cli-support)
-  | package(oxoffice-layout)
-  | package(oxoffice-pdf)
-  | (binary_id(oxoffice-pptx::pptx) & test(/^(save|stack|stack_size)::/))
-  | (binary_id(oxoffice-xlsx::xlsx) & test(/^(saving|signatures|stack_size)::/))
-  | (binary_id(oxoffice-docx::docx) & test(/^(stack_size::|mail_merge_and_templates::(a_dotx_template_filled|a_document_with_a_vba)|pictures::a_removed_picture_leaves)/))
+    test(/(^|::)system::/)
+  | (binary_id(oxoffice-pptx::pptx) & test(/^(stack|stack_size)::/))
+  | (binary_id(oxoffice-xlsx::xlsx) & test(/^stack_size::/))
+  | (binary_id(oxoffice-docx::docx) & test(/^stack_size::/))
 '''
 
 # What the nextest shards of Linux run (`--profile no-render`): everything

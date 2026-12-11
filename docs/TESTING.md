@@ -22,6 +22,29 @@ push to main or a dispatch (both run the same jobs), `full` the full checks
 | `OXOFFICE_SHOW_TABLE` | xlsx `autofit` test: prints what each case gives | any value | - |
 | `OXOFFICE_GRID_CELL` | docx `block_locations` grid: lists the cells or runs one (`scripts/test_cover/`) | `list`, a cell index | - |
 
+## System tests
+
+The tests that reach the operating system (files and paths, the command
+line as a process, the main thread's stack, system fonts, the clock, the
+system math library) are the system tests, the only ones macOS and Windows
+run on a pull request (`cargo nextest run --profile system`, defined in
+`.config/nextest.toml`). A test is one because it sits in a module named
+`system`, at the end of the file it lives in (inside `mod tests` for a unit
+test in `src/`):
+
+```rust
+mod system {
+    use super::*;
+
+    #[test]
+    fn a_save_replaces_the_source() { /* ... */ }
+}
+```
+
+The stack tests (`stack::`, `stack_size::` at the root of the docx, pptx and
+xlsx test binaries) are in the group too. No list names the tests: a new
+test of that kind goes into the `system` module of its file.
+
 ## Scaling tests
 
 `crates/oxoffice-py/tests/test_{docx,pptx}_scaling.py` count the bytes every

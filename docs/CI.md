@@ -31,10 +31,12 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     The number of shards is in the `plan` job of `ci.yml`.
   - **On a pull request, Linux runs the whole suites** (the Rust jobs
     take 3 to 5 minutes, the Python shards about 3 to 4), **macOS and Windows a
-    smoke** each: the Rust tests of the code that touches
-    the operating system (`cargo nextest run --profile smoke`, the profile
-    is in `.config/nextest.toml`: files written in place, paths, the
-    command line, system fonts, the save and stack tests of the facades)
+    smoke** each: the system tests, the Rust tests that reach
+    the operating system (`cargo nextest run --profile system`, the profile
+    is in `.config/nextest.toml`: files and paths, the command line as a
+    process, the main thread's stack, system fonts, the clock, the system
+    math library). A test is one because it sits in a module named
+    `system` (see [TESTING.md](TESTING.md)), not because a list names it,
     and a few Python test files, on a wheel built there. A pull request
     took 6.9 minutes on the run that measured it (17 to 20 before),
     bounded by the Linux Rust shards, then lint (5.5 minutes).

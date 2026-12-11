@@ -93,28 +93,6 @@ fn header_value(path: &Path) -> String {
 }
 
 #[test]
-fn fill_by_tag_and_by_values_reaches_a_control_in_a_header() {
-    let dir = scratch("header");
-    let form = form_with_a_header_control(&dir);
-
-    let by_tag = dir.join("by-tag.docx");
-    fill(
-        &form,
-        &["--tag", "title=Annual report", "--tag", "summary=Done"],
-        &by_tag,
-    );
-    assert_eq!(header_value(&by_tag), "Annual report");
-
-    let values = dir.join("values.json");
-    fs::write(&values, r#"{"title": "Quarterly report"}"#).unwrap();
-    let by_values = dir.join("by-values.docx");
-    fill(&form, &["--values", values.to_str().unwrap()], &by_values);
-    assert_eq!(header_value(&by_values), "Quarterly report");
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn fill_shows_a_date_in_the_long_format_of_the_control() {
     let dir = scratch("long-date");
     let form =
@@ -221,4 +199,30 @@ fn fill_writes_a_date_in_an_unshipped_language_with_the_names_of_the_fallback_la
         );
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn fill_by_tag_and_by_values_reaches_a_control_in_a_header() {
+        let dir = scratch("header");
+        let form = form_with_a_header_control(&dir);
+
+        let by_tag = dir.join("by-tag.docx");
+        fill(
+            &form,
+            &["--tag", "title=Annual report", "--tag", "summary=Done"],
+            &by_tag,
+        );
+        assert_eq!(header_value(&by_tag), "Annual report");
+
+        let values = dir.join("values.json");
+        fs::write(&values, r#"{"title": "Quarterly report"}"#).unwrap();
+        let by_values = dir.join("by-values.docx");
+        fill(&form, &["--values", values.to_str().unwrap()], &by_values);
+        assert_eq!(header_value(&by_values), "Quarterly report");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
