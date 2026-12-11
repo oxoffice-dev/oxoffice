@@ -17,6 +17,17 @@ pub(super) fn comparison_postcondition_error(
     actual: &NormalizedPackage,
     wanted: &NormalizedPackage,
 ) -> Error {
+    if std::env::var("OPQ_DEBUG").is_ok() {
+        for index in 0..actual.0.len().min(wanted.0.len()) {
+            if actual.0[index] != wanted.0[index] {
+                eprintln!(
+                    "ACTUAL[{index}] {:?}\nWANTED[{index}] {:?}",
+                    actual.0[index], wanted.0[index]
+                );
+                break;
+            }
+        }
+    }
     Error::Other(format!(
         "comparison {outcome} does not reproduce the {expected} stories at {}",
         first_normalized_mismatch(actual, wanted)

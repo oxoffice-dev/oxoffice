@@ -204,6 +204,8 @@ impl<'a> XmlTree<'a> {
                     if *paragraph != next {
                         self.validate_selected_descendants(*child, state)?;
                     }
+                } else if self.bookmark_partner_removed(*paragraph, *child, state) {
+                    // The bookmark's range goes whole with the removed content.
                 } else {
                     let leaf_mark = state.leaf_updates.len();
                     let rendered =

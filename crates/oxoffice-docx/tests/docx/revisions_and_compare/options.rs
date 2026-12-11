@@ -60,6 +60,33 @@ fn a_format_change_is_recorded_unless_formatting_is_ignored() {
     assert!(!bold(&ignored), "the original side is kept");
 }
 
+/// A paragraph that loses its border and changes its words is a property change
+/// beside the text change: the border goes, it is not written again empty.
+#[test]
+fn a_paragraph_that_loses_its_border_and_its_words_compares() {
+    let paragraph = |properties: &str, text: &str| {
+        doc_with_body(&format!(
+            "<w:p><w:pPr>{properties}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+        ))
+    };
+    let bordered = r#"<w:pBdr><w:bottom w:val="single" w:sz="3" w:space="4" w:color="E2E8F0"/></w:pBdr><w:spacing w:before="300" w:after="80"/>"#;
+    let plain = r#"<w:spacing w:before="180" w:after="40"/>"#;
+    let word = ComparisonOptions {
+        granularity: ComparisonGranularity::Word,
+        ..Default::default()
+    };
+    let mut doc = paragraph(bordered, "Collaboration and comments");
+    doc.compare_with_options(&paragraph(plain, "Suggestion mode"), AUTHOR, DATE, &word)
+        .unwrap();
+    let xml = main_part_xml(&mut doc);
+    assert!(
+        !xml.contains("<w:pBdr></w:pBdr>") && !xml.contains("<w:pBdr/>"),
+        "{xml}"
+    );
+    assert_eq!(texts(&accepted(&mut doc)), ["Suggestion mode"]);
+    assert_eq!(texts(&rejected(&mut doc)), ["Collaboration and comments"]);
+}
+
 #[test]
 fn a_format_change_of_a_run_holding_a_raw_child_is_recorded_unless_formatting_is_ignored() {
     // Properties added or removed do not move the raw child after them (a

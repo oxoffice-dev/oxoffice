@@ -220,6 +220,51 @@ impl<'a> XmlTree<'a> {
         self.render_left_markers(markers, state)
     }
 
+    /// Whether `marker`, a bookmark start or end that is a child of the
+    /// paragraph `owner`, has its other end inside content of that paragraph
+    /// which the resolution removes (a `w:del` holding the `w:bookmarkEnd` of
+    /// a heading's bookmark). The bookmark's whole range goes, so the marker
+    /// goes with it, not left alone with no other end.
+    pub(super) fn bookmark_partner_removed(
+        &self,
+        owner: usize,
+        marker: usize,
+        state: &RenderState<'_>,
+    ) -> bool {
+        let element = &self.elements[marker];
+        let partner = match element.local.as_str() {
+            "bookmarkStart" => "bookmarkEnd",
+            "bookmarkEnd" => "bookmarkStart",
+            _ => return false,
+        };
+        let Some(id) = self.element_id(marker) else {
+            return false;
+        };
+        let holds = |wrapper: usize| {
+            let mut pending = self.elements[wrapper].children.clone();
+            while let Some(node) = pending.pop() {
+                let node_element = &self.elements[node];
+                if node_element.word
+                    && node_element.local == partner
+                    && self.element_id(node).as_deref() == Some(id.as_str())
+                {
+                    return true;
+                }
+                pending.extend(node_element.children.iter().copied());
+            }
+            false
+        };
+        self.elements[owner].children.iter().any(|&child| {
+            let inner = &self.elements[child];
+            self.semantic_element(child)
+                && inner.revision.as_ref().is_some_and(|metadata| {
+                    state.chosen(child, metadata)
+                        && removes_content(state.resolution, metadata.kind)
+                })
+                && holds(child)
+        })
+    }
+
     /// Whether the element at `index` is a comment range marker whose
     /// comment goes whole with `group` (see `comment_goes_whole`).
     fn comment_marker_goes(
@@ -372,7 +417,9 @@ impl<'a> XmlTree<'a> {
             {
                 self.validate_selected_descendants(child, state)?;
             } else if inner.word && range_marker(&inner.local) {
-                if !self.comment_marker_goes(child, state, group) {
+                if !self.comment_marker_goes(child, state, group)
+                    && !self.bookmark_partner_removed(index, child, state)
+                {
                     markers.push(child);
                 }
             } else if removed_revision {

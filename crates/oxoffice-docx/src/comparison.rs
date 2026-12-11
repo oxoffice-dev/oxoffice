@@ -737,9 +737,17 @@ impl Document {
                 )
             };
             let diagnostics = match pass(self, &mut again, true, &mut marked) {
-                Err(_) if marked => {
+                Err(first) if marked => {
                     again = None;
-                    pass(self, &mut again, false, &mut marked)?
+                    // Both fail: the first refusal is the cause, and the
+                    // second is what the paragraphs tracked whole add to it
+                    // (a comment range mark between blocks, say, which no
+                    // revision can hold), so it is said second.
+                    pass(self, &mut again, false, &mut marked).map_err(|second| {
+                        Error::Other(format!(
+                            "{first} (comparing again with the comments' paragraphs tracked whole fails too: {second})"
+                        ))
+                    })?
                 }
                 result => result?,
             };
@@ -1452,6 +1460,14 @@ impl Document {
                 )));
             }
         }
+        if std::env::var("OPQ_DEBUG").is_ok() {
+            if let Some(part) = candidate.package.get_part(&candidate.doc_part_name) {
+                let _ = std::fs::write(
+                    format!("/tmp/opq/dbg_candidate_{}.xml", std::process::id()),
+                    part,
+                );
+            }
+        }
         // A link written as a field is read back before the resolution
         // retires its note markers, from the bytes the field was written in.
         let mut accepted_links = Default::default();
@@ -1491,6 +1507,27 @@ impl Document {
                                relocated: &HashSet<i32>| {
             if relocated.is_empty() {
                 return Ok((None, None));
+            }
+            if std::env::var("OPQ_DEBUG").is_ok() {
+                eprintln!(
+                    "RELOCATED {relocated:?} once={}",
+                    holds_bookmarks_once(resolved, input, relocated)?
+                );
+                let (a, b) = (
+                    bookmark_coverage(resolved, relocated)?,
+                    bookmark_coverage(input, relocated)?,
+                );
+                for (k, v) in &a {
+                    if b.get(k) != Some(v) {
+                        eprintln!(
+                            "DIFF {k}: resolved={:?} input={:?}",
+                            v.as_ref().map(|s| s.chars().take(300).collect::<String>()),
+                            b.get(k).map(|v| v
+                                .as_ref()
+                                .map(|s| s.chars().take(300).collect::<String>()))
+                        );
+                    }
+                }
             }
             if !holds_bookmarks_once(resolved, input, relocated)?
                 || bookmark_coverage(resolved, relocated)? != bookmark_coverage(input, relocated)?

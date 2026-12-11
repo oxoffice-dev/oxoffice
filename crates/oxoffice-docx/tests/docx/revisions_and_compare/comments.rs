@@ -364,6 +364,28 @@ fn a_comment_mark_in_a_deletion_inside_a_rejected_insertion_goes_with_it() {
     assert_eq!(comment_after(&mut doc, Document::reject_all), None);
 }
 
+/// The same document with the range end of comment 0 written between the
+/// table and the paragraph after it, and its reference run at the start of
+/// that paragraph, as Word writes a range that ends past a table.
+fn past_table(mut doc: Document) -> Document {
+    let xml = doc.part_xml("/word/document.xml").unwrap();
+    let end = r#"<w:commentRangeEnd w:id="0"/>"#;
+    let reference = r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#;
+    assert!(xml.contains(end) && xml.contains(reference), "{xml}");
+    let xml = xml.replacen(end, "", 1).replacen(reference, "", 1);
+    let xml = xml.replacen(
+        "</w:tbl><w:p>",
+        &format!("</w:tbl>{end}<w:p>{reference}"),
+        1,
+    );
+    assert!(xml.contains(&format!("</w:tbl>{end}")), "{xml}");
+    Document::from_bytes(&crate::support::with_main_part(
+        doc.to_bytes().unwrap(),
+        &xml,
+    ))
+    .unwrap()
+}
+
 /// A comment one version adds or removes whole is compared as Word tracks
 /// it (Q6, W9): its reference run alone inserted or deleted, its range marks
 /// where the version that holds it has them, outside the revision, and no
@@ -456,27 +478,6 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
                 .unwrap();
         }
         reopen(&mut doc)
-    };
-    // The same document with the range end of comment 0 written between the
-    // table and the paragraph after it, and its reference run at the start
-    // of that paragraph, as Word writes a range that ends past a table.
-    let past_table = |mut doc: Document| {
-        let xml = doc.part_xml("/word/document.xml").unwrap();
-        let end = r#"<w:commentRangeEnd w:id="0"/>"#;
-        let reference = r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#;
-        assert!(xml.contains(end) && xml.contains(reference), "{xml}");
-        let xml = xml.replacen(end, "", 1).replacen(reference, "", 1);
-        let xml = xml.replacen(
-            "</w:tbl><w:p>",
-            &format!("</w:tbl>{end}<w:p>{reference}"),
-            1,
-        );
-        assert!(xml.contains(&format!("</w:tbl>{end}")), "{xml}");
-        Document::from_bytes(&crate::support::with_main_part(
-            doc.to_bytes().unwrap(),
-            &xml,
-        ))
-        .unwrap()
     };
     let mut failed = Vec::new();
     for (row, original, edited, options, alone_ids, record) in [
@@ -611,6 +612,39 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// When the comparison fails with the comment marks taken out and again
+/// without them, the refusal names the first cause: the second pass meets
+/// the range end between blocks, which no revision holds, before anything else.
+#[test]
+fn a_comparison_that_fails_twice_names_its_first_refusal() {
+    let table = concat!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+        r#"<w:p><w:r><w:t>A cell with a few words in it</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let ins = format!(
+        r#"<w:ins w:id="90" w:author="Ann" w:date="{DATE}"><w:r><w:t>one</w:t></w:r></w:ins>"#
+    );
+    let mut original = doc_with_body(&format!(
+        "{table}<w:p><w:r><w:t>After </w:t></w:r>{ins}</w:p>"
+    ));
+    let mut edited = doc_with_body(&format!(
+        "{table}<w:p><w:r><w:t>After two</w:t></w:r></w:p>"
+    ));
+    edited
+        .add_comment_on_text("few", "Ada", "Cell", Default::default())
+        .unwrap();
+    let edited = past_table(reopen(&mut edited));
+    let error = original
+        .compare(&edited, AUTHOR, DATE)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("comparison cannot replace")
+            && error.contains("existing tracked revision"),
+        "{error}"
+    );
 }
 
 /// A comment the edited version holds comes with the relationship id that
