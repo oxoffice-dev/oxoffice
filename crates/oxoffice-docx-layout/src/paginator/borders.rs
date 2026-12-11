@@ -88,8 +88,13 @@ pub(super) fn render_cell_borders(
                     table_edge: Option<&oxoffice_docx_oxml::borders::CT_BorderEdge>|
      -> Option<(Vec<(f64, f64)>, Color)> {
         let edge = crate::table::resolved_cell_edge(cell_edge, table_edge)?;
-        let bands =
-            crate::block::compound_border_bands(edge.val, edge.sz.unwrap_or(4) as f64 / 8.0)?;
+        let thickness = edge.sz.unwrap_or(4) as f64 / 8.0;
+        let bands = if edge.val == ST_Border::Double {
+            // Two lines with a gap as wide as one of them between.
+            vec![(0.0, thickness), (2.0 * thickness, thickness)]
+        } else {
+            crate::block::compound_border_bands(edge.val, thickness)?
+        };
         let color = edge
             .color
             .as_ref()

@@ -748,6 +748,18 @@ fn a_compound_border_is_drawn_as_its_bands_wherever_borders_go() {
             "{rgb:?}: {lines:?}"
         );
     }
+    // A double edge of a cell is its two lines, three times its size in all.
+    let doc = doc_with_body(&format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblBorders>{}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"#,
+        ),
+        border("top", "double", "0000FF"),
+    ));
+    let lines = lines_of_colour(&doc, (0.0, 0.0, 1.0));
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().all(|line| close(line.2, 3.0)), "{lines:?}");
+    assert!(close((lines[0].0.1 - lines[1].0.1).abs(), 6.0), "{lines:?}");
 }
 
 #[test]
