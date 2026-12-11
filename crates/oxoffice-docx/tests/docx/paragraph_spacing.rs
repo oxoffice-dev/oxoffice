@@ -594,3 +594,226 @@ fn a_header_paragraph_above_an_object_that_wraps_it_still_lays_out() {
     let body_y = body_y.expect("the body is drawn");
     assert!(body_y > 150.0, "{body_y}");
 }
+
+/// The page and the left edge of the first glyph run of each text.
+fn left_edges(doc: &Document, texts: &[&str]) -> Vec<(usize, f64)> {
+    let result = doc.layout_deterministic().expect("the document lays out");
+    let mut found = vec![None; texts.len()];
+    for (index, page) in result.layout.pages.iter().enumerate() {
+        oxoffice_layout::walk(&page.elements, &mut |element, transform| {
+            if let oxoffice_layout::PositionedElement::Text(run) = element {
+                for (slot, text) in found.iter_mut().zip(texts) {
+                    if slot.is_none() && run.text.starts_with(text) {
+                        *slot = Some((index, transform.apply(run.origin).x));
+                    }
+                }
+            }
+        });
+    }
+    found
+        .into_iter()
+        .zip(texts)
+        .map(|(x, text)| x.unwrap_or_else(|| panic!("{text} is drawn")))
+        .collect()
+}
+
+#[test]
+fn a_continuous_section_that_changes_the_margins_continues_on_the_page() {
+    // (left, top) margins in twips of the first section and of the continuous
+    // one, which Word draws on the same page: the new left margin applies
+    // from the break, the new top margin from the next page.
+    let section = |left: u32, top: u32, kind: &str| {
+        format!(
+            concat!(
+                r#"<w:sectPr>{}<w:pgSz w:w="12240" w:h="15840"/>"#,
+                r#"<w:pgMar w:top="{}" w:right="1440" w:bottom="1440" w:left="{}" "#,
+                r#"w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#
+            ),
+            kind, top, left
+        )
+    };
+    let body = |first: (u32, u32), second: (u32, u32)| {
+        format!(
+            concat!(
+                r#"<w:p><w:pPr>{}</w:pPr><w:r><w:t>Alpha</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{}</w:pPr><w:r><w:t>Bravo</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:t>Charlie</w:t></w:r></w:p>"#
+            ),
+            section(first.0, first.1, ""),
+            section(second.0, second.1, r#"<w:type w:val="continuous"/>"#)
+        )
+    };
+    let edges =
+        |first, second| left_edges(&doc_with_body(&body(first, second)), &["Alpha", "Bravo"]);
+    // Narrower left margin: same page, 36 pt left of the first.
+    let narrow = edges((1440, 1440), (720, 1440));
+    assert_eq!((narrow[0].0, narrow[1].0), (0, 0), "{narrow:?}");
+    assert!(close(narrow[0].1 - narrow[1].1, 36.0), "{narrow:?}");
+    // A wider top margin does not start a page either.
+    let taller = edges((1440, 1440), (1440, 2880));
+    assert_eq!((taller[0].0, taller[1].0), (0, 0), "{taller:?}");
+}
+
+/// A drawn line: from, to, width.
+type DrawnLine = ((f64, f64), (f64, f64), f64);
+
+/// The lines of the first page in this colour.
+fn lines_of_colour(doc: &Document, rgb: (f64, f64, f64)) -> Vec<DrawnLine> {
+    let result = doc.layout_deterministic().expect("the document lays out");
+    let mut found = Vec::new();
+    oxoffice_layout::walk(
+        &result.layout.pages[0].elements,
+        &mut |element, transform| {
+            if let oxoffice_layout::PositionedElement::Line {
+                start,
+                end,
+                width,
+                color,
+                ..
+            } = element
+                && (color.r, color.g, color.b) == rgb
+            {
+                let (start, end) = (transform.apply(*start), transform.apply(*end));
+                found.push(((start.x, start.y), (end.x, end.y), *width));
+            }
+        },
+    );
+    found
+}
+
+#[test]
+fn a_compound_border_is_drawn_as_its_bands_wherever_borders_go() {
+    let border = |tag: &str, val: &str, colour: &str| {
+        format!(r#"<w:{tag} w:val="{val}" w:sz="24" w:space="24" w:color="{colour}"/>"#)
+    };
+    let section = format!(
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:pgBorders w:offsetFrom="page">{}{}{}{}</w:pgBorders></w:sectPr>"#,
+        border("top", "thinThickMediumGap", "FF0000"),
+        border("left", "thinThickMediumGap", "FF0000"),
+        border("bottom", "thickThinMediumGap", "FF0000"),
+        border("right", "thickThinMediumGap", "FF0000"),
+    );
+    let doc = doc_with_body(&format!(
+        concat!(
+            r#"<w:p><w:pPr><w:pBdr>{}</w:pBdr></w:pPr><w:r><w:t>Framed</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblBorders>{}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:pPr>{}</w:pPr></w:p>"#,
+        ),
+        border("top", "thinThickMediumGap", "00FF00"),
+        border("top", "thinThickMediumGap", "0000FF"),
+        section,
+    ));
+    let close = |a: f64, b: f64| (a - b).abs() < 0.01;
+    // The page frame: the thick bands are outside, as Word draws them, the
+    // frame's outer edge on the page's `space`, each band shorter than the one
+    // outside it by its offset.
+    let red = lines_of_colour(&doc, (1.0, 0.0, 0.0));
+    assert_eq!(red.len(), 8, "{red:?}");
+    let across = |lines: &[DrawnLine], low: f64, high: f64| {
+        lines
+            .iter()
+            .filter(|line| line.0.1 == line.1.1 && line.0.1 > low && line.0.1 < high)
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    let top = across(&red, 0.0, 100.0);
+    assert!(
+        top.iter()
+            .any(|l| close(l.0.1, 25.44) && close(l.2, 2.88) && close(l.0.0, 24.0))
+    );
+    assert!(
+        top.iter()
+            .any(|l| close(l.0.1, 29.04) && close(l.2, 1.44) && close(l.0.0, 28.32))
+    );
+    let bottom = across(&red, 700.0, 900.0);
+    assert!(
+        bottom
+            .iter()
+            .any(|l| close(l.0.1, 841.9 - 25.44) && close(l.2, 2.88))
+    );
+    assert!(
+        bottom
+            .iter()
+            .any(|l| close(l.0.1, 841.9 - 29.04) && close(l.2, 1.44))
+    );
+    // A paragraph and a table edge take the same bands.
+    for rgb in [(0.0, 1.0, 0.0), (0.0, 0.0, 1.0)] {
+        let lines = lines_of_colour(&doc, rgb);
+        let mut widths = lines.iter().map(|line| line.2).collect::<Vec<_>>();
+        widths.sort_by(f64::total_cmp);
+        assert_eq!(widths.len(), 2, "{rgb:?}: {lines:?}");
+        assert!(
+            close(widths[0], 1.44) && close(widths[1], 2.88),
+            "{rgb:?}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn the_paragraphs_of_a_note_are_spaced_like_those_of_the_body() {
+    let distance = |after: u32, before: u32| {
+        let mut doc = doc_with_body("<w:p><w:r><w:t>Body</w:t></w:r></w:p>");
+        let location = doc.paragraph_story_location(0).unwrap().unwrap();
+        doc.create_footnote(&location, "Firstnote").unwrap();
+        let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+        let xml =
+            String::from_utf8(package.get_part("/word/footnotes.xml").unwrap().to_vec()).unwrap();
+        let at = xml.find("Firstnote").unwrap();
+        let start = xml[..at]
+            .rfind("<w:p>")
+            .or_else(|| xml[..at].rfind("<w:p "))
+            .unwrap();
+        let end = at + xml[at..].find("</w:p>").unwrap() + "</w:p>".len();
+        let first = xml[start..end].replacen(
+            "<w:p>",
+            &format!(r#"<w:p><w:pPr><w:spacing w:before="0" w:after="{after}"/></w:pPr>"#),
+            1,
+        );
+        let xml = format!(
+            r#"{}{first}<w:p><w:pPr><w:spacing w:before="{before}" w:after="0"/></w:pPr><w:r><w:t>Secondnote</w:t></w:r></w:p>{}"#,
+            &xml[..start],
+            &xml[end..]
+        );
+        package.set_part("/word/footnotes.xml", xml.into_bytes());
+        let mut out = Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        let doc = Document::from_bytes(&out.into_inner()).unwrap();
+        let found = baselines(&doc, &["Firstnote", "Secondnote"]);
+        found[1] - found[0]
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let flush = distance(0, 0);
+    assert!(close(distance(400, 0), flush + 20.0), "{flush}");
+    assert!(close(distance(0, 300), flush + 15.0), "{flush}");
+    // The larger of the two, not their sum.
+    assert!(close(distance(400, 300), flush + 20.0), "{flush}");
+}
+
+#[test]
+fn a_no_wrap_cell_widens_its_column_in_an_autofit_table() {
+    let table = |no_wrap: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/></w:tblPr>"#,
+                r#"<w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="8000"/></w:tblGrid><w:tr>"#,
+                r#"<w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/>{}</w:tcPr><w:p><w:r><w:t>Alpha Bravo Charlie Delta</w:t></w:r></w:p></w:tc>"#,
+                r#"<w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Other</w:t></w:r></w:p></w:tc>"#,
+                r#"</w:tr></w:tbl>"#,
+            ),
+            no_wrap
+        ))
+    };
+    let on_one_line = |doc: &Document| {
+        let found = placed(doc, &["Alpha", "Delta"]);
+        (found[1].1 - found[0].1).abs() < 0.01
+    };
+    assert!(
+        !on_one_line(&table("")),
+        "the column wraps its words without the switch"
+    );
+    assert!(
+        on_one_line(&table("<w:noWrap/>")),
+        "and holds the line with it"
+    );
+}

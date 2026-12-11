@@ -551,7 +551,23 @@ fn layout_table_inner(
         doc_grid,
     )? {
         Some(widths) => widths,
-        None => compute_column_widths(tbl.grid.as_ref(), available_width, tbl, &source_rows),
+        None => {
+            let declared =
+                compute_column_widths(tbl.grid.as_ref(), available_width, tbl, &source_rows);
+            no_wrap_column_widths(
+                tbl,
+                &declared,
+                available_width,
+                styles,
+                input,
+                media,
+                fm,
+                num_state,
+                path,
+                doc_grid,
+            )?
+            .unwrap_or(declared)
+        }
     };
     let table_width: f64 = col_widths.iter().sum();
 
@@ -1004,11 +1020,14 @@ pub(crate) fn resolved_cell_edge<'a>(
 }
 
 /// The height in points a horizontal border takes between two rows. A double
-/// border is two lines and the gap between them, each as wide as its size.
+/// border is two lines and the gap between them, each as wide as its size; a
+/// compound one takes the width of its bands and gaps.
 fn border_band(edge: &CT_BorderEdge) -> f64 {
     let width = edge.sz.unwrap_or(4) as f64 / 8.0;
     if edge.val == ST_Border::Double {
         3.0 * width
+    } else if let Some(bands) = crate::block::compound_border_bands(edge.val, width) {
+        bands.last().map_or(width, |(offset, band)| offset + band)
     } else {
         width
     }
@@ -1427,6 +1446,61 @@ fn autofit_column_widths(
         return Ok(None);
     }
 
+    let Some((minima, mut maxima)) = measure_columns(
+        tbl,
+        available_width,
+        false,
+        styles,
+        input,
+        media,
+        fm,
+        num_state,
+        path,
+        doc_grid,
+    )?
+    else {
+        return Ok(None);
+    };
+    let column_count = minima.len();
+    for column in 0..column_count {
+        maxima[column] = maxima[column].max(minima[column]);
+    }
+    let total_min: f64 = minima.iter().sum();
+    let total_max: f64 = maxima.iter().sum();
+    if total_max < 0.01 {
+        // Nothing measurable, so the declared grid is a better answer than a
+        // table of zero-width columns.
+        return Ok(None);
+    }
+    let widths = if total_max <= available_width {
+        maxima
+    } else if total_min >= available_width {
+        let scale = available_width / total_min;
+        minima.iter().map(|width| width * scale).collect()
+    } else {
+        let slack = (available_width - total_min) / (total_max - total_min);
+        minima
+            .iter()
+            .zip(&maxima)
+            .map(|(minimum, maximum)| minimum + (maximum - minimum) * slack)
+            .collect()
+    };
+    Ok(Some(widths))
+}
+
+fn measure_columns(
+    tbl: &CT_Tbl,
+    available_width: f64,
+    only_no_wrap: bool,
+    styles: &CT_Styles,
+    input: &LayoutInput,
+    media: &MediaRegistry,
+    fm: &mut FontManager,
+    num_state: &NumberingState,
+    path: &[usize],
+    doc_grid: Option<&CT_DocGrid>,
+) -> Result<Option<(Vec<f64>, Vec<f64>)>> {
+    let properties = tbl.properties.as_ref();
     let source_rows = accepted_table_rows(tbl, path, input);
     let column_count = tbl
         .grid
@@ -1500,6 +1574,14 @@ fn autofit_column_widths(
                 column_count,
                 &cell_conditional_selectors(row, cell),
             );
+            let no_wrap = cell
+                .properties
+                .as_ref()
+                .is_some_and(|properties| properties.no_wrap == Some(true));
+            if only_no_wrap && !no_wrap {
+                col_index = end;
+                continue;
+            }
             let (minimum, mut maximum) = match declared_nested_grid_width(cell) {
                 // Laying a nested table out at two trial widths would make it
                 // autofit twice as well, so a table nested `n` deep would cost
@@ -1561,6 +1643,9 @@ fn autofit_column_widths(
                 }
             };
             maximum = maximum.max(minimum);
+            // A cell that does not wrap needs the width of its longest line,
+            // so that is its minimum too.
+            let minimum = if no_wrap { maximum } else { minimum };
             // A cell's own preferred width narrows the maximum, but never
             // below what the content needs to render its longest word.
             if let Some(preferred) = table_width_to_pt(
@@ -1580,29 +1665,100 @@ fn autofit_column_widths(
         }
     }
 
-    for column in 0..column_count {
-        maxima[column] = maxima[column].max(minima[column]);
-    }
-    let total_min: f64 = minima.iter().sum();
-    let total_max: f64 = maxima.iter().sum();
-    if total_max < 0.01 {
-        // Nothing measurable, so the declared grid is a better answer than a
-        // table of zero-width columns.
+    Ok(Some((minima, maxima)))
+}
+
+/// The declared columns, widened where a cell that does not wrap needs more.
+///
+/// Word sizes the columns of an autofit table from the content, and a cell
+/// with `w:noWrap` cannot give up its longest line, so its column is at least
+/// as wide as that line. The columns that can give up room, down to what they
+/// already hold, pay for it in proportion to their slack, which keeps the
+/// table at its declared width as long as they have enough. `None` when no
+/// such cell needs more than its column has, or the layout is fixed.
+fn no_wrap_column_widths(
+    tbl: &CT_Tbl,
+    declared: &[f64],
+    available_width: f64,
+    styles: &CT_Styles,
+    input: &LayoutInput,
+    media: &MediaRegistry,
+    fm: &mut FontManager,
+    num_state: &NumberingState,
+    path: &[usize],
+    doc_grid: Option<&CT_DocGrid>,
+) -> Result<Option<Vec<f64>>> {
+    if tbl
+        .properties
+        .as_ref()
+        .and_then(|properties| properties.layout.as_deref())
+        == Some("fixed")
+        || available_width <= 0.0
+    {
         return Ok(None);
     }
-    let widths = if total_max <= available_width {
-        maxima
-    } else if total_min >= available_width {
-        let scale = available_width / total_min;
-        minima.iter().map(|width| width * scale).collect()
-    } else {
-        let slack = (available_width - total_min) / (total_max - total_min);
-        minima
-            .iter()
-            .zip(&maxima)
-            .map(|(minimum, maximum)| minimum + (maximum - minimum) * slack)
-            .collect()
+    let has_no_wrap = accepted_table_rows(tbl, path, input)
+        .iter()
+        .any(|(row, row_path)| {
+            layout_row_cells(row, row_path).iter().any(|(cell, _)| {
+                cell.properties
+                    .as_ref()
+                    .is_some_and(|properties| properties.no_wrap == Some(true))
+            })
+        });
+    if !has_no_wrap {
+        return Ok(None);
+    }
+    let Some((floors, _)) = measure_columns(
+        tbl,
+        available_width,
+        true,
+        styles,
+        input,
+        media,
+        fm,
+        num_state,
+        path,
+        doc_grid,
+    )?
+    else {
+        return Ok(None);
     };
+    if floors.len() != declared.len()
+        || floors
+            .iter()
+            .zip(declared)
+            .all(|(floor, width)| *floor <= *width + 0.01)
+    {
+        return Ok(None);
+    }
+    let mut widths: Vec<f64> = declared
+        .iter()
+        .zip(&floors)
+        .map(|(width, floor)| width.max(*floor))
+        .collect();
+    let excess = widths.iter().sum::<f64>() - declared.iter().sum::<f64>();
+    // A column can give up what it has over its own floor and over a tenth
+    // of its declared width.
+    let slack: Vec<f64> = widths
+        .iter()
+        .zip(declared)
+        .zip(&floors)
+        .map(|((width, declared), floor)| {
+            if *width > declared + 0.01 {
+                0.0
+            } else {
+                (width - floor.max(declared * 0.1)).max(0.0)
+            }
+        })
+        .collect();
+    let total_slack: f64 = slack.iter().sum();
+    if total_slack > 0.0 {
+        let paid = excess.min(total_slack);
+        for (width, slack) in widths.iter_mut().zip(&slack) {
+            *width -= paid * slack / total_slack;
+        }
+    }
     Ok(Some(widths))
 }
 
