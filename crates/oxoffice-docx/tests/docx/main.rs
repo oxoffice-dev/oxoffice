@@ -49,6 +49,7 @@ mod sections_and_headers;
 mod settings_strings;
 mod stack_size;
 mod story_paragraphs;
+mod strict_open_xml;
 mod support;
 mod tables;
 mod text_and_runs;

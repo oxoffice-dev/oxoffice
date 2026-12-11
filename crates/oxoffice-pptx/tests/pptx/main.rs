@@ -22,5 +22,6 @@ mod shapes_and_text;
 mod shapes_walk;
 mod slides_and_layouts;
 mod stack;
+mod strict_open_xml;
 mod support;
 mod tables;

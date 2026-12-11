@@ -18,7 +18,9 @@ crates/
                          embedded-content and package-signature checks,
                          what a compound file holds (legacy or encrypted),
                          the core / app / custom property parts patched in
-                         place (properties.rs)
+                         place (properties.rs), Strict names rewritten to their
+                         Transitional twins (strict.rs, called by the docx and
+                         pptx open: a save writes Transitional)
   oxoffice-media         image and media sniffing, dimensions, DPI, MIME,
                          and, behind the `svg` feature, the SVG rasteriser
                          (resvg) that writes the PNG fallback of an SVG picture

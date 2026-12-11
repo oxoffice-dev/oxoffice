@@ -76,7 +76,9 @@ impl Presentation {
     }
 
     /// Opens a package read from bytes, keeping what it parsed for commits.
-    pub(super) fn from_read_package(package: OpcPackage) -> Result<Self> {
+    pub(super) fn from_read_package(mut package: OpcPackage) -> Result<Self> {
+        // Strict Open XML is read as the Transitional presentation it twins.
+        oxoffice_opc::strict::strict_to_transitional(&mut package)?;
         let mut presentation = Self::from_package(package)?;
         presentation.parsed = Some(Arc::new(Parsed::of(&presentation, None)));
         presentation.baseline = Some(Arc::new(presentation.package.clone()));
