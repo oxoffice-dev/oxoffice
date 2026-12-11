@@ -43,26 +43,46 @@ fn a_file_whose_parts_start_with_a_byte_order_mark_compares_with_itself() {
 }
 
 #[test]
-fn a_numbering_part_repeating_an_instance_id_compares_and_is_kept() {
+fn a_numbering_part_repeating_an_instance_id_takes_the_first_and_is_kept() {
+    // Two lists, a decimal one and a bullet one; the part then writes the
+    // bullet instance again under the decimal one's id, as a producer does.
     let mut doc = Document::new();
-    let definition = doc
+    let decimal = doc
         .add_numbering_definition(&[ListLevel::decimal().level_text("%1.")])
         .unwrap();
-    let list = doc.add_numbering_instance(definition, &[]).unwrap();
+    let bullet = doc
+        .add_numbering_definition(&[ListLevel::bullet()])
+        .unwrap();
+    let list = doc.add_numbering_instance(decimal, &[]).unwrap();
+    let other = doc.add_numbering_instance(bullet, &[]).unwrap();
     doc.add_paragraph("item").numbering(list, 0);
     let repeat = |doc: &mut Document| {
         with_parts(doc, |package| {
             let xml = String::from_utf8(package.get_part("/word/numbering.xml").unwrap().to_vec())
                 .unwrap();
-            let start = xml.find("<w:num ").unwrap();
-            let end = start + xml[start..].find("</w:num>").unwrap() + "</w:num>".len();
-            let instance = xml[start..end].to_owned();
-            let repeated = format!("{}{instance}{}", &xml[..end], &xml[end..]);
+            let last = xml.rfind("</w:num>").unwrap() + "</w:num>".len();
+            let start = xml.rfind(&format!(r#"<w:num w:numId="{other}""#)).unwrap();
+            let copy = xml[start..last].replace(
+                &format!(r#"w:numId="{other}""#),
+                &format!(r#"w:numId="{list}""#),
+            );
+            let repeated = format!("{}{copy}{}", &xml[..last], &xml[last..]);
             package.set_part("/word/numbering.xml", repeated.into_bytes());
         })
     };
     let mut original = repeat(&mut doc);
     let edited = repeat(&mut doc);
+    assert_eq!(
+        original.numbering_instance(list).unwrap().definition_id,
+        decimal
+    );
+    let layout = original.layout_deterministic().unwrap();
+    let marker = layout
+        .document_body_paragraph_numbering(original.content_index_of_paragraph(0).unwrap())
+        .unwrap()
+        .marker_text
+        .clone();
+    assert_eq!(marker, "1.");
     let before =
         crate::support::package_parts(&original.to_bytes().unwrap())["word/numbering.xml"].clone();
     original.compare(&edited, AUTHOR, DATE).unwrap();
@@ -71,8 +91,12 @@ fn a_numbering_part_repeating_an_instance_id_compares_and_is_kept() {
     assert_eq!(after, before);
     assert_eq!(
         String::from_utf8_lossy(&after).matches("<w:num ").count(),
-        2
+        3
     );
+    // A list edit is no longer refused for the repeated id.
+    original
+        .add_numbering_definition(&[ListLevel::decimal()])
+        .unwrap();
 }
 
 #[test]

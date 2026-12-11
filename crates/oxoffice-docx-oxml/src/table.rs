@@ -63,8 +63,8 @@ impl TableScalar {
 
     pub(crate) fn unsigned(self, value: &str) -> Result<u32> {
         let value = value.parse()?;
-        // Word draws a cell spanning no column as one column wide, and opens
-        // the file: a span of 0 reads as 1.
+        // Word opens a file with a span of 0. A cell spans at least one
+        // column, so a span of 0 reads as 1 (our choice of reading).
         if matches!(self, Self::PositiveSpan) && value == 0 {
             return Ok(1);
         }

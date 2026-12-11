@@ -1161,9 +1161,10 @@ impl DocumentIdentifiers {
                 Self::insert_unique(&mut self.comment_ids, value, "comment")?;
                 self.floors.forget_comments();
             }
-            // Word opens a numbering part that defines an id twice and uses
-            // the first definition. The calls that take a new id only need
-            // it free: a repetition is no error.
+            // A producer may write one id twice, and Word opens the file.
+            // We take the first definition (a choice: no Word reference says
+            // which one Word uses). This scan only records which ids are
+            // taken, so a repetition is no error here.
             IdentifierDefinition::AbstractNumbering(value) => {
                 self.abstract_numbering_ids.insert(value);
             }
