@@ -1,5 +1,6 @@
 //! Files that Word opens and that a producer wrote with a harmless quirk: a
-//! byte order mark, a numbering id written twice. A file compares with itself.
+//! byte order mark, a numbering id written twice, a cell spanning no column.
+//! A file compares with itself.
 
 use std::io::Cursor;
 
@@ -72,4 +73,13 @@ fn a_numbering_part_repeating_an_instance_id_compares_and_is_kept() {
         String::from_utf8_lossy(&after).matches("<w:num ").count(),
         2
     );
+}
+
+#[test]
+fn a_cell_spanning_no_column_reads_as_one_column_wide() {
+    let body = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="0"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let mut original = doc_with_body(body);
+    let edited = doc_with_body(body);
+    original.compare(&edited, AUTHOR, DATE).unwrap();
+    assert_eq!(original.tables()[0].row(0).unwrap().cell_count(), 2);
 }

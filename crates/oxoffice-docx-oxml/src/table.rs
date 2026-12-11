@@ -63,10 +63,10 @@ impl TableScalar {
 
     pub(crate) fn unsigned(self, value: &str) -> Result<u32> {
         let value = value.parse()?;
+        // Word draws a cell spanning no column as one column wide, and opens
+        // the file: a span of 0 reads as 1.
         if matches!(self, Self::PositiveSpan) && value == 0 {
-            return Err(OxmlError::InvalidValue(
-                "w:gridSpan must be positive".to_owned(),
-            ));
+            return Ok(1);
         }
         Ok(value)
     }
