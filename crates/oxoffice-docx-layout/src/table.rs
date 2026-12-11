@@ -1839,16 +1839,23 @@ fn layout_cell_content(
         }
     }
     // Two consecutive paragraphs of a cell are one flow, so Word keeps the
-    // larger of their facing spacing there as it does in the body. The space
-    // before is reduced here to what it adds below the space after above it,
-    // which keeps the cell height a plain sum. A nested table breaks the run.
-    if !input.do_not_use_html_paragraph_auto_spacing {
-        for index in 1..blocks.len() {
-            if let [CellBlock::Paragraph(previous), CellBlock::Paragraph(next)] =
-                &mut blocks[index - 1..=index]
-            {
-                next.space_before = (next.space_before - previous.space_after).max(0.0);
-            }
+    // larger of their facing spacing there as it does in the body, minus what
+    // contextual spacing drops. The space before is reduced here to what it
+    // adds below the space after above it, which keeps the cell height a plain
+    // sum. A nested table breaks the run.
+    // HTML auto spacing does not reach past the edge of the cell.
+    let last = blocks.len().saturating_sub(1);
+    for (index, block) in blocks.iter_mut().enumerate() {
+        if let CellBlock::Paragraph(paragraph) = block {
+            paragraph.drop_auto_spacing_at_story_edge(index == 0, index == last);
+        }
+    }
+    for index in 1..blocks.len() {
+        if let [CellBlock::Paragraph(previous), CellBlock::Paragraph(next)] =
+            &mut blocks[index - 1..=index]
+        {
+            let gap = previous.gap_above(next, input.do_not_use_html_paragraph_auto_spacing);
+            next.space_before = gap - previous.space_after;
         }
     }
     Ok((blocks, semantics))

@@ -68,6 +68,25 @@ fn raw_signature(raw: &[u8]) -> String {
     format!("x:{raw:?}")
 }
 
+/// Nested signatures written one after the other, each behind its length, so
+/// that a signature is never escaped again by the one around it: written
+/// with `{:?}` at each level, the escapes double with the depth and a control
+/// 30 levels deep asks for gigabytes.
+fn framed(parts: impl IntoIterator<Item = String>) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from("[");
+    for part in parts {
+        let _ = write!(out, "{}#{part},", part.len());
+    }
+    out.push(']');
+    out
+}
+
+/// A control signature with the place it sits at in its table or row.
+fn placed(at: impl std::fmt::Debug, raw_before: impl std::fmt::Debug, signature: String) -> String {
+    format!("{at:?}/{raw_before:?}/{}#{signature}", signature.len())
+}
+
 pub(super) fn body_signature(content: &BodyContent) -> String {
     match content {
         BodyContent::Paragraph(paragraph) => format!("p:{}", paragraph_signature(paragraph)),
@@ -197,41 +216,48 @@ pub(super) fn has_edge_whitespace(text: &str) -> bool {
 
 fn table_signature(table: &CT_Tbl) -> String {
     format!(
-        "{:?}:{:?}:{:?}:{:?}",
+        "{:?}:{}:{:?}:{}",
         table.grid,
-        table.rows.iter().map(row_signature).collect::<Vec<_>>(),
+        framed(table.rows.iter().map(row_signature)),
         table.extra_xml,
-        table
-            .content_controls
-            .iter()
-            .map(|(at, raw_before, control)| (at, raw_before, control_signature(control)))
-            .collect::<Vec<_>>()
+        framed(
+            table
+                .content_controls
+                .iter()
+                .map(|(at, raw_before, control)| placed(
+                    at,
+                    raw_before,
+                    control_signature(control)
+                ))
+        )
     )
 }
 
 fn row_signature(row: &CT_Row) -> String {
     format!(
-        "{:?}:{:?}:{:?}",
-        row.cells.iter().map(cell_signature).collect::<Vec<_>>(),
+        "{}:{:?}:{}",
+        framed(row.cells.iter().map(cell_signature)),
         row_raw_children(row),
-        row.content_controls
-            .iter()
-            .map(|(at, raw_before, control)| (at, raw_before, control_signature(control)))
-            .collect::<Vec<_>>()
+        framed(
+            row.content_controls
+                .iter()
+                .map(|(at, raw_before, control)| placed(
+                    at,
+                    raw_before,
+                    control_signature(control)
+                ))
+        )
     )
 }
 
 fn cell_signature(cell: &oxoffice_docx_oxml::table::CT_Tc) -> String {
     format!(
-        "{:?}:{:?}",
-        cell.content
-            .iter()
-            .map(|content| match content {
-                CellContent::Paragraph(paragraph) => paragraph_signature(paragraph),
-                CellContent::Table(table) => table_signature(table),
-                CellContent::ContentControl(control) => control_signature(control),
-            })
-            .collect::<Vec<_>>(),
+        "{}:{:?}",
+        framed(cell.content.iter().map(|content| match content {
+            CellContent::Paragraph(paragraph) => paragraph_signature(paragraph),
+            CellContent::Table(table) => table_signature(table),
+            CellContent::ContentControl(control) => control_signature(control),
+        })),
         cell.extra_xml
     )
 }
@@ -239,22 +265,18 @@ fn cell_signature(cell: &oxoffice_docx_oxml::table::CT_Tc) -> String {
 fn control_signature(control: &CT_Sdt) -> String {
     let properties = control_property_signature(control);
     format!(
-        "{:?}:{:?}",
+        "{:?}:{}",
         properties,
-        control
-            .content
-            .iter()
-            .filter_map(|content| match content {
-                SdtContent::Paragraph(paragraph) => Some(paragraph_signature(paragraph)),
-                SdtContent::Table(table) => Some(table_signature(table)),
-                SdtContent::Row(row) => Some(row_signature(row)),
-                SdtContent::Cell(cell) => Some(cell_signature(cell)),
-                SdtContent::Run(run) => Some(run_signature(run)),
-                SdtContent::ContentControl(control) => Some(control_signature(control)),
-                SdtContent::RawXml(raw) if raw.iter().all(u8::is_ascii_whitespace) => None,
-                SdtContent::RawXml(raw) => Some(format!("{raw:?}")),
-            })
-            .collect::<Vec<_>>()
+        framed(control.content.iter().filter_map(|content| match content {
+            SdtContent::Paragraph(paragraph) => Some(paragraph_signature(paragraph)),
+            SdtContent::Table(table) => Some(table_signature(table)),
+            SdtContent::Row(row) => Some(row_signature(row)),
+            SdtContent::Cell(cell) => Some(cell_signature(cell)),
+            SdtContent::Run(run) => Some(run_signature(run)),
+            SdtContent::ContentControl(control) => Some(control_signature(control)),
+            SdtContent::RawXml(raw) if raw.iter().all(u8::is_ascii_whitespace) => None,
+            SdtContent::RawXml(raw) => Some(format!("{raw:?}")),
+        }))
     )
 }
 
@@ -932,60 +954,61 @@ pub(super) fn run_signature_with_options(run: &CT_R, options: &ComparisonOptions
 
 pub(super) fn table_signature_with_options(table: &CT_Tbl, options: &ComparisonOptions) -> String {
     format!(
-        "{:?}:{:?}:{:?}:{:?}",
+        "{:?}:{}:{:?}:{}",
         table.grid,
-        table
-            .rows
-            .iter()
-            .map(|row| row_signature_with_options(row, options))
-            .collect::<Vec<_>>(),
+        framed(
+            table
+                .rows
+                .iter()
+                .map(|row| row_signature_with_options(row, options))
+        ),
         table.extra_xml,
-        table
-            .content_controls
-            .iter()
-            .map(|(at, raw_before, control)| (
-                at,
-                raw_before,
-                control_signature_with_options(control, options),
-            ))
-            .collect::<Vec<_>>()
+        framed(
+            table
+                .content_controls
+                .iter()
+                .map(|(at, raw_before, control)| placed(
+                    at,
+                    raw_before,
+                    control_signature_with_options(control, options)
+                ))
+        )
     )
 }
 
 pub(super) fn row_signature_with_options(row: &CT_Row, options: &ComparisonOptions) -> String {
     format!(
-        "{:?}:{:?}:{:?}",
-        row.cells
-            .iter()
-            .map(|cell| cell_signature_with_options(cell, options))
-            .collect::<Vec<_>>(),
+        "{}:{:?}:{}",
+        framed(
+            row.cells
+                .iter()
+                .map(|cell| cell_signature_with_options(cell, options))
+        ),
         row_raw_children(row),
-        row.content_controls
-            .iter()
-            .map(|(at, raw_before, control)| (
-                at,
-                raw_before,
-                control_signature_with_options(control, options),
-            ))
-            .collect::<Vec<_>>()
+        framed(
+            row.content_controls
+                .iter()
+                .map(|(at, raw_before, control)| placed(
+                    at,
+                    raw_before,
+                    control_signature_with_options(control, options)
+                ))
+        )
     )
 }
 
 fn cell_signature_with_options(cell: &CT_Tc, options: &ComparisonOptions) -> String {
     format!(
-        "{:?}:{:?}",
-        cell.content
-            .iter()
-            .map(|content| match content {
-                CellContent::Paragraph(paragraph) => {
-                    paragraph_signature_with_options(paragraph, options)
-                }
-                CellContent::Table(table) => table_signature_with_options(table, options),
-                CellContent::ContentControl(control) => {
-                    control_signature_with_options(control, options)
-                }
-            })
-            .collect::<Vec<_>>(),
+        "{}:{:?}",
+        framed(cell.content.iter().map(|content| match content {
+            CellContent::Paragraph(paragraph) => {
+                paragraph_signature_with_options(paragraph, options)
+            }
+            CellContent::Table(table) => table_signature_with_options(table, options),
+            CellContent::ContentControl(control) => {
+                control_signature_with_options(control, options)
+            }
+        })),
         cell.extra_xml
     )
 }
@@ -1025,7 +1048,11 @@ pub(super) fn control_signature_with_options(
         }
     }
     close(&mut scalars, &mut content);
-    format!("{:?}:{:?}", control_property_signature(control), content)
+    format!(
+        "{:?}:{}",
+        control_property_signature(control),
+        framed(content)
+    )
 }
 
 pub(super) fn control_content_signature_with_options(

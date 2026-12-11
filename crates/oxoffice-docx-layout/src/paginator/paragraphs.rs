@@ -18,7 +18,7 @@ pub(super) fn paginate_paragraph<B: LayoutBlockLike>(
             .map(|(height, central)| (height, central, pager.fm)),
         ..para
     };
-    let space_before = pager.space_before(para.space_before);
+    let space_before = pager.space_before(para.block);
 
     // Flow the paragraph around anything floating in its band of the page,
     // before anything is measured. A reflow changes the paragraph's height, so
@@ -173,12 +173,12 @@ pub(super) fn paginate_paragraph<B: LayoutBlockLike>(
     // Render the paragraph. The ordinary collapsed spacing remains outside
     // line metrics, but the grouped sides must bridge that priced gap.
     let border_gap = if para.border_group_before && pager.cursor_y > 0.0 {
-        pager.previous_space_after + pager.space_before(para.space_before)
+        pager.previous_space_after() + pager.space_before(para.block)
     } else {
         0.0
     };
     pager.record_pending_outline();
-    pager.cursor_y += pager.space_before(para.space_before);
+    pager.cursor_y += pager.space_before(para.block);
 
     if let Some(body_index) = body_index {
         pager.record_body_fragment(
@@ -239,7 +239,7 @@ pub(super) fn paginate_paragraph<B: LayoutBlockLike>(
     pager.cursor_y += para.content_height();
     pager.ink_bottom = pager.cursor_y;
     pager.cursor_y += para.space_after;
-    pager.previous_space_after = para.space_after;
+    pager.previous_paragraph = Some(para.block.spacing_edge());
     pager.mark_content();
 }
 
@@ -259,26 +259,25 @@ fn keep_next_chain_height<B: LayoutBlockLike>(
     pager: &Pager,
 ) -> f64 {
     let mut height = para.content_height();
-    let mut space_after = para.space_after;
+    let mut previous = para;
     for next in &blocks[block_idx + 1..] {
         if next.page_break_before() || height > pager.content_height {
             break;
         }
         let Some(paragraph) = next.paragraph() else {
             if let Some(table) = next.table() {
-                height += space_after + table.rows.first().map_or(0.0, |row| row.height);
+                height += previous.space_after + table.rows.first().map_or(0.0, |row| row.height);
             }
             break;
         };
-        height += if pager.geometry.do_not_use_html_paragraph_auto_spacing {
-            space_after + paragraph.space_before
-        } else {
-            space_after.max(paragraph.space_before)
-        };
+        height += previous.gap_above(
+            paragraph.block,
+            pager.geometry.do_not_use_html_paragraph_auto_spacing,
+        );
         let page_break = forced_page_split(&paragraph.lines);
         if paragraph.keep_next && page_break.is_none() {
             height += paragraph.content_height();
-            space_after = paragraph.space_after;
+            previous = paragraph.block;
             continue;
         }
         let opening = if paragraph.keep_lines || paragraph.lines.len() <= 2 {
@@ -321,7 +320,7 @@ fn render_para_split(
 ) {
     // Render lines before split on current page.
     let border_gap = if para.border_group_before && pager.cursor_y > 0.0 {
-        pager.previous_space_after + space_before
+        pager.previous_space_after() + space_before
     } else {
         0.0
     };
@@ -442,6 +441,10 @@ fn render_para_split(
             reflow: para.reflow.clone(),
             content_offset_top: 0.0,
             absorbed_by_section_break: para.absorbed_by_section_break,
+            contextual_spacing: para.contextual_spacing,
+            spacing_style: para.spacing_style.clone(),
+            auto_space_before: false,
+            auto_space_after: para.auto_space_after,
         };
         let continuation_paint = para
             .paint
@@ -515,7 +518,7 @@ fn render_para_split(
     pager.claim_notes(remaining_lines);
     pager.ink_bottom = remaining_height;
     pager.cursor_y = remaining_height + para.space_after;
-    pager.previous_space_after = para.space_after;
+    pager.previous_paragraph = Some(para.block.spacing_edge());
     pager.mark_content();
     if ends_with_run_page_break {
         pager.trailing_run_page_break_before = Some(block_idx + 1);

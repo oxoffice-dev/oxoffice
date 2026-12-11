@@ -1054,6 +1054,15 @@ fn merge_direct_ppr(effective: &mut CT_PPr, direct: &CT_PPr) {
     if direct.space_after.is_some() {
         effective.space_after = direct.space_after;
     }
+    if direct.before_autospacing.is_some() {
+        effective.before_autospacing = direct.before_autospacing;
+    }
+    if direct.after_autospacing.is_some() {
+        effective.after_autospacing = direct.after_autospacing;
+    }
+    if direct.contextual_spacing.is_some() {
+        effective.contextual_spacing = direct.contextual_spacing;
+    }
     if direct.line_spacing.is_some() {
         effective.line_spacing = direct.line_spacing;
     }
