@@ -93,3 +93,57 @@ fn a_document_with_some_parts_strict_is_read() {
     let doc = Document::from_bytes(&mixed).expect("a mixed package opens");
     assert_eq!(texts(&doc), ["mixed"]);
 }
+
+const URL: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+
+/// A document that cites a `purl.oclc.org` address three ways: as the target
+/// of an external hyperlink, in a HYPERLINK field and in its text.
+fn citing_the_address() -> Vec<u8> {
+    let body = format!(
+        "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>\
+         <w:r><w:instrText xml:space=\"preserve\"> HYPERLINK \"{URL}\" </w:instrText></w:r>\
+         <w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>link</w:t></w:r>\
+         <w:r><w:fldChar w:fldCharType=\"end\"/></w:r>\
+         <w:r><w:t>see \"{URL}\"</w:t></w:r></w:p>"
+    );
+    let mut package =
+        OpcPackage::from_reader(Cursor::new(docx_with_body(&body))).expect("package opens");
+    package
+        .part_rels
+        .get_mut("/word/document.xml")
+        .expect("main part relationships")
+        .add_external(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+            URL,
+        );
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).expect("package writes");
+    out.into_inner()
+}
+
+#[test]
+fn an_address_in_a_target_a_field_or_the_text_is_never_rewritten() {
+    for (kind, bytes) in [
+        ("Transitional", citing_the_address()),
+        ("Strict", made_strict(citing_the_address(), None, true)),
+    ] {
+        let mut doc = Document::from_bytes(&bytes).expect("opens");
+        assert!(
+            texts(&doc)[0].ends_with(&format!("see \"{URL}\"")),
+            "{kind}"
+        );
+        let saved = doc.to_bytes().expect("saves");
+        let package = OpcPackage::from_reader(Cursor::new(saved)).expect("package opens");
+        let main =
+            String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec()).unwrap();
+        assert_eq!(main.matches(URL).count(), 2, "{kind}: field and text");
+        let relationships = &package.part_rels["/word/document.xml"];
+        assert!(
+            relationships
+                .items
+                .iter()
+                .any(|item| item.target == URL && item.target_mode.as_deref() == Some("External")),
+            "{kind}: target"
+        );
+    }
+}

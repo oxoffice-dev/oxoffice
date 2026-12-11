@@ -16,6 +16,9 @@ impl Presentation {
     /// The presentation remembers the file, and [`Presentation::save`]
     /// refuses to replace it unless asked, see
     /// [`Presentation::save_with_options`].
+    ///
+    /// A Strict Open XML presentation is read as the Transitional one it twins,
+    /// and a save writes Transitional.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let (package, source) = OpcPackage::open_tracked(path.as_ref())?;
         let mut presentation = Self::from_read_package(package)?;
@@ -51,6 +54,9 @@ impl Presentation {
     }
 
     /// Opens a presentation from in-memory `.pptx` bytes.
+    ///
+    /// A Strict Open XML presentation is read as the Transitional one it twins,
+    /// and a save writes Transitional.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         Self::from_read_package(OpcPackage::from_reader(Cursor::new(bytes))?)
     }

@@ -697,11 +697,13 @@ class Presentation:
     def __new__(cls, path: _Path | _BinaryIO | None = None) -> Presentation: ...
     @staticmethod
     def open(path: _Path | _BinaryIO) -> Presentation:
-        """Opens the presentation at ``path`` (or from a seekable binary stream), as ``Presentation(path)`` does."""
+        """Opens the presentation at ``path`` (or from a seekable binary stream), as ``Presentation(path)`` does. A Strict
+        Open XML presentation is read as the Transitional one it twins, and a save writes Transitional."""
 
     @staticmethod
     def from_bytes(bytes: bytes) -> Presentation:
-        """Opens a presentation from the bytes of a file, as ``Presentation(BytesIO(data))`` does."""
+        """Opens a presentation from the bytes of a file, as ``Presentation(BytesIO(data))`` does. A Strict Open XML
+        presentation is read as the Transitional one it twins, and a save writes Transitional."""
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Presentation:
         """Opens the password-protected presentation at ``path``.

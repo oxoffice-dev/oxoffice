@@ -2536,12 +2536,14 @@ class Document:
     def open(path: _Path | _BinaryIO) -> Document:
         """Open the document at ``path``, a filesystem path or a seekable binary stream read from its start (use
         ``Document.from_bytes`` for bytes). ``PackageError`` when the file is missing or is not a valid package.
+        A Strict Open XML document is read as the Transitional one it twins, and ``save`` writes Transitional.
         Static method.
         """
     @staticmethod
     def from_bytes(bytes: bytes) -> Document:
         """Static method: opens a document from the bytes of a .docx or .dotx file. Raises ``PackageError`` when the
-        bytes are not a valid package.
+        bytes are not a valid package. A Strict Open XML document is read as the Transitional one it twins, and a
+        save writes Transitional.
         """
     @staticmethod
     def open_encrypted(path: _Path, password: str) -> Document:

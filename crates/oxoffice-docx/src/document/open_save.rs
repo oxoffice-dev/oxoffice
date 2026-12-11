@@ -7,6 +7,9 @@ impl Document {
     ///
     /// The document remembers the file, and [`Document::save`] refuses to
     /// replace it unless asked, see [`Document::save_with_options`].
+    ///
+    /// A Strict Open XML document is read as the Transitional one it twins, and
+    /// a save writes Transitional.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let (package, source) = OpcPackage::open_tracked(path.as_ref())?;
         let mut document = Self::from_opened_package(package, true, None)?;
@@ -54,6 +57,9 @@ impl Document {
     }
 
     /// Open a document from bytes.
+    ///
+    /// A Strict Open XML document (Word's "Strict Open XML Document") is read as the
+    /// Transitional one it twins, and a save writes Transitional.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         Self::from_bytes_with_limits(bytes, PackageReadLimits::UNBOUNDED)
     }
