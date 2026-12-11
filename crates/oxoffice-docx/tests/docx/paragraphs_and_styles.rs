@@ -1522,37 +1522,30 @@ fn effective_tab_stops_of_the_direct_layer_replace_those_of_the_style() {
 #[test]
 fn a_paragraph_with_two_property_elements_keeps_the_first_and_the_second_as_written() {
     // Word keeps the properties of the first `w:pPr` of a paragraph. The
-    // second is no schema content: it is kept as written, after the first.
-    let body = concat!(
-        r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:pPr><w:jc w:val="right"/></w:pPr>"#,
-        r#"<w:r><w:t>text</w:t></w:r></w:p>"#,
-    );
-    let mut doc = doc_with_body(body);
-    assert_eq!(
-        doc.paragraph(0).unwrap().alignment(),
-        Some(Alignment::Center)
-    );
-    let bytes = doc.to_bytes().unwrap();
-    let main =
-        String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
+    // second is no schema content: it is kept as written, after the first,
+    // also when the paragraph is written again after an edit.
+    let paragraph =
+        |properties: &str| format!(r#"<w:p>{properties}<w:r><w:t>text</w:t></w:r></w:p>"#);
+    let first = r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#;
+    let edited_first = r#"<w:pPr><w:jc w:val="left"/></w:pPr>"#;
+    for second in [r#"<w:pPr><w:jc w:val="right"/></w:pPr>"#, "<w:pPr/>"] {
+        let body = paragraph(&format!("{first}{second}"));
+        let mut doc = doc_with_body(&body);
+        assert_eq!(
+            doc.paragraph(0).unwrap().alignment(),
+            Some(Alignment::Center)
+        );
+        doc.paragraph_mut(0).unwrap().set_alignment(Alignment::Left);
+        let bytes = doc.to_bytes().unwrap();
+        let main =
+            String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
+                .unwrap();
+        let expected = paragraph(&format!("{edited_first}{second}"));
+        assert!(main.contains(&expected), "{main}");
+        // Compared with itself, the paragraph is unchanged.
+        let mut original = doc_with_body(&body);
+        original
+            .compare(&doc_with_body(&body), "Reviewer", "2026-11-21T09:00:00Z")
             .unwrap();
-    assert!(main.contains(body), "{main}");
-    // A second element with nothing inside is kept as written too.
-    let empty = concat!(
-        r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:pPr/><w:r><w:t>text</w:t></w:r></w:p>"#,
-    );
-    let mut emptied = doc_with_body(empty);
-    assert_eq!(
-        emptied.paragraph(0).unwrap().alignment(),
-        Some(Alignment::Center)
-    );
-    let bytes = emptied.to_bytes().unwrap();
-    let main =
-        String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
-            .unwrap();
-    assert!(main.contains(empty), "{main}");
-    // Compared with itself, the paragraph is unchanged.
-    let edited = doc_with_body(body);
-    doc.compare(&edited, "Reviewer", "2026-11-21T09:00:00Z")
-        .unwrap();
+    }
 }
