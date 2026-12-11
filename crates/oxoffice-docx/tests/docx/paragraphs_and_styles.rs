@@ -1219,6 +1219,27 @@ fn doc_with_rtf_styles() -> Document {
 }
 
 #[test]
+fn odt_export_writes_the_theme_font_of_a_style_over_the_default_family() {
+    let mut doc = doc_with_rtf_styles();
+    doc.set_default_font_name_value(Some("Times New Roman"))
+        .unwrap();
+    let odt = doc.to_odt_bytes().unwrap();
+    let reread = Document::from_odt_bytes(&odt.bytes).unwrap().document;
+    let font = |index: usize| {
+        reread
+            .paragraph(index)
+            .unwrap()
+            .run(0)
+            .unwrap()
+            .font_name()
+            .map(str::to_owned)
+    };
+    // The quote style names the theme's heading font; the body keeps Times.
+    assert_eq!(font(2).as_deref(), Some("Cambria"));
+    assert_ne!(font(1).as_deref(), Some("Cambria"));
+}
+
+#[test]
 fn rtf_export_keeps_the_old_paragraph_spacing_a_docx_file_asks_for() {
     let mut doc = doc_with_rtf_styles();
     doc.set_compatibility_option(

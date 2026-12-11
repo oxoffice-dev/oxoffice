@@ -464,6 +464,17 @@ fn layout_header_footer_variant_uncached(
             index += 1;
         }
     }
+    // HTML auto spacing does not reach past the edge of the story.
+    let flow_blocks = directions
+        .iter()
+        .enumerate()
+        .filter(|(_, facts)| matches!(facts.placement, paginator::HeaderFooterPlacement::Flow))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    if let (Some(&first), Some(&last)) = (flow_blocks.first(), flow_blocks.last()) {
+        blocks[first].drop_auto_spacing_at_story_edge(true, false);
+        blocks[last].drop_auto_spacing_at_story_edge(false, true);
+    }
     let ordinary = blocks
         .iter()
         .zip(&directions)
@@ -472,7 +483,7 @@ fn layout_header_footer_variant_uncached(
         })
         .collect::<Vec<_>>();
     let groups = block::paragraph_border_groups(&ordinary);
-    let mut after: f64 = 0.0;
+    let mut previous: Option<usize> = None;
     for index in 0..blocks.len() {
         let flow = matches!(
             &directions[index].placement,
@@ -481,11 +492,11 @@ fn layout_header_footer_variant_uncached(
         if !flow {
             continue;
         }
-        let gap = if input.do_not_use_html_paragraph_auto_spacing {
-            after + blocks[index].space_before
-        } else {
-            after.max(blocks[index].space_before)
-        };
+        let gap = paragraph_gap(
+            previous.map(|previous| &blocks[previous]),
+            &blocks[index],
+            input.do_not_use_html_paragraph_auto_spacing,
+        );
         directions[index].flow_gap = gap;
         if matches!(
             directions[index].placement,
@@ -494,7 +505,7 @@ fn layout_header_footer_variant_uncached(
             directions[index].border_gap = if groups[index].0 { gap } else { 0.0 };
             blocks[index].remove_group_border_edges(groups[index].0, groups[index].1);
         }
-        after = blocks[index].space_after;
+        previous = Some(index);
     }
     Ok(HeaderFooterVariantContent {
         blocks,
@@ -509,18 +520,24 @@ fn price_furniture_paragraphs(
     additive: bool,
 ) {
     let groups = block::paragraph_border_groups(&blocks.iter().map(Some).collect::<Vec<_>>());
-    let mut after: f64 = 0.0;
+    let mut previous: Option<crate::block::SpacingEdge> = None;
     for (index, block) in blocks.iter_mut().enumerate() {
-        let gap = if additive {
-            after + block.space_before
-        } else {
-            after.max(block.space_before)
-        };
+        let gap = previous.as_ref().map_or(block.space_before, |previous| {
+            previous.gap_above(block, additive)
+        });
         facts[index].flow_gap = gap;
         facts[index].border_gap = if groups[index].0 { gap } else { 0.0 };
         block.remove_group_border_edges(groups[index].0, groups[index].1);
-        after = block.space_after;
+        previous = Some(block.spacing_edge());
     }
+}
+
+/// The gap above a paragraph, from the paragraph that precedes it in the
+/// same story, if any: its own space before at the start of a story.
+fn paragraph_gap(previous: Option<&ParagraphBlock>, block: &ParagraphBlock, additive: bool) -> f64 {
+    previous.map_or(block.space_before, |previous| {
+        previous.gap_above(block, additive)
+    })
 }
 
 fn layout_watermark(

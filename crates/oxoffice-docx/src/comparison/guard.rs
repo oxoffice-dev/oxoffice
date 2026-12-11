@@ -206,13 +206,16 @@ impl GuardProjection<'_> {
         let mut outside = Vec::new();
         let mut bodies = Vec::new();
         let mut cursor = 0;
+        // Every box of a drawing (one box, or the boxes of a group) is read
+        // as a body; the drawing around them is compared once.
         let drawing_span = if drawing.is_some() {
-            if boxes.len() != 1 {
+            let span = boxes[0].3.clone();
+            if span.is_none() || boxes.iter().any(|(.., drawing)| *drawing != span) {
                 return Err(Error::Other(
                     "selected modeled drawing has ambiguous body source".into(),
                 ));
             }
-            boxes[0].3.clone()
+            span
         } else {
             None
         };
@@ -391,7 +394,7 @@ impl GuardProjection<'_> {
                             })
                             .count();
                         let selected = original.alt_drawings.get(index);
-                        if !selected.is_some_and(|drawing| {
+                        let modeled_box = selected.is_some_and(|drawing| {
                             drawing
                                 .anchor
                                 .as_ref()
@@ -403,12 +406,12 @@ impl GuardProjection<'_> {
                                         .and_then(|inline| inline.shape.as_ref())
                                 })
                                 .is_some_and(|shape| shape.text_body.is_some())
-                        }) {
-                            continue;
-                        }
+                        });
                         // An inline frame is read from its bytes outside the
-                        // box: its model leaves out the wrap distances.
-                        selected.filter(|drawing| drawing.anchor.is_some())
+                        // box: its model leaves out the wrap distances. So is
+                        // a drawing whose model holds no box, as a group of
+                        // boxes: each box is read from its source.
+                        selected.filter(|drawing| modeled_box && drawing.anchor.is_some())
                     } else {
                         None
                     };

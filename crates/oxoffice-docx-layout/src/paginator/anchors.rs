@@ -239,7 +239,8 @@ fn translate_element_shallow(element: &mut PositionedElement, dx: f64, dy: f64) 
 /// shape, which keeps all the justification and indent handling in one place.
 ///
 /// A shape whose extent is fixed shows `height` of text: Word hides the first
-/// line that does not fit whole, and every line after it.
+/// line that does not fit whole, and every line after it, except that the
+/// box's first line always shows.
 fn render_shape_text(
     text: &[ParagraphBlock],
     owners: Option<&[WordParagraphPaint]>,
@@ -255,26 +256,34 @@ fn render_shape_text(
     }
     let mut local = PaintLayers::default();
     let mut y = 0.0;
-    let mut previous_space_after = 0.0;
+    let mut previous: Option<&ParagraphBlock> = None;
     for (index, para) in text.iter().enumerate() {
         // Paragraph spacing as in the body: none above the first line, then
         // the part of the space before that exceeds the space after above.
         y += if y == 0.0 {
             0.0
-        } else if geometry.do_not_use_html_paragraph_auto_spacing {
-            para.space_before
+        } else if let Some(previous) = previous {
+            previous.gap_above(para, geometry.do_not_use_html_paragraph_auto_spacing)
+                - previous.space_after
         } else {
-            (para.space_before - previous_space_after).max(0.0)
+            para.space_before
         };
         let mut bottom = y + para.content_offset_top;
         let fit = height.map_or(para.lines.len(), |height| {
-            para.lines
+            let fit = para
+                .lines
                 .iter()
                 .take_while(|line| {
                     bottom += line.height;
                     bottom <= height + 0.01
                 })
-                .count()
+                .count();
+            // The box's first line is shown whole whatever its height.
+            if fit == 0 && index == 0 {
+                para.lines.len().min(1)
+            } else {
+                fit
+            }
         });
         let (kept, kept_paint);
         let (para, paint) = if fit < para.lines.len() {
@@ -313,7 +322,7 @@ fn render_shape_text(
             break;
         }
         y += para.content_height() + para.space_after;
-        previous_space_after = para.space_after;
+        previous = Some(&text[index]);
     }
     let dx = rect.x - geometry.margin_left;
     let dy = rect.y - geometry.margin_top;

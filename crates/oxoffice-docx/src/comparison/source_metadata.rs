@@ -7,6 +7,26 @@ use super::*;
 /// are source witnesses, not equality keys.
 pub(super) type ContentMetadata = BTreeMap<String, Vec<(usize, usize, Vec<String>)>>;
 
+/// Whether an attribute of a Word element is a producer identity: an rsid,
+/// or the w14 paragraph and text ids, which Word writes anew on every save.
+pub(super) fn producer_identity(owner: &[u8], namespace: &[u8], local: &[u8]) -> bool {
+    if namespace == W_NS.as_bytes() {
+        match owner {
+            b"p" => matches!(
+                local,
+                b"rsidRPr" | b"rsidR" | b"rsidDel" | b"rsidP" | b"rsidRDefault"
+            ),
+            b"r" => matches!(local, b"rsidRPr" | b"rsidDel" | b"rsidR"),
+            b"tr" => matches!(local, b"rsidR" | b"rsidTr" | b"rsidRPr" | b"rsidDel"),
+            _ => false,
+        }
+    } else {
+        namespace == b"http://schemas.microsoft.com/office/word/2010/wordml"
+            && matches!(owner, b"p" | b"tr")
+            && matches!(local, b"paraId" | b"textId")
+    }
+}
+
 // Ordinary proof inputs omit only the existing qualified producer identities.
 // The original source and the strict held-owner residual bridge stay untouched.
 fn ordinary_identity_filtered_source(xml: &str, inherited: &NamespaceBindings) -> Result<String> {
@@ -28,25 +48,8 @@ fn ordinary_identity_filtered_source(xml: &str, inherited: &NamespaceBindings) -
         let attribute = attribute.map_err(|error| Error::Other(error.to_string()))?;
         let (namespace, local) = reader.resolver().resolve_attribute(attribute.key);
         let identity = match namespace {
-            ResolveResult::Bound(Namespace(uri)) if uri == W_NS.as_bytes() => {
-                match owner.as_ref() {
-                    b"p" => matches!(
-                        local.as_ref(),
-                        b"rsidRPr" | b"rsidR" | b"rsidDel" | b"rsidP" | b"rsidRDefault"
-                    ),
-                    b"r" => matches!(local.as_ref(), b"rsidRPr" | b"rsidDel" | b"rsidR"),
-                    b"tr" => matches!(
-                        local.as_ref(),
-                        b"rsidR" | b"rsidTr" | b"rsidRPr" | b"rsidDel"
-                    ),
-                    _ => false,
-                }
-            }
-            ResolveResult::Bound(Namespace(uri))
-                if uri == b"http://schemas.microsoft.com/office/word/2010/wordml" =>
-            {
-                matches!(owner.as_ref(), b"p" | b"tr")
-                    && matches!(local.as_ref(), b"paraId" | b"textId")
+            ResolveResult::Bound(Namespace(uri)) => {
+                producer_identity(owner.as_ref(), uri, local.as_ref())
             }
             _ => false,
         };

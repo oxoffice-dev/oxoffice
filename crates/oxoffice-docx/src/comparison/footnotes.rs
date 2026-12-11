@@ -317,6 +317,73 @@ impl NotePart {
         Ok(self.retained_records()?.len().saturating_sub(specials))
     }
 
+    /// This part without its producer identities (see [`producer_identity`]).
+    /// Word writes new rsids and paragraph ids into the separators on every
+    /// save, so the shells of two saves compare alike without them.
+    fn without_producer_identities(&self) -> Result<Self> {
+        let tree = crate::revision::XmlTree::parse(self.xml.as_bytes())?;
+        let mut edits = Vec::new();
+        for (index, node) in tree.elements.iter().enumerate() {
+            if !node.word || !matches!(node.local.as_str(), "p" | "r" | "tr") {
+                continue;
+            }
+            let scope = tree
+                .source_scope(index)
+                .into_iter()
+                .collect::<BTreeMap<_, _>>();
+            let mut reader = Reader::from_str(&self.xml[node.start..node.open_end]);
+            let (Event::Start(start) | Event::Empty(start)) = reader
+                .read_event()
+                .map_err(|error| Error::Other(error.to_string()))?
+            else {
+                unreachable!("element opening");
+            };
+            let mut kept = BytesStart::new(node.name.as_str());
+            let mut changed = false;
+            for attribute in start.attributes() {
+                let attribute = attribute.map_err(|error| Error::Other(error.to_string()))?;
+                let key = std::str::from_utf8(attribute.key.as_ref()).map_err(utf8_error)?;
+                let identity = key.split_once(':').is_some_and(|(prefix, local)| {
+                    scope.get(prefix).is_some_and(|uri| {
+                        producer_identity(node.local.as_bytes(), uri.as_bytes(), local.as_bytes())
+                    })
+                });
+                if identity {
+                    changed = true;
+                } else {
+                    oxoffice_core::xml::push_raw_attribute(&mut kept, attribute);
+                }
+            }
+            if changed {
+                let mut writer = Writer::new(Vec::new());
+                writer.write_event(if node.empty {
+                    Event::Empty(kept)
+                } else {
+                    Event::Start(kept)
+                })?;
+                let opening = String::from_utf8(writer.into_inner()).map_err(utf8_error)?;
+                edits.push((node.start..node.open_end, opening));
+            }
+        }
+        drop(tree);
+        let mut xml = self.xml.clone();
+        for (range, opening) in edits.into_iter().rev() {
+            xml.replace_range(range, &opening);
+        }
+        Self::parse(self.name.clone(), xml, self.kind)
+    }
+
+    /// Whether the retained shells and records of two parts are the same,
+    /// producer identities aside.
+    fn same_retained(&self, other: &Self) -> Result<bool> {
+        let (left, right) = (
+            self.without_producer_identities()?,
+            other.without_producer_identities()?,
+        );
+        Ok(left.retained_shell()? == right.retained_shell()?
+            && left.retained_records()? == right.retained_records()?)
+    }
+
     fn retained_shell(&self) -> Result<(Vec<String>, Vec<Vec<String>>)> {
         let mut xml = self.xml.clone();
         for owner in self.owners.iter().rev().filter(|owner| {
@@ -2443,9 +2510,7 @@ pub(super) fn compare_note_parts(
     // and producer-local shadows in the related part.
     metadata.ids.local_word_binding = true;
     if let (Some(left), Some(right)) = (&left, &right)
-        && (left.name != right.name
-            || left.retained_shell()? != right.retained_shell()?
-            || left.retained_records()? != right.retained_records()?)
+        && (left.name != right.name || !left.same_retained(right)?)
     {
         return Err(Error::Other(format!(
             "{} retained root/special/opaque shell changed",
@@ -2994,7 +3059,8 @@ pub(super) fn verify_note_destination(
                         .iter()
                         .map(|owner| owner.first())
                         .collect::<Vec<_>>()
-                || left.retained_records()? != right.retained_records()?
+                || left.without_producer_identities()?.retained_records()?
+                    != right.without_producer_identities()?.retained_records()?
             {
                 return Err(Error::Other(format!(
                     "comparison {} does not reproduce exact {} destination",

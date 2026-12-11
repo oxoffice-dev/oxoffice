@@ -1440,9 +1440,11 @@ fn two_categories() -> ChartData {
 
 #[test]
 fn replaced_chart_data_reaches_the_cache_and_the_workbook_and_keeps_the_formatting() {
-    let corpus = crate::support::corpus_doc("word/manual.docx");
+    let mut corpus = crate::support::corpus_doc("word/manual.docx");
     let paragraph = chart_paragraph(&corpus);
     let (kind, old) = corpus.chart_data(paragraph).unwrap();
+    // The document as saved before any replacement, the same for every count.
+    let before = Saved::of(&mut corpus);
     let chart_name = "word/charts/chart1.xml";
     let formatting = |saved: &Saved| {
         let xml = saved.xml(chart_name);
@@ -1461,7 +1463,6 @@ fn replaced_chart_data_reaches_the_cache_and_the_workbook_and_keeps_the_formatti
     }
     for count in counts {
         let mut doc = crate::support::corpus_doc("word/manual.docx");
-        let before = Saved::of(&mut doc);
         let replacement = ChartData {
             categories: vec!["Lyon".into(), "Nantes".into(), "Brest".into()],
             series: (0..count)
@@ -3039,4 +3040,353 @@ fn a_png_over_the_decode_limit_is_drawn_at_the_size_it_is_shown_in_both_outputs(
     let at = |x: u32, y: u32| pixels.rgba[((y * pixels.width + x) * 4) as usize];
     assert!(at(85, 110) < 40, "left of the picture: {}", at(85, 110));
     assert!(at(130, 110) > 215, "right of the picture: {}", at(130, 110));
+}
+
+// ---- Pictures in text boxes and in VML ----
+
+const NS_DECLS: &str = concat!(
+    r#"xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" "#,
+    r#"xmlns:w10="urn:schemas-microsoft-com:office:word" "#,
+    r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#,
+);
+
+/// A document whose body is `body` with `{rid}` replaced by the relationship
+/// of a 16 by 16 pixel PNG the package carries, as one the body names. The
+/// body's elements carry the namespaces they use.
+fn doc_with_picture_body(body: &str) -> Document {
+    doc_with_image_body(&png(16, 16, 90), body)
+}
+
+/// [`doc_with_picture_body`] with this image.
+fn doc_with_image_body(image: &[u8], body: &str) -> Document {
+    let mut doc = Document::new();
+    doc.add_picture(
+        image,
+        "photo.png",
+        Length::emu(EMU_PER_INCH),
+        Length::emu(EMU_PER_INCH),
+    );
+    let mut doc = reopen(&mut doc);
+    let xml = saved_part(&mut doc, "/word/document.xml");
+    let at = xml.find("r:embed=\"").unwrap() + "r:embed=\"".len();
+    let rid = &xml[at..at + xml[at..].find('"').unwrap()];
+    let body = body.replace("{rid}", rid).replace("{ns}", NS_DECLS);
+    let bytes = crate::support::with_body(doc.to_bytes().unwrap(), &body);
+    Document::from_bytes(&bytes).unwrap()
+}
+
+/// The page-0 pictures' rectangles (left, bottom, width, height), rounded.
+fn drawn(doc: &Document) -> Vec<[i64; 4]> {
+    let pdf = doc.to_pdf_deterministic().unwrap();
+    oxoffice_render_test::pdf::Pdf::read(&pdf)
+        .pictures(0)
+        .iter()
+        .map(|p| p.rect.map(|v| v.round() as i64))
+        .collect()
+}
+
+fn inline_picture(rid: &str, cx: i64, cy: i64) -> String {
+    format!(
+        concat!(
+            r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/>"#,
+            r#"<wp:docPr id="9" name="Picture 9"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+            r#"</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"#,
+        ),
+        rid = rid,
+        cx = cx,
+        cy = cy,
+    )
+}
+
+// Word 16.115 shows the first line of a text box of fixed size whole, however
+// tall: a picture of the box's own inner height, with the line's descent under
+// it, is drawn (bench file 8c010ff2c5). The lines after it that do not fit
+// stay hidden.
+#[test]
+fn a_text_box_always_shows_its_first_line() {
+    // A one inch box holds 64.8 pt of text; the picture is that high.
+    let run = crate::support::text_box_run(
+        7,
+        &format!(
+            "<w:p><w:r>{}</w:r></w:p>",
+            inline_picture("{rid}", 822_960, 822_960)
+        ),
+    );
+    let doc = doc_with_picture_body(&format!(
+        "<w:p {{ns}}><w:r><w:t>Body</w:t></w:r>{run}</w:p>"
+    ));
+    let rects = drawn(&doc);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert_eq!((rects[0][2], rects[0][3]), (65, 65), "{rects:?}");
+}
+
+fn vml(style: &str, extra: &str) -> String {
+    format!(
+        r##"<w:pict><v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75"><v:path o:extrusionok="f"/></v:shapetype><v:shape id="_x0000_i1025" type="#_x0000_t75" style="{style}"><v:imagedata r:id="{{rid}}" o:title=""/>{extra}</v:shape></w:pict>"##
+    )
+}
+
+fn paragraph_with(inner: &str) -> String {
+    format!("<w:p {{ns}}><w:r>{inner}</w:r></w:p>")
+}
+
+#[test]
+fn a_vml_picture_in_the_body_is_drawn_at_the_size_its_style_gives() {
+    // 90 pt by 45 pt, in line with the text, as Word writes a pasted photo.
+    let doc = doc_with_picture_body(&paragraph_with(&vml("width:90pt;height:45pt", "")));
+    let rects = drawn(&doc);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert_eq!((rects[0][2], rects[0][3]), (90, 45), "{rects:?}");
+}
+
+#[test]
+fn a_vml_object_preview_is_drawn_like_a_vml_picture() {
+    let object = format!(
+        r#"<w:object w:dxaOrig="2000" w:dyaOrig="1000">{}</w:object>"#,
+        vml("width:100pt;height:50pt", "")
+            .replace("<w:pict>", "")
+            .replace("</w:pict>", "")
+    );
+    let doc = doc_with_picture_body(&paragraph_with(&object));
+    let rects = drawn(&doc);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert_eq!((rects[0][2], rects[0][3]), (100, 50), "{rects:?}");
+}
+
+#[test]
+fn a_floating_vml_picture_sits_where_its_style_puts_it() {
+    // 100 pt right of the page edge and 200 pt below its top; the first
+    // inch of the style units is `in`, the second `cm`, to read every unit.
+    let style = "position:absolute;margin-left:100pt;margin-top:200pt;width:1in;height:2.54cm;\
+                 z-index:251659264;mso-position-horizontal-relative:page;\
+                 mso-position-vertical-relative:page";
+    let doc = doc_with_picture_body(&paragraph_with(&vml(style, r#"<w10:wrap type="none"/>"#)));
+    let rects = drawn(&doc);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    let [left, bottom, width, height] = rects[0];
+    assert_eq!((width, height), (72, 72), "{rects:?}");
+    assert_eq!(left, 100, "{rects:?}");
+    // PDF points count from the bottom: Letter is 792 pt high.
+    assert_eq!(792 - bottom - height, 200, "{rects:?}");
+}
+
+#[test]
+fn a_vml_picture_with_a_style_without_size_is_left_to_the_diagnostic() {
+    let doc = doc_with_picture_body(&paragraph_with(&vml("position:absolute", "")));
+    assert!(drawn(&doc).is_empty());
+}
+
+#[test]
+fn a_vml_picture_in_a_table_cell_and_in_a_text_box_is_drawn() {
+    let picture = vml("width:30pt;height:30pt", "");
+    let cell = format!(
+        "<w:tbl {{ns}}><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>\
+         <w:tr><w:tc><w:tcPr><w:tcW w:w=\"4000\" w:type=\"dxa\"/></w:tcPr><w:p><w:r>{picture}</w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"
+    );
+    assert_eq!(drawn(&doc_with_picture_body(&cell)).len(), 1);
+
+    let boxed = crate::support::text_box_run(7, &format!("<w:p><w:r>{picture}</w:r></w:p>"));
+    let doc = doc_with_picture_body(&format!("<w:p {{ns}}>{boxed}</w:p>"));
+    assert_eq!(drawn(&doc).len(), 1);
+}
+
+#[test]
+fn a_vml_picture_the_render_cannot_decode_is_named_in_the_left_out_notes() {
+    let mut broken = png(4, 4, 90);
+    let idat = broken.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+    broken[idat..idat + 6].fill(0xFF);
+    let doc = doc_with_image_body(&broken, &paragraph_with(&vml("width:30pt;height:30pt", "")));
+    let (_, notes) = render_notes(&doc);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("page 1: picture (rId"), "{notes:?}");
+}
+
+#[test]
+fn an_image_watermark_is_drawn_once_though_its_header_holds_a_vml_picture() {
+    let mut doc = doc_with(&["Body"]);
+    doc.set_image_watermark(
+        &png(6, 4, 200),
+        "mark.png",
+        Length::inches(3.0),
+        Length::inches(2.0),
+    )
+    .unwrap();
+    let doc = reopen(&mut doc);
+    let rects = drawn(&doc);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+}
+
+#[test]
+fn a_centred_picture_wider_than_its_line_starts_at_the_left_edge() {
+    // 600 pt in a 468 pt line: Word does not push it out to the left too.
+    let doc = doc_with_picture_body(&format!(
+        r#"<w:p {{ns}}><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{}</w:r></w:p>"#,
+        vml("width:600pt;height:20pt", "")
+    ));
+    let rects = drawn(&doc);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert_eq!(rects[0][0], 72, "{rects:?}");
+}
+
+/// What the render makes of one VML picture that follows a line of text.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    /// Left, bottom, width and height of the picture, rounded.
+    rect: [i64; 4],
+    /// The picture's size in pixels.
+    pixels: (i64, i64),
+    /// Whether the picture is painted before the text.
+    behind: bool,
+    /// Where the text starts, rounded.
+    text_x: i64,
+}
+
+fn seen(style: &str, imagedata: &str, wrap: &str) -> Option<Seen> {
+    let picture = format!(
+        r##"<w:pict><v:shape id="_x0000_s1026" type="#_x0000_t75" style="{style}"><v:imagedata r:id="{{rid}}" {imagedata}/>{wrap}</v:shape></w:pict>"##
+    );
+    let doc = doc_with_picture_body(&format!(
+        "<w:p {{ns}}><w:r><w:t>Beside</w:t></w:r><w:r>{picture}</w:r></w:p>"
+    ));
+    let pdf = oxoffice_render_test::pdf::Pdf::read(&doc.to_pdf_deterministic().unwrap());
+    let pictures = pdf.pictures(0);
+    let [picture] = pictures.as_slice() else {
+        assert!(pictures.is_empty(), "{} pictures", pictures.len());
+        return None;
+    };
+    let content = pdf.doc.get_page_content(pdf.page_ids()[0]);
+    let operations = lopdf::content::Content::decode(&content)
+        .unwrap()
+        .operations;
+    let first = |names: &[&str]| {
+        operations
+            .iter()
+            .position(|operation| names.contains(&operation.operator.as_str()))
+    };
+    let text = pdf
+        .drawn(0)
+        .into_iter()
+        .find(|run| run.text.starts_with("Beside"))
+        .unwrap();
+    Some(Seen {
+        rect: picture.rect.map(|value| value.round() as i64),
+        pixels: picture.pixels,
+        behind: first(&["Do"]) < first(&["Tj", "TJ"]),
+        text_x: text.x.round() as i64,
+    })
+}
+
+// The style of a VML picture is read as Word reads it: `z-index` below zero sends it behind the text, `w10:wrap` makes the
+// text flow around it, `mso-position-horizontal` centres it, and a hidden
+// shape draws nothing.
+#[test]
+fn a_vml_picture_follows_its_layer_wrap_alignment_and_visibility() {
+    let float = "position:absolute;margin-top:100pt;width:100pt;height:50pt;\
+                 mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let square = r#"<w10:wrap type="square"/>"#;
+    type Row = (
+        &'static str,
+        String,
+        &'static str,
+        &'static str,
+        Option<Seen>,
+    );
+    let rows: Vec<Row> = vec![
+        (
+            "in front of the text",
+            format!("{float};margin-left:100pt;z-index:5"),
+            "",
+            "",
+            Some(Seen { rect: [100, 0, 100, 50], pixels: (16, 16), behind: false, text_x: 72 }),
+        ),
+        (
+            "behind the text",
+            format!("{float};margin-left:100pt;z-index:-5"),
+            "",
+            "",
+            Some(Seen { rect: [100, 0, 100, 50], pixels: (16, 16), behind: true, text_x: 72 }),
+        ),
+        (
+            "wrapped square",
+            "position:absolute;margin-left:0;width:100pt;height:50pt;mso-position-horizontal-relative:margin".into(),
+            "",
+            square,
+            Some(Seen { rect: [72, 0, 100, 50], pixels: (16, 16), behind: false, text_x: 181 }),
+        ),
+        (
+            "centred on the page",
+            format!("{float};mso-position-horizontal:center"),
+            "",
+            "",
+            Some(Seen { rect: [256, 0, 100, 50], pixels: (16, 16), behind: false, text_x: 72 }),
+        ),
+        ("hidden", "width:50pt;height:50pt;visibility:hidden".into(), "", "", None),
+        ("not displayed", "width:50pt;height:50pt;display:none".into(), "", "", None),
+    ];
+    for (name, style, imagedata, wrap, expected) in rows {
+        let mut got = seen(&style, imagedata, wrap);
+        // The page height is not what a row is about: its bottom edge is.
+        if let Some(seen) = got.as_mut() {
+            seen.rect[1] = 0;
+        }
+        assert_eq!(got, expected, "{name}");
+    }
+}
+
+#[test]
+fn a_vml_picture_is_no_listed_picture_and_listing_pictures_does_not_fail() {
+    // The pict stays in its run as written; `pictures()` lists the pictures
+    // the document can replace and extract, which a VML one is not.
+    let doc = doc_with_picture_body(&paragraph_with(&vml("width:30pt;height:30pt", "")));
+    assert_eq!(drawn(&doc).len(), 1);
+    assert!(doc.pictures().unwrap().is_empty());
+}
+
+#[test]
+fn a_logo_in_a_header_is_drawn_where_it_is_and_the_watermark_once() {
+    let mut doc = doc_with(&["Body"]);
+    doc.set_image_watermark(
+        &png(6, 4, 200),
+        "mark.png",
+        Length::inches(3.0),
+        Length::inches(2.0),
+    )
+    .unwrap();
+    let mut package = OpcPackage::from_reader(Cursor::new(doc.to_bytes().unwrap())).unwrap();
+    let header = package
+        .parts
+        .keys()
+        .find(|name| name.starts_with("/word/header"))
+        .cloned()
+        .expect("a header part");
+    let mut xml = String::from_utf8(package.get_part(&header).unwrap().to_vec()).unwrap();
+    let rid = {
+        let at = xml.find("r:id=\"").unwrap() + "r:id=\"".len();
+        xml[at..at + xml[at..].find('"').unwrap()].to_owned()
+    };
+    let logo = format!(
+        r##"<w:r><w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape id="_x0000_i1025" type="#_x0000_t75" style="width:30pt;height:20pt"><v:imagedata r:id="{rid}"/></v:shape></w:pict></w:r>"##
+    );
+    let at = xml.find("</w:p>").unwrap();
+    xml.insert_str(at, &logo);
+    package.set_part(&header, xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let doc = Document::from_bytes(&out.into_inner()).unwrap();
+    let mut rects = drawn(&doc);
+    rects.sort();
+    // The logo is 30 by 20 pt at the left margin; the watermark is 216 by 144.
+    assert_eq!(rects.len(), 2, "{rects:?}");
+    let sizes: Vec<_> = rects.iter().map(|rect| (rect[2], rect[3])).collect();
+    assert!(
+        sizes.contains(&(30, 20)) && sizes.contains(&(216, 144)),
+        "{rects:?}"
+    );
+    let logo = rects.iter().find(|rect| rect[2] == 30).unwrap();
+    assert_eq!(logo[0], 72, "{rects:?}");
 }

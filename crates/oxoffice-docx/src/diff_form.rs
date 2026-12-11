@@ -304,12 +304,13 @@ impl Document {
             (None, Some(hex)) if !hex.eq_ignore_ascii_case("auto") => json!(hex.to_uppercase()),
             _ => Value::Null,
         };
+        // A slot's theme font wins over the family beside it, as in the render.
         let font = effective
-            .font_ascii
+            .font_ascii_theme
             .as_ref()
-            .or(effective.font_hansi.as_ref())
-            .or(effective.font_ascii_theme.as_ref())
-            .or(effective.font_hansi_theme.as_ref());
+            .or(effective.font_ascii.as_ref())
+            .or(effective.font_hansi_theme.as_ref())
+            .or(effective.font_hansi.as_ref());
         let vertical_align = match effective.vert_align.as_deref() {
             Some(side @ ("superscript" | "subscript")) => json!(side),
             _ => Value::Null,

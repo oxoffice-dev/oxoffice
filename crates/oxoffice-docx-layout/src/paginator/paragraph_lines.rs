@@ -501,9 +501,12 @@ pub(super) fn render_paragraph_lines(
             Some(Align::Justify) if para.right_to_left && justify_extra <= 0.0 => Some(Align::End),
             jc => jc,
         };
+        // A line wider than its room (a picture, which cannot break) starts at
+        // its left edge whatever its alignment, as Word draws it.
+        let room = remaining_width.max(0.0);
         let x_offset = match jc {
-            Some(Align::Center) => geometry.margin_left + line.indent_left + remaining_width / 2.0,
-            Some(Align::End) => geometry.margin_left + line.indent_left + remaining_width,
+            Some(Align::Center) => geometry.margin_left + line.indent_left + room / 2.0,
+            Some(Align::End) => geometry.margin_left + line.indent_left + room,
             Some(Align::Justify) if !line.is_last && justify_extra > 0.0 => {
                 // Justified: start from left margin (extra space distributed in gaps)
                 geometry.margin_left + line.indent_left

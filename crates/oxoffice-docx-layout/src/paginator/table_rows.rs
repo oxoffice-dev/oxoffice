@@ -205,7 +205,7 @@ pub(super) fn paint_flowed_table_row(
     // A row is ink like a line: notes beneath the text and endnotes that
     // follow the body start below it, and vertical alignment measures it.
     pager.ink_bottom = pager.cursor_y;
-    pager.previous_space_after = 0.0;
+    pager.previous_paragraph = None;
     pager.mark_content();
 }
 

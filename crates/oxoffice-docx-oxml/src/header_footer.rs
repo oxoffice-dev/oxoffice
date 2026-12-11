@@ -988,6 +988,10 @@ struct PendingWatermark {
     text: Option<String>,
     font_family: Option<String>,
     relationship_id: Option<String>,
+    /// Whether the shape's id says it is a watermark (`WordPictureWatermark…`,
+    /// `PowerPlusWaterMarkObject…`). A header's other pictures are pictures:
+    /// a run places them where their style says.
+    named_watermark: bool,
 }
 
 impl PendingWatermark {
@@ -1014,7 +1018,7 @@ impl PendingWatermark {
                 font_family: self.font_family,
                 opacity,
             }),
-            (None, Some(relationship_id)) => Some(VmlWatermark::Image {
+            (None, Some(relationship_id)) if self.named_watermark => Some(VmlWatermark::Image {
                 relationship_id,
                 width_pt,
                 height_pt,
@@ -1131,6 +1135,8 @@ fn parse_vml_watermarks(xml: &[u8]) -> Vec<VmlWatermark> {
                         color: unqualified_attribute(&reader, element, b"fillcolor")
                             .map(|value| value.trim_start_matches('#').to_owned()),
                         opacity: style_number(&style, "opacity", "").unwrap_or(1.0),
+                        named_watermark: unqualified_attribute(&reader, element, b"id")
+                            .is_some_and(|id| id.to_ascii_lowercase().contains("watermark")),
                         ..PendingWatermark::default()
                     });
                 } else if let Some(shape) = pending.as_mut()

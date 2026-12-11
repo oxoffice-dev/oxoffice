@@ -304,11 +304,10 @@ impl NoteRegistry {
                             let gap = if top {
                                 let previous = &render_paragraphs[index - 1].block;
                                 let current = &render_paragraphs[index].block;
-                                if input.do_not_use_html_paragraph_auto_spacing {
-                                    previous.space_after + current.space_before
-                                } else {
-                                    previous.space_after.max(current.space_before)
-                                }
+                                previous.gap_above(
+                                    current,
+                                    input.do_not_use_html_paragraph_auto_spacing,
+                                )
                             } else {
                                 0.0
                             };

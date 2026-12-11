@@ -440,7 +440,7 @@ pub(super) fn reconcile_body_bookmarks(
 
 /// The main story, the header, footer and comment stories and the footnotes
 /// part of a document, each once.
-fn bookmark_parts(document: &Document) -> Result<Vec<String>> {
+pub(super) fn bookmark_parts(document: &Document) -> Result<Vec<String>> {
     let mut parts = vec![document.doc_part_name.clone()];
     parts.extend(
         story_parts(document)?

@@ -43,6 +43,7 @@ type PropertyChildren = Vec<((String, usize), Range<usize>)>;
 use oxoffice_opc::OpcPackage;
 use oxoffice_opc::relationship::{Relationship, rel_types};
 
+mod comment_ids;
 mod comment_marks;
 mod comments;
 mod footnotes;
@@ -105,7 +106,7 @@ use relationships::{
     remap_equivalent_story_relationships,
 };
 use source_metadata::{
-    ContentMetadata, field_source_metadata, source_root_metadata,
+    ContentMetadata, field_source_metadata, producer_identity, source_root_metadata,
     source_without_run_root_attributes, source_without_text_properties,
 };
 use source_scopes::{
@@ -577,6 +578,11 @@ impl Document {
     /// inserted or deleted whole with its reference, and one whose reference
     /// moved is deleted with its old reference and inserted again, under a new
     /// id, with the new one, as Word shows it.
+    /// Comment ids, which Word renumbers too, follow the same rule: a comment
+    /// of the edited document written as one of the original's, apart from its id
+    /// (same attributes, same content as written), is that comment and takes
+    /// its id; a changed author, date or paragraph id makes it another comment,
+    /// which keeps its own id unless the original uses it.
     ///
     /// No tracked change records a bookmark: a paragraph whose bookmarks
     /// differ is deleted and inserted whole, the insertion first, and a
@@ -685,6 +691,7 @@ impl Document {
         if !story_ignored(options, ComparisonStoryKind::Main) {
             reconcile_body_bookmarks(&original, &mut edited, options)?;
         }
+        comment_ids::reconcile_comment_ids(&original, &mut edited)?;
         for kind in NoteKind::ALL {
             preflight_note_inputs(
                 &original,

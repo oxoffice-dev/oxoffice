@@ -1260,6 +1260,9 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
             session.revision_ids()
         };
         let mut tracked = reopen(&mut tracked);
+        // The tracked document saved once; each check below reopens it.
+        let tracked_bytes = tracked.to_bytes().expect("document saves");
+        let reopened = |bytes: &[u8]| Document::from_bytes(bytes).expect("saved document reopens");
         assert_eq!(
             session_revisions(&tracked),
             row.revisions
@@ -1327,9 +1330,10 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
         );
         assert!(tracked.validate().unwrap().is_valid(), "{shape}");
 
-        let mut accepted = reopen(&mut tracked);
+        let mut accepted = reopened(&tracked_bytes);
         accepted.accept_all().unwrap();
-        let mut untracked_accepted = reopen(&mut untracked);
+        let untracked_bytes = untracked.to_bytes().expect("document saves");
+        let mut untracked_accepted = reopened(&untracked_bytes);
         untracked_accepted.accept_all().unwrap();
         assert_eq!(
             view(&reopen(&mut accepted)),
@@ -1337,7 +1341,7 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
             "{shape}: accept all"
         );
 
-        let mut rejected = reopen(&mut tracked);
+        let mut rejected = reopened(&tracked_bytes);
         rejected.reject_all().unwrap();
         let mut original_rejected = (row.document)();
         original_rejected.reject_all().unwrap();
@@ -1356,7 +1360,7 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
                 ..ComparisonOptions::default()
             };
             compared
-                .compare_with_options(&reopen(&mut untracked), AUTHOR, DATE, &options)
+                .compare_with_options(&reopened(&untracked_bytes), AUTHOR, DATE, &options)
                 .unwrap();
             assert_eq!(
                 session_revisions(&reopen(&mut compared)),
@@ -1366,7 +1370,7 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
         }
 
         if row.reject_own {
-            let mut own = reopen(&mut tracked);
+            let mut own = reopened(&tracked_bytes);
             for id in &ids {
                 own.reject_revision_id(*id).unwrap();
             }

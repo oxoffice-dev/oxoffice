@@ -6,8 +6,8 @@
 use crate::block::{
     AnchoredContent, AnchoredDrawing, BodyKey, CellBlockSemantics, FieldPaintOwner, LayoutBlock,
     LayoutBlockLike, PaintLayers, PaintPolicies, PaintedElements, ParagraphBlock, ParagraphView,
-    RowSemantics, ShapePreset, SharedLayoutBlock, TableView, WordAnchorPaint, WordParagraphPaint,
-    WordRowPaint,
+    RowSemantics, ShapePreset, SharedLayoutBlock, SpacingEdge, TableView, WordAnchorPaint,
+    WordParagraphPaint, WordRowPaint,
 };
 use crate::table::{CellBlock, FloatingTable, TableRow};
 use std::collections::HashMap;
@@ -269,7 +269,7 @@ struct Pager<'a> {
     /// Space after of the paragraph that ends the flow above the cursor, which
     /// `cursor_y` already includes. Zero after a table row, because Word
     /// collapses spacing only between two paragraphs of the same flow.
-    previous_space_after: f64,
+    previous_paragraph: Option<SpacingEdge>,
     /// Where the previous pass placed each paragraph-relative wrapping drawing.
     /// Empty on the first pass, which is what makes that pass identical to a
     /// single-pass run.

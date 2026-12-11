@@ -4,7 +4,7 @@
 
 use oxoffice_docx::Document;
 
-use crate::support::{corpus_files, doc_with, doc_with_body, map_in_parallel};
+use crate::support::{doc_with, doc_with_body};
 
 /// Whether `message` names `path` and says it is not there, in the wording of
 /// the platform (Unix: no such file; Windows: cannot find the path or file).
@@ -203,28 +203,9 @@ fn a_stray_bookmark_is_a_finding_and_a_table_of_contents_rebuild_leaves_it() {
     }
 }
 
+// The corpus walk is `corpus::every_document_of_the_corpus_passes_every_corpus_check`.
 #[test]
-fn no_corpus_document_has_a_stray_bookmark_and_libreoffice_form_fields_are_none() {
-    // Every document of the corpus, none of which has a stray bookmark: the
-    // form fields LibreOffice writes (a start with no end, then one of the
-    // same name that has one) are not findings.
-    let files = corpus_files("docx");
-    let findings = map_in_parallel(&files, |file| {
-        oxoffice_docx::validate_document_bytes(&file.bytes())
-            .map(|report| {
-                report
-                    .findings
-                    .into_iter()
-                    .map(|f| f.message)
-                    .filter(|m| m.contains("bookmark start") || m.contains("bookmark end"))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    });
-    for (file, stray) in files.iter().zip(findings) {
-        let stray = stray.expect("a document validates");
-        assert!(stray.is_empty(), "{}: {stray:?}", file.path);
-    }
+fn the_form_field_pattern_of_libreoffice_next_to_a_real_stray_names_only_the_stray() {
     // The same pattern next to a real stray: only the stray is named.
     let body = format!(
         r#"<w:p><w:bookmarkStart w:id="4" w:name="Field"/><w:bookmarkStart w:id="5" w:name="Field"/><w:bookmarkEnd w:id="5"/></w:p><w:p>{BOOKMARK_START}</w:p>"#
