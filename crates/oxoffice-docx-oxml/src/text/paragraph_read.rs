@@ -857,6 +857,23 @@ impl CT_P {
                             facts.field_input(reader, event_start..reader.buffer_position(), &raw)
                         });
                         read_run!(raw, mapped, prefixes, false);
+                    } else if is_word_element(name.as_ref(), b"br", &prefixes) {
+                        // A break straight in the paragraph is not valid, but
+                        // Word breaks the line there: it reads as the run
+                        // that holds it, which the file then writes.
+                        let run_name = match name.as_ref().iter().position(|byte| *byte == b':') {
+                            Some(colon) => [&name.as_ref()[..=colon], b"r".as_slice()].concat(),
+                            None => b"r".to_vec(),
+                        };
+                        let mut raw = Vec::new();
+                        raw.extend_from_slice(b"<");
+                        raw.extend_from_slice(&run_name);
+                        raw.extend_from_slice(b">");
+                        raw.extend(capture_empty(e, reader.empty_writing())?);
+                        raw.extend_from_slice(b"</");
+                        raw.extend_from_slice(&run_name);
+                        raw.extend_from_slice(b">");
+                        read_run!(raw, None, prefixes, false);
                     } else if is_word_element(name.as_ref(), b"commentRangeStart", &prefixes)
                         || is_word_element(name.as_ref(), b"commentRangeEnd", &prefixes)
                     {

@@ -1729,6 +1729,13 @@ impl Document {
                         .compatibility_option(CompatibilityOption::DoNotUseHTMLParagraphAutoSpacing)
                 })
                 .unwrap_or(false),
+            split_page_break_and_paragraph_mark: self
+                .settings
+                .as_ref()
+                .and_then(|settings| {
+                    settings.compatibility_option(CompatibilityOption::SplitPgBreakAndParaMark)
+                })
+                .unwrap_or(false),
             math_properties: self
                 .settings
                 .as_ref()
