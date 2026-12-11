@@ -15,6 +15,7 @@ from builders import edit_cost_docx
 
 STALE = "stale"
 EDITED = 3  # a body paragraph of six runs, Word's identifiers on each
+BODY = 12  # body paragraphs of the shared document: a table follows the tenth, and an empty paragraph ends the section
 
 
 def outcome(read):
@@ -32,7 +33,7 @@ def debug_build():
 
 @pytest.fixture(scope="module")
 def body(tmp_path_factory):
-    path = edit_cost_docx(tmp_path_factory.mktemp("in-place") / "body.docx", 25, probes=1)
+    path = edit_cost_docx(tmp_path_factory.mktemp("in-place") / "body.docx", BODY, probes=0)
     return path.read_bytes()
 
 
@@ -323,7 +324,7 @@ def test_an_edit_of_a_paragraph_that_holds_a_text_box_retires_the_box_paragraph(
 @pytest.mark.parametrize("call", ["Paragraph.text", "Paragraph.add_run", "Paragraph.add_equation"])
 def test_an_edit_of_the_paragraph_that_ends_a_section_keeps_the_sections(body, call):
     doc = oxdocx.Document.from_bytes(body)
-    ending = 25  # the empty paragraph that holds the first section's properties
+    ending = BODY  # the empty paragraph that holds the first section's properties
     sections = [doc.section(index) for index in range(2)]
     widths = [section.page_width for section in sections]
     before = doc.paragraphs[ending - 1].runs[0]
