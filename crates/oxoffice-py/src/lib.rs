@@ -63,6 +63,57 @@ fn guide_text(format: &str, args: Vec<String>, all: bool) -> PyResult<String> {
     })
 }
 
+/// Counts every allocation of the extension, for the scaling tests: a call
+/// whose cost does not depend on the document allocates the same in a small
+/// and in a large one, whatever the load of the machine.
+#[cfg(feature = "alloc-counter")]
+mod alloc_counter {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    pub(crate) static BYTES: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static COUNT: AtomicU64 = AtomicU64::new(0);
+
+    struct Counting;
+
+    // SAFETY: every call goes to the system allocator unchanged.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            BYTES.fetch_add(layout.size() as u64, Relaxed);
+            COUNT.fetch_add(1, Relaxed);
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            BYTES.fetch_add(layout.size() as u64, Relaxed);
+            COUNT.fetch_add(1, Relaxed);
+            unsafe { System.alloc_zeroed(layout) }
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            BYTES.fetch_add(new_size as u64, Relaxed);
+            COUNT.fetch_add(1, Relaxed);
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+    }
+
+    #[global_allocator]
+    static GLOBAL: Counting = Counting;
+}
+
+/// The bytes and the number of allocations of the extension since it was
+/// loaded.
+#[cfg(feature = "alloc-counter")]
+#[pyfunction]
+fn allocated() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        alloc_counter::BYTES.load(Relaxed),
+        alloc_counter::COUNT.load(Relaxed),
+    )
+}
+
 fn register_family(
     parent: &Bound<'_, PyModule>,
     qualified: &str,
@@ -104,5 +155,7 @@ fn _oxoffice(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(api_search_json, module)?)?;
     module.add_function(wrap_pyfunction!(guide_json, module)?)?;
     module.add_function(wrap_pyfunction!(guide_text, module)?)?;
+    #[cfg(feature = "alloc-counter")]
+    module.add_function(wrap_pyfunction!(allocated, module)?)?;
     Ok(())
 }
