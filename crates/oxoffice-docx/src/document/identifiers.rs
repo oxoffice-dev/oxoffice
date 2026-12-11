@@ -1337,7 +1337,7 @@ impl DocumentIdentifiers {
                     Ok(value) => IdentifierDefinition::Permission(value),
                     Err(_) => return Ok(None),
                 },
-                IdentifierXmlCategory::Revision => match value.parse::<i64>() {
+                IdentifierXmlCategory::Revision => match value.trim().parse::<i64>() {
                     Ok(value) => IdentifierDefinition::Revision(value),
                     Err(_) => return Ok(None),
                 },
@@ -2439,6 +2439,47 @@ mod tests {
 
         doc.insert_section(1).expect("section appends in place");
         doc.to_bytes().expect("document saves cleanly");
+    }
+
+    /// A new revision takes the smallest id no change holds: a wide id, a
+    /// padded one and a move range mark all count as taken, and nothing
+    /// takes the id one past the largest.
+    #[test]
+    fn a_new_revision_id_skips_every_id_the_file_holds_whatever_its_form() {
+        let ins = |id: &str| {
+            format!(r#"<w:ins w:id="{id}" w:author="A"><w:r><w:t>i</w:t></w:r></w:ins>"#)
+        };
+        let rows = [
+            (
+                "a wide id and zero",
+                vec![ins("1778776725727"), ins("0")],
+                1,
+            ),
+            ("a wide id alone", vec![ins("1778776725727")], 0),
+            (
+                "a move range mark",
+                vec![
+                    ins("0"),
+                    r#"<w:moveFromRangeStart w:id="1" w:name="m"/>"#.to_owned(),
+                ],
+                2,
+            ),
+            ("a padded id", vec![ins("0"), ins(" 1 ")], 2),
+        ];
+        for (case, changes, expected) in rows {
+            let mut doc = Document::new();
+            doc.add_paragraph("cover");
+            let header = format!(
+                r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>{}</w:p></w:hdr>"#,
+                changes.concat()
+            );
+            doc.set_raw_header_with_images(header.into_bytes(), &[], HdrFtrType::Default);
+            assert_eq!(
+                doc.identifiers.free_revision_ids(1).unwrap(),
+                vec![expected],
+                "{case}"
+            );
+        }
     }
 
     #[test]
