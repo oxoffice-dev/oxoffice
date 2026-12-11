@@ -2,8 +2,24 @@
 
 use super::*;
 
-pub(super) fn complex_story_field_xml(xml: &[u8], item: &StoryItemSpan) -> Result<Vec<u8>> {
-    let scope = story_namespace_scope_at(xml, item.scan.start)?;
+/// The complex field `item` as a standalone paragraph, with the namespace
+/// declarations in scope at its first run materialized. `inherited` is the
+/// scope in force just outside that run when the caller already has it (a
+/// story inventory reads every item's in one pass); without it, it is read
+/// from the source. Only the field's own runs are read, so a story's fields
+/// cost their size, not the story's size each.
+pub(super) fn complex_story_field_xml(
+    xml: &[u8],
+    item: &StoryItemSpan,
+    inherited: Option<&BTreeMap<String, String>>,
+) -> Result<Vec<u8>> {
+    let inherited = match inherited {
+        Some(scope) => Cow::Borrowed(scope),
+        None => Cow::Owned(story_inherited_namespace_scope_at(xml, item.scan.start)?),
+    };
+    let first_run = story_run_shell(xml, item.scan.start)?;
+    let scope = changed_story_namespace_scope(&inherited, &first_run.start)?
+        .unwrap_or_else(|| inherited.as_ref().clone());
     let word_prefix = story_word_prefix_for_scope(&scope);
     let mut bindings = scope;
     bindings
@@ -26,99 +42,104 @@ pub(super) fn complex_story_field_xml(xml: &[u8], item: &StoryItemSpan) -> Resul
         projection.push(b'"');
     }
     projection.push(b'>');
-    projection.extend_from_slice(&complex_story_field_runs(xml, item)?);
+    projection.extend_from_slice(&complex_story_field_runs(xml, item, &inherited, first_run)?);
     projection.extend_from_slice(format!("</{qualified_paragraph}>").as_bytes());
     Ok(projection)
 }
 
 struct StoryRunShell {
+    /// The run's start tag, owned (its namespace declarations matter).
+    start: BytesStart<'static>,
     open_end: usize,
     close_start: usize,
     close_end: usize,
 }
 
+/// The run element that starts at `start`, read from there to its close only.
 fn story_run_shell(xml: &[u8], start: usize) -> Result<StoryRunShell> {
-    let mut reader = NsReader::from_reader(xml);
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(&xml[start..]);
     reader.config_mut().trim_text(false);
-    let mut active = false;
-    let mut depth = 0usize;
-    let mut open_end = None;
+    // The slice ends in the run's ancestors' closes, never read past the run's.
+    reader.config_mut().check_end_names = false;
     let mut buffer = Vec::new();
+    let scan_failed = |error| Error::Other(format!("story run shell scan failed: {error}"));
+    let Event::Start(element) = reader.read_event_into(&mut buffer).map_err(scan_failed)? else {
+        return Err(Error::Other(
+            "complex story field does not begin in a run".to_owned(),
+        ));
+    };
+    let element = element.into_owned();
+    let open_end = start + reader.buffer_position() as usize;
+    let mut depth = 1usize;
     loop {
-        let before = reader.buffer_position() as usize;
-        let (_, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| Error::Other(format!("story run shell scan failed: {error}")))?;
-        let after = reader.buffer_position() as usize;
-        if !active {
-            if before != start {
-                if matches!(event, Event::Eof) {
-                    break;
-                }
-                buffer.clear();
-                continue;
-            }
-            if !matches!(event, Event::Start(_)) {
-                return Err(Error::Other(
-                    "complex story field does not begin in a run".to_owned(),
-                ));
-            }
-            active = true;
-            depth = 1;
-            open_end = Some(after);
-        } else {
-            match event {
-                Event::Start(_) => depth += 1,
-                Event::End(_) => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Ok(StoryRunShell {
-                            open_end: open_end.unwrap_or(after),
-                            close_start: before,
-                            close_end: after,
-                        });
-                    }
-                }
-                Event::Eof => break,
-                _ => {}
-            }
-        }
         buffer.clear();
+        let before = start + reader.buffer_position() as usize;
+        let event = reader.read_event_into(&mut buffer).map_err(scan_failed)?;
+        let after = start + reader.buffer_position() as usize;
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(StoryRunShell {
+                        start: element,
+                        open_end,
+                        close_start: before,
+                        close_end: after,
+                    });
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
     }
     Err(Error::Other(
         "complex story field run has no matching close".to_owned(),
     ))
 }
 
-fn complex_story_field_runs(xml: &[u8], item: &StoryItemSpan) -> Result<Vec<u8>> {
-    let first = story_run_shell(xml, item.scan.start)?;
+/// Whether `element`, a child of a place whose scope is `inherited`, is in
+/// the WordprocessingML namespace, its own declarations included.
+fn story_child_is_word(
+    inherited: &BTreeMap<String, String>,
+    element: &BytesStart<'_>,
+) -> Result<bool> {
+    let prefix = element
+        .name()
+        .prefix()
+        .map(|prefix| String::from_utf8_lossy(prefix.as_ref()).into_owned())
+        .unwrap_or_default();
+    let own = changed_story_namespace_scope(inherited, element)?;
+    let scope = own.as_ref().unwrap_or(inherited);
+    Ok(scope
+        .get(&prefix)
+        .is_some_and(|namespace| namespace == WORD_NAMESPACE))
+}
+
+fn complex_story_field_runs(
+    xml: &[u8],
+    item: &StoryItemSpan,
+    inherited: &BTreeMap<String, String>,
+    first: StoryRunShell,
+) -> Result<Vec<u8>> {
     let mut last_start = item.scan.start;
-    let mut reader = NsReader::from_reader(xml);
+    let origin = item.scan.start;
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(&xml[origin..item.scan.end]);
     reader.config_mut().trim_text(false);
+    reader.config_mut().check_end_names = false;
     let mut depth = 0usize;
-    let mut active = false;
     let mut buffer = Vec::new();
     loop {
-        let before = reader.buffer_position() as usize;
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+        let before = origin + reader.buffer_position() as usize;
+        let event = reader
+            .read_event_into(&mut buffer)
             .map_err(|error| Error::Other(format!("complex story run scan failed: {error}")))?;
-        let is_word_namespace = word_element(&namespace);
-        drop(namespace);
-        let after = reader.buffer_position() as usize;
-        if !active {
-            if before != item.scan.start {
-                if matches!(event, Event::Eof) {
-                    break;
-                }
-                buffer.clear();
-                continue;
-            }
-            active = true;
-        }
         match event {
             Event::Start(element) => {
-                if depth == 0 && is_word_namespace && element.local_name().as_ref() == b"r" {
+                if depth == 0
+                    && element.local_name().as_ref() == b"r"
+                    && story_child_is_word(inherited, &element)?
+                {
                     last_start = before;
                 }
                 depth += 1;
@@ -127,10 +148,14 @@ fn complex_story_field_runs(xml: &[u8], item: &StoryItemSpan) -> Result<Vec<u8>>
             Event::Eof => break,
             _ => {}
         }
-        if after == item.scan.end {
-            break;
-        }
         buffer.clear();
+    }
+    let mut result = Vec::new();
+    if last_start == item.scan.start {
+        result.extend_from_slice(&xml[item.scan.start..first.open_end]);
+        result.extend_from_slice(&xml[item.full.clone()]);
+        result.extend_from_slice(&xml[first.close_start..first.close_end]);
+        return Ok(result);
     }
     let last = story_run_shell(xml, last_start)?;
     let mut result = Vec::new();

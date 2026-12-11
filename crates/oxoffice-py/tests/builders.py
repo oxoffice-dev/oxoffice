@@ -119,6 +119,29 @@ def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=Fal
 
 
 
+def redline_docx(path, paragraphs):
+    """`paragraphs` body paragraphs as a heavy Word redline has them: each holds a kept run, a tracked insertion, a
+    tracked deletion, a bookmark and a complex REF field to that bookmark, with the identifiers Word writes."""
+    d = docx.Document()
+    for i in range(paragraphs):
+        p = d.add_paragraph(f"kept {i} ")._p
+        for xml in (
+                f'<w:bookmarkStart w:id="{i}" w:name="mark{i}"/>',
+                f'<w:ins w:id="{3 * i + 1000}" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:r>'
+                f'<w:t xml:space="preserve">inserted {i} </w:t></w:r></w:ins>',
+                f'<w:del w:id="{3 * i + 1001}" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:r>'
+                f'<w:delText xml:space="preserve">deleted {i} </w:delText></w:r></w:del>',
+                f'<w:bookmarkEnd w:id="{i}"/>',
+                '<w:r><w:fldChar w:fldCharType="begin"/></w:r>',
+                f'<w:r><w:instrText xml:space="preserve"> REF mark{i} \\h </w:instrText></w:r>',
+                '<w:r><w:fldChar w:fldCharType="separate"/></w:r>',
+                f'<w:r><w:t>see {i}</w:t></w:r>',
+                '<w:r><w:fldChar w:fldCharType="end"/></w:r>'):
+            p.append(parse_xml(f'<w:wrap {nsdecls("w")}>{xml}</w:wrap>')[0])
+    d.save(path)
+    return saved_by_word(lean_template(path))
+
+
 def legacy_form_field(paragraph, name):
     """A legacy text input field named `name` as Word saves it, appended to `paragraph`."""
     for run in (

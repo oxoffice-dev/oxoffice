@@ -31,7 +31,7 @@ from PIL import ImageFont
 from oxoffice.docx import (WD_ALIGN_PARAGRAPH, WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT,
                    XL_CHART_TYPE, CategoryChartData, Inches, Pt, RGBColor)
 
-from builders import edit_cost_docx, noise_png
+from builders import edit_cost_docx, noise_png, redline_docx
 
 N = 25
 # The large document has LARGE times the paragraphs of the small one, so that a cost linear in the body rises well over
@@ -1005,6 +1005,47 @@ def test_whole_document_read_grows_no_faster_than_the_document(large_documents, 
         small, large = min(small, again[0]), min(large, again[1])
     assert large < LINEAR * small + FLOOR_MS, (
         f"{name}: {large:.1f} ms at {40 * N} paragraphs, {small:.1f} ms at {10 * N}")
+
+
+# Opening and reading a heavy redline, as Word writes one: every paragraph holds a tracked insertion, a deletion, a
+# bookmark and a complex field, so a read that costs each field its whole story grows with the square of the body.
+# Timed with OXOFFICE_SCALING only, at REDLINE paragraphs and LARGE times as many, the fastest of CALLS reads counting.
+REDLINE = 40
+REDLINE_READS = {
+    "Document.open": lambda path: lambda: oxdocx.Document.open(path),
+    "Document.text_report": lambda path: oxdocx.Document.open(path).text_report,
+}
+
+
+@pytest.fixture(scope="module")
+def redline_documents(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("scaling-redline")
+    return redline_docx(folder / "n.docx", REDLINE), redline_docx(folder / "large.docx", LARGE * REDLINE)
+
+
+@pytest.mark.parametrize("name", sorted(REDLINE_READS))
+def test_redline_read_grows_no_faster_than_the_document(redline_documents, name):
+    if not os.environ.get("OXOFFICE_SCALING"):
+        pytest.skip("timed with OXOFFICE_SCALING only")
+
+    def costs_ms():
+        reads = [REDLINE_READS[name](path) for path in redline_documents]
+        best = [float("inf")] * len(reads)
+        for _ in range(CALLS):
+            for i, read in enumerate(reads):
+                start = time.perf_counter()
+                read()
+                best[i] = min(best[i], time.perf_counter() - start)
+        return [b * 1000 for b in best]
+
+    small, large = costs_ms()
+    for _ in range(REMEASURE):
+        if large < LINEAR * small + FLOOR_MS:
+            break
+        again = costs_ms()
+        small, large = min(small, again[0]), min(large, again[1])
+    assert large < LINEAR * small + FLOOR_MS, (
+        f"{name}: {large:.1f} ms at {LARGE * REDLINE} paragraphs, {small:.1f} ms at {REDLINE}")
 
 
 # Row and cell setters edit their row or cell, so their cost does not grow with the table, nor do the property edits of

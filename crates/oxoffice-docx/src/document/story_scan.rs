@@ -1168,6 +1168,7 @@ fn typed_complex_field_candidate_is_admitted(
     xml: &[u8],
     paragraph: &Range<usize>,
     candidate: &StoryItemSpan,
+    inherited_scope: &BTreeMap<String, String>,
     inherited_word_prefixes: &[String],
 ) -> Result<bool> {
     let paragraph_xml = &xml[paragraph.clone()];
@@ -1210,12 +1211,28 @@ fn typed_complex_field_candidate_is_admitted(
     let mut run_buffer = Vec::new();
     let mut run_opening_end = None;
     let mut run_closing_start = None;
+    // The scope at the candidate: the one just outside it, with the
+    // declarations of its own start tag.
+    let mut scope = None;
     loop {
         let before = run_reader.buffer_position() as usize;
         let event = run_reader
             .read_event_into(&mut run_buffer)
             .map_err(|error| Error::Other(format!("typed story field run scan failed: {error}")))?;
         let after = run_reader.buffer_position() as usize;
+        if before == 0 {
+            scope = Some(match &event {
+                Event::Start(element) | Event::Empty(element) => {
+                    changed_story_namespace_scope(inherited_scope, element)?
+                        .unwrap_or_else(|| inherited_scope.clone())
+                }
+                _ => {
+                    return Err(Error::Other(
+                        "story item namespace scope was not found".to_owned(),
+                    ));
+                }
+            });
+        }
         if run_opening_end.is_none() && matches!(event, Event::Start(_)) {
             run_opening_end = Some(after);
         }
@@ -1238,7 +1255,8 @@ fn typed_complex_field_candidate_is_admitted(
     isolated.extend_from_slice(&scanned[..run_opening_end]);
     isolated.extend_from_slice(&scanned[marker_start..marker_end]);
     isolated.extend_from_slice(&scanned[run_closing_start..]);
-    let mut scope = story_namespace_scope_at(xml, candidate.scan.start)?;
+    let mut scope =
+        scope.ok_or_else(|| Error::Other("story item namespace scope was not found".to_owned()))?;
     let word_prefix = story_word_prefix_for_scope(&scope);
     scope
         .entry(word_prefix.clone())
@@ -1762,17 +1780,42 @@ pub(super) fn scan_story_items(
         buffer.clear();
     }
     let mut typed_complex_admission = HashMap::<usize, bool>::new();
-    if items.iter().any(|item| item.complex_field) {
+    // The complex fields by start, so that each paragraph reads only the
+    // ones it holds, and their scopes read in one pass: a story's fields
+    // cost the story once, not once each.
+    let mut candidates = (0..items.len())
+        .filter(|&index| items[index].complex_field)
+        .collect::<Vec<_>>();
+    if !candidates.is_empty() {
+        candidates.sort_by_key(|&index| (items[index].scan.start, index));
+        let scopes = story_namespace_scopes_at(
+            xml,
+            candidates.iter().map(|&index| items[index].scan.start),
+        )?;
+        let mut held = Vec::new();
         for (paragraph, word_prefixes) in &paragraphs {
-            for candidate in items.iter().filter(|item| {
-                item.complex_field
-                    && paragraph.start <= item.scan.start
-                    && item.scan.end <= paragraph.end
-            }) {
+            let first =
+                candidates.partition_point(|&index| items[index].scan.start < paragraph.start);
+            held.clear();
+            held.extend(
+                candidates[first..]
+                    .iter()
+                    .copied()
+                    .take_while(|&index| items[index].scan.start <= paragraph.end)
+                    .filter(|&index| items[index].scan.end <= paragraph.end),
+            );
+            // In document order of the items, as they were always read.
+            held.sort_unstable();
+            for &index in &held {
+                let candidate = &items[index];
+                let scope = scopes.get(&candidate.scan.start).ok_or_else(|| {
+                    Error::Other("story item namespace scope was not inventoried".to_owned())
+                })?;
                 let admitted = typed_complex_field_candidate_is_admitted(
                     xml,
                     paragraph,
                     candidate,
+                    scope,
                     word_prefixes,
                 )?;
                 typed_complex_admission.insert(candidate.full.start, admitted);
