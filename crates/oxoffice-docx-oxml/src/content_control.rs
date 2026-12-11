@@ -3913,7 +3913,7 @@ struct NestedControl {
 }
 
 /// `None` when the control has to be captured first: it is read with field
-/// origins or source maps, which are tied to a capture of it. `opening` is where
+/// origins, which are tied to a capture of it. `opening` is where
 /// its start tag begins in the reader, and `from_here` the source from there.
 fn nested_control_in_place(
     reader: &mut Reader<&[u8]>,
@@ -3921,14 +3921,13 @@ fn nested_control_in_place(
     prefixes: &[String],
     owner: SdtOwner,
     control_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
-    has_source_maps: bool,
     opening: u64,
     from_here: &[u8],
 ) -> Result<Option<NestedControl>> {
     let Some(parent) = control_facts else {
         return Ok(None);
     };
-    if has_source_maps || !parent.projected_aliases() || parent.has_field_origins() {
+    if !parent.projected_aliases() || parent.has_field_origins() {
         return Ok(None);
     }
     let saved = reader.clone();
@@ -4211,8 +4210,10 @@ fn parse_content(
                         &child,
                         &prefixes,
                         owner,
-                        control_facts.as_deref_mut(),
-                        source_maps.is_some(),
+                        // Source maps are tied to a capture of the control.
+                        control_facts
+                            .as_deref_mut()
+                            .filter(|_| source_maps.is_none()),
                         event_start,
                         &physical_source[event_start as usize - source_origin..],
                     )?
