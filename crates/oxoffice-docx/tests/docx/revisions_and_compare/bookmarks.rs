@@ -719,3 +719,22 @@ fn a_bookmark_start_between_paragraphs_replaced_by_another_is_refused() {
         "{error}"
     );
 }
+
+#[test]
+fn a_bookmark_end_between_paragraphs_written_another_way_is_the_same_marker() {
+    // One producer closes a tag with ` />`, another with `/>`: the marker
+    // is the same, and the text beside it is compared.
+    let spanning = section_a()
+        .replace(r#"<w:bookmarkEnd w:id="1"/>"#, "")
+        .replace(
+            "Text of section A.</w:t></w:r></w:p>",
+            r#"Text of section A.</w:t></w:r></w:p><w:bookmarkEnd w:id="1"/>"#,
+        );
+    let spaced = spanning
+        .replace(
+            r#"<w:bookmarkEnd w:id="1"/>"#,
+            r#"<w:bookmarkEnd w:id="1" />"#,
+        )
+        .replace("Text of section A.", "Text of the section A.");
+    compare_both_ways(&sections(&spanning, ""), &sections(&spaced, ""));
+}

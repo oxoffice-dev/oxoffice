@@ -54,12 +54,22 @@ pub(super) fn classified_hyperlink(
     link
 }
 
+/// A raw body node by what it says: a bookmark marker by its kind, id and
+/// name, however its tag is written (`<w:bookmarkEnd w:id=\"0\" />` and
+/// `<w:bookmarkEnd w:id=\"0\"/>` are one marker), any other node as written.
+fn raw_signature(raw: &[u8]) -> String {
+    match super::bookmarks::raw_bookmark(raw) {
+        Some(marker) => format!("x:bookmark:{marker:?}"),
+        None => format!("x:{raw:?}"),
+    }
+}
+
 pub(super) fn body_signature(content: &BodyContent) -> String {
     match content {
         BodyContent::Paragraph(paragraph) => format!("p:{}", paragraph_signature(paragraph)),
         BodyContent::Table(table) => format!("t:{}", table_signature(table)),
         BodyContent::ContentControl(control) => format!("s:{}", control_signature(control)),
-        BodyContent::RawXml(raw) => format!("x:{raw:?}"),
+        BodyContent::RawXml(raw) => raw_signature(raw),
     }
 }
 
@@ -511,7 +521,7 @@ pub(super) fn body_signature_with_options(
         BodyContent::ContentControl(control) => {
             format!("s:{}", control_signature_with_options(control, options))
         }
-        BodyContent::RawXml(raw) => format!("x:{raw:?}"),
+        BodyContent::RawXml(raw) => raw_signature(raw),
     }
 }
 

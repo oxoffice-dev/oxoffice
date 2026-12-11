@@ -607,8 +607,11 @@ fn comments_the_two_versions_number_differently_are_compared() {
     let marked = |changed: bool, between: bool| {
         let mut doc = doc_with(&["The quick brown fox jumps", "Second line", "Third line"]);
         for (anchor, note) in [("fox", "One"), ("Third", "Two")] {
-            doc.add_comment_on_text(anchor, "Ada", note, Default::default())
-                .unwrap();
+            let dated = oxoffice_docx::TextCommentOptions {
+                date: oxoffice_docx::CommentDate::At("2026-12-11T10:00:00Z"),
+                ..Default::default()
+            };
+            doc.add_comment_on_text(anchor, "Ada", note, dated).unwrap();
         }
         if changed {
             doc.replace_text("jumps", "leaps").unwrap();
