@@ -8,6 +8,7 @@ mod api_doc;
 mod convert;
 mod docx_bibliography;
 mod docx_comment_dates;
+mod docx_compare_accept_existing;
 mod docx_diff_comments;
 mod docx_diff_form;
 mod docx_fill;
