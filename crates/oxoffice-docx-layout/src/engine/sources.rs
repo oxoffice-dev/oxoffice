@@ -670,6 +670,7 @@ impl SourceRegistry {
                     if let Some(inline) = drawing.inline.as_ref()
                         && inline.embed_id.is_empty()
                         && inline.chart_rel_id.is_none()
+                        && inline.vml.is_none()
                         && let Some(body) = inline.shape.as_ref().and_then(|s| s.text_body.as_ref())
                         && self.inline_text_boxes.is_some()
                     {
@@ -689,7 +690,10 @@ impl SourceRegistry {
                     }
                     continue;
                 };
-                if anchor.chart_rel_id.is_some() || !anchor.embed_id.is_empty() {
+                if anchor.chart_rel_id.is_some()
+                    || anchor.vml.is_some()
+                    || !anchor.embed_id.is_empty()
+                {
                     children.push(TextBoxSourceBinding::Paragraphs(Vec::new()));
                     stories.push(None);
                     continue;

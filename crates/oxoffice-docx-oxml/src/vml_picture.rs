@@ -20,9 +20,9 @@ use crate::drawing::{
 use crate::numbering::namespace_bindings;
 use crate::units::Emu;
 
-const VML_NS: &str = "urn:schemas-microsoft-com:vml";
-const WORD_OFFICE_NS: &str = "urn:schemas-microsoft-com:office:word";
-const RELATIONSHIPS_NS: &str =
+pub(crate) const VML_NS: &str = "urn:schemas-microsoft-com:vml";
+pub(crate) const WORD_OFFICE_NS: &str = "urn:schemas-microsoft-com:office:word";
+pub(crate) const RELATIONSHIPS_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /// Space Word keeps between a floating VML shape and the text around it when
@@ -31,11 +31,11 @@ const DEFAULT_SIDE_DISTANCE: Emu = Emu(114_300);
 
 /// What one `v:shape` says about its picture.
 #[derive(Default)]
-struct Shape {
-    style: String,
-    description: Option<String>,
-    relationship_id: Option<String>,
-    wrap: Option<String>,
+pub(crate) struct Shape {
+    pub(crate) style: String,
+    pub(crate) description: Option<String>,
+    pub(crate) relationship_id: Option<String>,
+    pub(crate) wrap: Option<String>,
 }
 
 /// The picture `raw`, a `w:pict` or a `w:object`, holds, as a drawing layout
@@ -123,7 +123,7 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
 
 /// The drawing a shape stands for: its extent and, for an absolutely
 /// positioned shape, its anchor, all from the CSS style string.
-fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
+pub(crate) fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     let relationship_id = shape.relationship_id?;
     let style = shape.style.as_str();
     // A hidden shape is in the file and not on the page.
@@ -224,7 +224,7 @@ fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
 
 /// The value of one property of a CSS style string, matched without regard
 /// to case.
-fn style_value(style: &str, name: &str) -> Option<String> {
+pub(crate) fn style_value(style: &str, name: &str) -> Option<String> {
     style.split(';').find_map(|declaration| {
         let (key, value) = declaration.split_once(':')?;
         key.trim()
@@ -235,7 +235,7 @@ fn style_value(style: &str, name: &str) -> Option<String> {
 
 /// A length property in points. `pt`, `in`, `cm`, `mm`, `pc` and `px` (96 to
 /// the inch); a number without a unit is in points.
-fn style_length(style: &str, name: &str) -> Option<f64> {
+pub(crate) fn style_length(style: &str, name: &str) -> Option<f64> {
     let value = style_value(style, name)?;
     let split = value
         .find(|character: char| {
@@ -259,16 +259,16 @@ fn style_length(style: &str, name: &str) -> Option<f64> {
 /// Whether the shape is a watermark by its id (`WordPictureWatermark…`,
 /// `PowerPlusWaterMarkObject…`): a header draws those itself, centred on the
 /// page, so a run must not draw them again.
-fn is_watermark(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> bool {
+pub(crate) fn is_watermark(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> bool {
     unqualified_attribute(reader, element, b"id")
         .is_some_and(|id| id.to_ascii_lowercase().contains("watermark"))
 }
 
-fn namespace_is(namespace: &ResolveResult<'_>, expected: &str) -> bool {
+pub(crate) fn namespace_is(namespace: &ResolveResult<'_>, expected: &str) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(uri)) if *uri == expected.as_bytes())
 }
 
-fn unqualified_attribute(
+pub(crate) fn unqualified_attribute(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     expected: &[u8],
@@ -286,7 +286,7 @@ fn unqualified_attribute(
     })
 }
 
-fn namespaced_attribute(
+pub(crate) fn namespaced_attribute(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     expected_namespace: &str,
