@@ -6,16 +6,16 @@ loop is in [DEVELOPMENT.md](DEVELOPMENT.md#inner-loop), what runs where in
 
 ## Test switches
 
-Environment variables the tests read. CI: `PR` is a pull request, `main` a
-push to main or a dispatch (both run the same jobs), `full` the full checks
+Environment variables the tests read. CI: `commit` is a pull request, a push
+to main or a dispatch (all run the same jobs), `full` the full checks
 (`full-checks.yml`); `-` is never set in CI.
 
 | Variable | What it does | Values | CI |
 |---|---|---|---|
-| `OXOFFICE_RENDER` | Which corpus files the render tests check against the baselines | `off`, `subset` (no `long-*` files), `full`; unset skips locally and fails under CI | PR, main: `subset` on Linux, `off` elsewhere; full: `full` |
+| `OXOFFICE_RENDER` | Which corpus files the render tests check against the baselines | `off`, `subset` (no `long-*` files), `full`; unset skips locally and fails under CI | commit: `subset` on Linux, `off` elsewhere; full: `full` |
 | `OXOFFICE_RENDER_UPDATE` | Rewrites the render baselines that moved, over the whole corpus | the reason of the update (required) | - |
-| `OXOFFICE_WORKFLOWS` | Workflow, writings and snapshot tests read every producer's copy, not one each | `full` | full only (PR and main run the sample) |
-| `OXOFFICE_SHARD` | Runs one shard of the Python tests (`conftest.py`) | `I/N` | PR, main: `N/4` per shard job |
+| `OXOFFICE_WORKFLOWS` | Workflow, writings and snapshot tests read every producer's copy, not one each | `full` | full only (a commit runs the sample) |
+| `OXOFFICE_SHARD` | Runs one shard of the Python tests (`conftest.py`) | `I/N` | commit: `N/5` per Python shard job |
 | `OXOFFICE_SNAPSHOTS_UPDATE` | Rewrites the CLI and deck snapshots a run reads; refused under CI; add `OXOFFICE_WORKFLOWS=full` to read them all | `1` | - |
 | `OXOFFICE_EXCEL_ANSWERS` | xlsx `rows_columns` test: reads the folder of Excel's answers | a folder | - |
 | `OXOFFICE_WRITE_TABLE` | xlsx `rows_columns` and `sheet_ops` tests: rewrite their table (with the answers) | any value | - |
@@ -25,12 +25,13 @@ push to main or a dispatch (both run the same jobs), `full` the full checks
 ## System tests
 
 The tests that reach the operating system (files and paths, the command
-line as a process, the main thread's stack, system fonts, the clock, the
-system math library) are the system tests, the only ones macOS and Windows
-run on a pull request (`cargo nextest run --profile system`, defined in
-`.config/nextest.toml`). A test is one because it sits in a module named
-`system`, at the end of the file it lives in (inside `mod tests` for a unit
-test in `src/`):
+line as a process, fonts, the stack of a thread, error mapping) are the
+system tests, the only ones macOS and Windows run on every commit; Linux
+runs every test, and macOS and Windows the rest at the release
+([CI.md](CI.md)).
+
+In Rust, a test is one because it sits in a module named `system`, at the end
+of the file it lives in (inside `mod tests` for a unit test in `src/`):
 
 ```rust
 mod system {
@@ -43,7 +44,16 @@ mod system {
 
 The stack tests (`stack::`, `stack_size::` at the root of the docx, pptx and
 xlsx test binaries) are in the group too. No list names the tests: a new
-test of that kind goes into the `system` module of its file.
+test of that kind goes into the `system` module of its file. They run with
+`cargo nextest run --profile system` (`.config/nextest.toml`); CI builds only
+the crates that hold a `mod system` block and fails under a floor of 59 tests.
+
+In Python, a test file that reaches the system is named in the `SYSTEM`
+list of `conftest.py`, which marks its tests `system`; macOS and Windows run
+them with `pytest -m system`. A name that is no file is refused, so a rename
+cannot drop one unseen. A test that reaches the system in a new way goes in
+a file of the list; every other test runs on Linux on every commit and on
+macOS and Windows at the release.
 
 ## Scaling tests
 
@@ -209,10 +219,10 @@ namespace, indentation, attribute order, quotes and spacing, character
 references), prove each rewrite says the same through a canonical form, and
 check that open, validate, the text read, a save, an edit and (Word) a
 comparison with accept and reject give what they give on the original (see
-[the spec](../specs/2026-11-25-equivalent-xml-writings.md)). Pull requests
-run a sample, `OXOFFICE_WORKFLOWS=full` every corpus copy but the long Word
-ones and the thesis copies. There, each Word document outside the pull
-requests' sample is tried in three writings (`writings_of`): other prefixes,
+[the spec](../specs/2026-11-25-equivalent-xml-writings.md)). A commit
+runs a sample, `OXOFFICE_WORKFLOWS=full` every corpus copy but the long Word
+ones and the thesis copies. There, each Word document outside a
+commit's sample is tried in three writings (`writings_of`): other prefixes,
 and two of the eight others in turn, so that the copies of each producer
 still meet all nine.
 A difference known today is listed in `tests/corpus/writings-known.toml`,
