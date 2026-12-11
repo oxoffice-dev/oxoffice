@@ -1,22 +1,28 @@
 name: CI
 
 # One set of jobs, the same on every pull request (drafts and stacked ones
-# included), on every push to main and on a dispatch: lint, the Rust and
-# the Python tests (the scaling tests among them, counting bytes).
-# - Pull request: Linux runs the whole Rust and Python suites, each split
-#   into shards on parallel runners; macOS and Windows run a smoke each
-#   (a build of the wheel, the Rust tests of the code that touches the
-#   operating system and a few Python test files). About 6 minutes.
-# - Push to main and dispatch: the whole suites, sharded the same way, on
-#   Linux, macOS and Windows. No schedule: the full sets (debug
-#   assertions, the whole render corpus, every producer's copy in the
-#   workflow walks) run on demand in full-checks.yml.
-# See specs/2026-11-28-faster-pull-request-ci.md and
-# specs/2026-11-22-one-ci-for-pull-requests-and-main.md.
+# included), on every push to main and on a dispatch, each meant to end in
+# under five minutes (specs/2026-12-11-one-suite-under-five-minutes.md):
+# - lint, in two jobs;
+# - Linux: the whole Rust and Python suites (the scaling tests among them,
+#   counting bytes), each split into shards on parallel runners;
+# - macOS and Windows: the system tests, on a build made there: the Rust
+#   tests in `system` modules (.config/nextest.toml, profile `system`) and
+#   the Python tests marked `system` (conftest.py);
+# - the JavaScript package and the demo page, when the change can break
+#   them;
+# - the budget: a warning for each job that took more than five minutes.
+# What a commit does not run, the release runs as a gate (full-checks.yml):
+# debug assertions, the whole render corpus, every producer's copy in the
+# workflow walks, every writing, the timed scaling, the release wheel, and
+# the whole suites on macOS and Windows. Those last are this workflow called
+# with `whole` (also a dispatch input, for a change to platform code): the
+# whole Rust and Python suites on macOS and Windows, in shards, and nothing
+# else.
 # The tests build without debug assertions (the `scaling` profile): with
 # them every edit re-checks the whole document, which doubles the Rust
 # tests and quadruples the Python ones. They stay in every local debug
-# build and `cargo test`, in lint's pptx tests without `render`, and in
+# build and `cargo test`, in the pptx tests without `render` here, and in
 # the full checks. Only runs on main (pushes, a dispatch on main) save the
 # Rust caches; pull requests restore them
 # (specs/2026-11-21-faster-build-job.md).
@@ -31,13 +37,23 @@ on:
     types: [opened, synchronize, reopened]
     paths-ignore: ["**.md", "docs/**", "specs/**", "assets/**", "LICENSE", "NOTICE"]
   workflow_dispatch:
+    inputs:
+      whole:
+        description: "Only the whole Rust and Python suites on macOS and Windows"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      whole:
+        type: boolean
+        default: false
 
 # A pull request keeps only its latest run. Every other run is keyed by its
-# event and commit: each push to main runs in full, beside the runs of the
-# pushes before it, so every merge gets its verdict; a dispatch never waits
-# behind or cancels a push run.
+# event, its commit and what it runs: each push to main runs beside the runs
+# of the pushes before it, so every merge gets its verdict; a dispatch or a
+# call never waits behind or cancels a push run.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}-{2}', github.event_name, github.sha, inputs.whole) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -52,12 +68,17 @@ env:
 # included), so that a stall (a download that crawls, a test that never
 # ends) fails well before the default six hours: 60 minutes for the Rust and
 # Python tests (a macOS shard on main once took 31 building its wheel cold),
-# 30 for lint and the JavaScript builds, 10 for the check of the
-# package and the page, 5 for the plan
-# (specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
+# 30 for lint and the JavaScript builds, 10 for the checks of the
+# package and the page, 5 for the plan and the budget
+# (specs/2026-12-01-rust-cache-key-and-job-timeouts.md). A timeout is not
+# the budget: a job over five minutes is reported by the `budget` job.
 jobs:
+  # Lint, in two jobs side by side, each with a cache of its own: the two
+  # clippy builds here, what compiles for another target or with other
+  # features in `checks`.
   lint:
-    name: Format, clippy, licences, WebAssembly
+    name: Format and clippy
+    if: ${{ !inputs.whole }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -65,9 +86,9 @@ jobs:
       - uses: ./.github/actions/pinned-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # A key of its own, renamed whenever the job compiles something new
-          # (the WebAssembly steps last): main saves only on a key miss.
-          key: scaling-check-wasm
+          # A key of its own, renamed whenever the job compiles something
+          # new: main saves only on a key miss.
+          key: clippy
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
@@ -95,14 +116,26 @@ jobs:
       # and target, all features on, without them, warnings denied: an item
       # under #[cfg(debug_assertions)] used without that cfg, or
       # crate-private code dead without it, fails here
-      # (specs/2026-11-21-check-without-debug-assertions.md). It and the
-      # steps after it run even when an earlier step failed, so one push
-      # shows every failure.
+      # (specs/2026-11-21-check-without-debug-assertions.md). It runs even
+      # when an earlier step failed, so one push shows every failure.
       - name: Clippy without debug assertions
         if: ${{ !cancelled() }}
         run: cargo clippy --locked --workspace --all-targets --all-features --profile scaling -- -D warnings
+
+  checks:
+    name: Licences, WebAssembly, PowerPoint without render
+    if: ${{ !inputs.whole }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/pinned-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: wasm-pptx
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: ${{ github.ref == 'refs/heads/main' }}
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        if: ${{ !cancelled() }}
         with:
           command: check advisories bans licenses sources
       # The bindings of the JavaScript package, and the workbook facade with
@@ -120,10 +153,10 @@ jobs:
   # The JavaScript package and the demo page. The build is slow, so a pull request runs these jobs only when its change
   # can break the package (the `js` output of `plan`, below); every push to main and every dispatch runs them. Two
   # builds side by side: the package (three WebAssembly modules and wasm-opt) and the native side (the CLI for the
-  # reference PDFs, the Python package that makes the samples of the page). Then one job runs the smoke test of the
-  # packed tarball against that CLI and the demo page in Chrome (WebKit only by hand: `scripts/js_demo_check.py`)
-  # (specs/2026-12-01-javascript-package-and-demo.md, specs/2026-12-01-parallel-javascript-builds.md). The release
-  # runs the same checks, in one job.
+  # reference PDFs, the Python package that makes the samples of the page). Then two checks side by side: the smoke
+  # test of the packed tarball against that CLI, and the demo page in Chrome (WebKit only by hand:
+  # `scripts/js_demo_check.py`) (specs/2026-12-01-javascript-package-and-demo.md,
+  # specs/2026-12-01-parallel-javascript-builds.md). The release runs the same checks, in one job.
   js-package:
     name: JavaScript package build
     needs: plan
@@ -195,10 +228,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # A job skipped above skips this one and the next. The name is the one the single job had.
+  # A job skipped above skips these.
   js:
-    name: JavaScript package and demo
+    name: JavaScript ${{ matrix.check }}
     needs: [js-package, js-native]
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [package smoke test, demo page]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -216,23 +253,25 @@ jobs:
       # An artifact does not keep the executable bit.
       - run: chmod +x target/js-native/oxoffice
       - name: Smoke test
+        if: matrix.check == 'package smoke test'
         run: python3 scripts/js_package_smoke.py --reference-cli target/js-native/oxoffice --native-fonts target/js-native/native-fonts.json
       - name: Demo page in a browser
+        if: matrix.check == 'demo page'
         run: |
           python3 scripts/js_site.py --samples target/js-native/samples --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
 
-  # What each platform runs, by event. Linux runs the whole suites on every
-  # run, split into shards that run side by side. macOS and Windows run the
-  # whole suites, sharded the same way, on every push to main and every
-  # dispatch, and a smoke of each on a pull request: the Rust tests of the
-  # code that touches the operating system (.config/nextest.toml, profile
-  # `smoke`) and a few Python test files, on a wheel built there.
-  # specs/2026-11-28-faster-pull-request-ci.md.
+  # What each platform runs, the same for every event. Linux runs the whole
+  # suites, split into shards that run side by side. macOS and Windows run
+  # the system tests: the Rust tests in `system` modules and the stack tests
+  # (.config/nextest.toml, profile `system`) and the Python tests marked
+  # `system` (conftest.py), on a wheel built there. With `whole` (the release
+  # gate, a dispatch): only the whole suites on macOS and Windows, in shards.
+  # specs/2026-12-11-one-suite-under-five-minutes.md.
   # It also says whether the JavaScript jobs run (`js`): on a pull request, only when its change can break the package
   # or the page: a crate the bindings are built from (scripts/js_package_inputs.py lists them), the lock file, the
   # toolchain, the package scripts (scripts/*js*), the page (site/), the tools and workflows that build and deploy it,
-  # and this file; on every push to main and every dispatch, always.
+  # and this file; on every push to main and every dispatch, always; with `whole`, never.
   plan:
     name: Plan
     runs-on: ubuntu-latest
@@ -252,9 +291,12 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
+          WHOLE: ${{ inputs.whole }}
         run: |
           touched=false
-          if [ "$EVENT" != pull_request ]; then
+          if [ "$WHOLE" = true ]; then
+            :
+          elif [ "$EVENT" != pull_request ]; then
             touched=true
           else
             # The test jobs need `plan`: a failure of the script runs the JavaScript jobs instead of stopping them.
@@ -276,28 +318,36 @@ jobs:
           echo "touches the JavaScript package or the page: $touched"
       - id: plan
         env:
-          EVENT: ${{ github.event_name }}
+          WHOLE: ${{ inputs.whole }}
         run: |
           python3 - <<'PY'
           import json, os
 
-          # Shards per platform: (Rust, Python). The org runs 5 macOS jobs at
-          # once: one push to main takes no more than that (2 + 3).
-          SHARDS = {"ubuntu-latest": (3, 4), "macos-latest": (2, 3), "windows-latest": (3, 4)}
+          # Shards (Rust, Python). Linux, on every run: one more shard when a
+          # shard nears five minutes. macOS and Windows, with `whole`.
+          LINUX = (4, 5)
+          WHOLE = {"macos-latest": (2, 3), "windows-latest": (3, 4)}
           rust, python = [], []
-          for runner, (rust_shards, python_shards) in SHARDS.items():
-              if os.environ["EVENT"] == "pull_request" and runner != "ubuntu-latest":
-                  rust.append({"os": runner, "label": "smoke", "args": "--profile smoke"})
-                  python.append({"os": runner, "label": "smoke", "shard": "", "fill": False})
-                  continue
+
+          def shards(runner, rust_shards, python_shards, profile, fill):
               for i in range(1, rust_shards + 1):
-                  # Linux: the render tests leave the nextest shards (profile no-render) for a leg of their own.
-                  profile = "--profile no-render " if runner == "ubuntu-latest" else ""
                   rust.append({"os": runner, "label": f"{i}/{rust_shards}", "args": f"{profile}--partition hash:{i}/{rust_shards}"})
-              if runner == "ubuntu-latest":
-                  rust.append({"os": runner, "label": "render", "args": ""})
               for i in range(1, python_shards + 1):
-                  python.append({"os": runner, "label": f"{i}/{python_shards}", "shard": f"{i}/{python_shards}", "fill": i == 1})
+                  python.append({"os": runner, "label": f"{i}/{python_shards}", "shard": f"{i}/{python_shards}", "fill": fill and i == 1})
+              # The guide tests are a few long tests (one runs every block of a guide): in a shard, one of them is
+              # that shard's floor. They run together in a leg of their own.
+              python.append({"os": runner, "label": "guides", "shard": "", "fill": False})
+
+          if os.environ["WHOLE"] == "true":
+              for runner, (rust_shards, python_shards) in WHOLE.items():
+                  shards(runner, rust_shards, python_shards, "", False)
+          else:
+              # The render tests leave the nextest shards (profile no-render) for a leg of their own.
+              shards("ubuntu-latest", *LINUX, "--profile no-render ", True)
+              rust.append({"os": "ubuntu-latest", "label": "render", "args": ""})
+              for runner in WHOLE:
+                  rust.append({"os": runner, "label": "system", "args": "--profile system"})
+                  python.append({"os": runner, "label": "system", "shard": "", "fill": True})
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"rust={json.dumps(rust)}\npython={json.dumps(python)}\n")
           PY
@@ -308,7 +358,9 @@ jobs:
   # tests of one binary included. On Linux the tests named `render::` are
   # not in those shards: they render the corpus, once per test under
   # nextest, so they run together in one libtest process, in the `render`
-  # leg (specs/2026-11-28-faster-pull-request-ci.md).
+  # leg (specs/2026-11-28-faster-pull-request-ci.md). The `system` leg of
+  # macOS and Windows builds only the crates that hold a `system` module:
+  # the build is most of it.
   # The render tests (specs/2026-11-21-render-fidelity.md) render the
   # corpus without its long files on Linux and skip it on macOS and
   # Windows (the render is the same bytes on every platform); the full
@@ -346,14 +398,14 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       # `--no-tests=fail`: a shard or a filter that selects nothing is a
-      # failure. The smoke profile also has a floor: a rename that drops a
-      # clause of its filter (.config/nextest.toml) fails here instead of
-      # shrinking the smoke unseen.
+      # failure. The system profile also has a floor: a module renamed, or a
+      # clause of its filter (.config/nextest.toml) that matches nothing any
+      # more, fails here instead of shrinking the system tests unseen.
       - name: Rust tests
         shell: bash
         env:
           OXOFFICE_RENDER: ${{ matrix.os == 'ubuntu-latest' && 'subset' || 'off' }}
-          SMOKE_FLOOR: "205"
+          SYSTEM_FLOOR: "59"
           RENDER_FLOOR: "105"
         run: |
           set -euo pipefail
@@ -370,12 +422,20 @@ jobs:
             fi
             exit 0
           fi
-          select=(--cargo-profile scaling --locked --workspace $PY_CRATES --exclude oxoffice-py-support --lib --test '*')
-          if [ "${{ matrix.label }}" = smoke ]; then
+          packages=(--workspace $PY_CRATES --exclude oxoffice-py-support)
+          if [ "${{ matrix.label }}" = system ]; then
+            packages=()
+            for crate in $(grep -rlE '^[[:space:]]*mod system[[:space:]]*\{' crates --include='*.rs' | cut -d/ -f2 | sort -u); do
+              packages+=(-p "$crate")
+            done
+            echo "crates with a system module: ${packages[*]}"
+          fi
+          select=(--cargo-profile scaling --locked "${packages[@]}" --lib --test '*')
+          if [ "${{ matrix.label }}" = system ]; then
             count="$(cargo nextest list "${select[@]}" ${{ matrix.args }} --message-format oneline | grep -c . || true)"
-            echo "smoke profile: $count tests (floor $SMOKE_FLOOR)"
-            if [ "$count" -lt "$SMOKE_FLOOR" ]; then
-              echo "::error::the smoke profile selects $count tests, under its floor of $SMOKE_FLOOR: a clause of its filter in .config/nextest.toml matches nothing any more"
+            echo "system profile: $count tests (floor $SYSTEM_FLOOR)"
+            if [ "$count" -lt "$SYSTEM_FLOOR" ]; then
+              echo "::error::the system profile selects $count tests, under its floor of $SYSTEM_FLOOR: a system module was renamed or removed, or a clause of the filter in .config/nextest.toml matches nothing any more"
               exit 1
             fi
           fi
@@ -444,21 +504,47 @@ jobs:
           oxoffice --version
           oxoffice docx --help > /dev/null
           oxoffice pptx --help > /dev/null
-      # One worker per CPU (pytest-xdist). Tests write only under tmp_path.
-      # OXOFFICE_SHARD (conftest.py) runs one of the shards of the tests. The
-      # smoke of macOS and Windows on a pull request: what saves, loads and
-      # reports through files, paths, the command line and the platform's
-      # dates, fonts and characters.
+      # One worker per CPU (pytest-xdist), an idle worker taking the tests
+      # queued behind a long one (`worksteal`). Tests write only under
+      # tmp_path. OXOFFICE_SHARD (conftest.py) runs one of the shards of the
+      # tests, the guide tests apart (the `guides` leg, see `plan`). The
+      # system tests of macOS and Windows: what saves, loads and reports
+      # through files, paths, the command line and the platform's dates,
+      # fonts, characters and threads (the SYSTEM list of conftest.py, which
+      # refuses a name that is no file; pytest fails when nothing is
+      # selected).
       - name: Python tests
         shell: bash
         env:
           OXOFFICE_SHARD: ${{ matrix.shard }}
         run: |
           tests=crates/oxoffice-py/tests
-          if [ -n "$OXOFFICE_SHARD" ]; then
-            python -m pytest "$tests" -q -n auto --durations=25
-          else
-            python -m pytest -q -n auto "$tests/test_save.py" "$tests/test_package_errors.py" "$tests/test_limitations.py" \
-              "$tests/test_missing_glyphs.py" "$tests/test_xlsx_workbook.py" "$tests/test_non_xml_characters.py" \
-              "$tests/test_core_property_dates.py"
-          fi
+          case "${{ matrix.label }}" in
+            system) python -m pytest "$tests" -q -n auto -m system ;;
+            guides) python -m pytest "$tests"/test_guide_*.py -q -n auto --dist worksteal --durations=10 ;;
+            *) python -m pytest "$tests" --ignore-glob="$tests/test_guide_*.py" -q -n auto --dist worksteal --durations=10 ;;
+          esac
+
+  # Every job is meant to end in under five minutes. This one lists the jobs
+  # of the run with their durations on the run page, and warns for each one
+  # over the budget: a job that grows is seen at the commit that grows it,
+  # and gets a shard more (the `plan` job) or cheaper tests before the next
+  # one. A warning, not a failure: a cold cache or a slow runner is not the
+  # change's fault.
+  budget:
+    name: Five-minute budget
+    needs: [lint, checks, js, rust, python]
+    if: ${{ !cancelled() && !inputs.whole }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUDGET: "300"
+    steps:
+      - name: Jobs over the budget
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.completed_at != null and .conclusion != "skipped") | [((.completed_at | fromdate) - (.started_at | fromdate)), .name] | @tsv' \
+            | sort -rn > jobs.tsv
+          { echo "| Job | Seconds |"; echo "|---|---:|"; awk -F'\t' '{ printf "| %s | %d |\n", $2, $1 }' jobs.tsv; } >> "$GITHUB_STEP_SUMMARY"
+          awk -F'\t' -v budget="$BUDGET" '$1 > budget { printf "::warning title=Over the five-minute budget::%s took %d s\n", $2, $1 }' jobs.tsv
