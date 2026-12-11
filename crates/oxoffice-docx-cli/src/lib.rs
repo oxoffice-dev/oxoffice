@@ -804,7 +804,12 @@ enum Command {
     /// start, over the same text. Such a paragraph is still refused when a
     /// bookmark both files hold starts or ends inside its text, or sits under
     /// another id or inside a hyperlink or control, or when it holds a complex
-    /// field or a comment range both files hold.
+    /// field or a comment range both files hold. A bookmark start or end
+    /// between two paragraphs, as Google Docs writes the start of each
+    /// heading's bookmark, goes into the deleted or inserted paragraph beside
+    /// it, in a revision of its own; with no such paragraph it is refused.
+    /// One both files hold, after paragraphs added or removed with no
+    /// paragraph before them, goes at the start of the paragraph after it.
     ///
     /// `--granularity run` (the default) shows a changed word as its whole
     /// run deleted and inserted again; `word` shows each changed stretch of

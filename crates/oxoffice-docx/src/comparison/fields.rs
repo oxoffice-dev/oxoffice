@@ -1746,6 +1746,7 @@ fn tracked_field_result(
         shared_bookmarks: HashSet::new(),
         point_bookmarks: HashSet::new(),
         relocated_bookmarks: HashSet::new(),
+        carried_bookmarks: Default::default(),
         whole_hyperlinks: metadata.whole_hyperlinks.scope(),
     };
     let mut diagnostics = Vec::new();

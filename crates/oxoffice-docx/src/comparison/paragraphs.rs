@@ -35,6 +35,13 @@ pub(super) fn compare_body_content(
             }
         }
         _ if body_signature(original) == body_signature(edited) => body_content_xml(original),
+        (BodyContent::RawXml(left), BodyContent::RawXml(right))
+            if raw_bookmark(left).is_some() && raw_bookmark(right).is_some() =>
+        {
+            Err(Error::Other(format!(
+                "comparison cannot replace the bookmark marker between paragraphs at {location} with another one: no tracked change records a bookmark"
+            )))
+        }
         _ => Err(Error::Other(format!(
             "comparison cannot replace unlike body structures at {location}"
         ))),

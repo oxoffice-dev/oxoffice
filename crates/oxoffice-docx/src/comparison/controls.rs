@@ -261,30 +261,116 @@ pub(super) fn compare_control_from_xml(
             metadata.options,
             &metadata.shared_bookmarks,
         )?;
-        let trailing_paragraph_insert_start = aligned
+        // A bookmark marker between paragraphs that one side alone holds goes
+        // into the paragraph of that side beside it, and a marker both
+        // versions hold ends the paragraphs before it for their marks as
+        // the end of the content does (see `compare_body_impl`).
+        let mut carried_markers = carried_markers(
+            aligned.len(),
+            |position| {
+                let (side, content) = match aligned[position] {
+                    (Some(left), None) => (0, original_content[left]),
+                    (None, Some(right)) => (1, edited_content[right]),
+                    _ => return None,
+                };
+                Some((
+                    side,
+                    match content {
+                        SdtContent::Paragraph(_) => OneSidedOwner::Paragraph(false),
+                        SdtContent::RawXml(raw) => OneSidedOwner::Raw(raw),
+                        _ => OneSidedOwner::Other,
+                    },
+                ))
+            },
+            &metadata.shared_bookmarks,
+            |position| format!("{location}/content[{position}]"),
+        )?;
+        let visible_of = |carried: &[Option<CarriedMarker>]| {
+            (0..aligned.len())
+                .filter(|&position| carried[position].is_none())
+                .collect::<Vec<_>>()
+        };
+        let mut visible = visible_of(&carried_markers);
+        let one_sided_owner = |side: usize, content: &SdtContent| match content {
+            SdtContent::Paragraph(_) => AlignedOwner::Paragraph(Some(side)),
+            SdtContent::Table(_) | SdtContent::ContentControl(_) => AlignedOwner::Block(Some(side)),
+            _ => AlignedOwner::Other,
+        };
+        if relocate_kept_markers(
+            &visible,
+            |position| match aligned[position] {
+                (Some(left), Some(right)) => {
+                    match (original_content[left], edited_content[right]) {
+                        (SdtContent::RawXml(raw), SdtContent::RawXml(_))
+                            if raw_bookmark(raw).is_some() =>
+                        {
+                            AlignedOwner::Marker
+                        }
+                        (SdtContent::Paragraph(_), SdtContent::Paragraph(_)) => {
+                            AlignedOwner::Paragraph(None)
+                        }
+                        (
+                            SdtContent::Table(_) | SdtContent::ContentControl(_),
+                            SdtContent::Table(_) | SdtContent::ContentControl(_),
+                        ) => AlignedOwner::Block(None),
+                        _ => AlignedOwner::Other,
+                    }
+                }
+                (Some(left), None) => one_sided_owner(0, original_content[left]),
+                (None, Some(right)) => one_sided_owner(1, edited_content[right]),
+                (None, None) => AlignedOwner::Other,
+            },
+            &mut carried_markers,
+            |position| format!("{location}/content[{position}]"),
+        )? {
+            visible = visible_of(&carried_markers);
+        }
+        let (carried_markers, visible) = (carried_markers, visible);
+        let visible_aligned = visible
             .iter()
-            .enumerate()
-            .rev()
-            .take_while(|(_, (left, right))| {
-                left.is_none()
-                    && right
-                        .and_then(|index| edited_content.get(index))
-                        .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
-            })
-            .map(|(position, _)| position)
-            .last();
-        let trailing_paragraph_delete_start = aligned
-            .iter()
-            .enumerate()
-            .rev()
-            .take_while(|(_, (left, right))| {
-                right.is_none()
-                    && left
-                        .and_then(|index| original_content.get(index))
-                        .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
-            })
-            .map(|(position, _)| position)
-            .last();
+            .map(|&position| aligned[position])
+            .collect::<Vec<_>>();
+        // The first and last positions of each run of paragraphs one side
+        // alone holds that ends at a marker both versions hold or ends the
+        // content.
+        let trailing_runs = |one_sided: &dyn Fn((Option<usize>, Option<usize>)) -> bool| {
+            visible_aligned
+                .iter()
+                .enumerate()
+                .filter(|(_, (left, right))| {
+                    right.is_some()
+                        && left.is_some_and(|index| {
+                            matches!(original_content[index], SdtContent::RawXml(_))
+                        })
+                })
+                .map(|(position, _)| position)
+                .chain(std::iter::once(visible_aligned.len()))
+                .filter_map(|barrier| {
+                    let first = (0..barrier)
+                        .rev()
+                        .take_while(|&position| one_sided(visible_aligned[position]))
+                        .last()?;
+                    Some((visible[first], visible[barrier - 1]))
+                })
+                .collect::<Vec<_>>()
+        };
+        let trailing_inserted = trailing_runs(&|(left, right)| {
+            left.is_none()
+                && right
+                    .and_then(|index| edited_content.get(index))
+                    .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
+        });
+        let trailing_deleted = trailing_runs(&|(left, right)| {
+            right.is_none()
+                && left
+                    .and_then(|index| original_content.get(index))
+                    .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
+        });
+        let run_start = |runs: &[(usize, usize)], position: usize| {
+            runs.iter()
+                .find(|(first, last)| (*first..=*last).contains(&position))
+                .map(|(first, _)| *first)
+        };
         let content_spans = direct_word_element_spans(original_xml, "sdtContent")?;
         let content_span = content_spans.first().ok_or_else(|| {
             Error::Other(format!(
@@ -332,7 +418,17 @@ pub(super) fn compare_control_from_xml(
                     .and_then(|index| edited_content.get(index).copied())
                     .or_else(|| left.and_then(|index| original_content.get(index).copied()))
             };
-            let next_takes_mark = next_kept_owner(&aligned, position, |pair| {
+            let child_mark = metadata.leaf_publications.len();
+            if carried_markers[position].is_some() {
+                content.push((EmittedOwner::Whitespace, String::new()));
+                continue;
+            }
+            let visible_position = visible.binary_search(&position).map_err(|_| {
+                Error::Other(format!(
+                    "comparison lost the position of {location} owner {position}"
+                ))
+            })?;
+            let next_takes_mark = next_kept_owner(&visible_aligned, visible_position, |pair| {
                 matches!(
                     item(pair),
                     Some(SdtContent::Table(_) | SdtContent::ContentControl(_))
@@ -348,7 +444,6 @@ pub(super) fn compare_control_from_xml(
                     )
                 )
             });
-            let child_mark = metadata.leaf_publications.len();
             let child_offset = content.iter().map(|(_, xml)| xml.len()).sum::<usize>();
             let child_location = format!("{location}/content[{position}]");
             match (left, right) {
@@ -375,9 +470,9 @@ pub(super) fn compare_control_from_xml(
                 (Some(i), None) => {
                     let whole = carried.original.contains(&i);
                     if let SdtContent::Paragraph(paragraph) = original_content[i]
-                        && trailing_paragraph_delete_start.is_some_and(|start| position >= start)
+                        && let Some(start) = run_start(&trailing_deleted, position)
                     {
-                        if trailing_paragraph_delete_start == Some(position) {
+                        if start == position {
                             trailing_merged =
                                 mark_previous_paragraph(&mut content, "del", &bindings, metadata)?;
                         }
@@ -431,9 +526,9 @@ pub(super) fn compare_control_from_xml(
                 (None, Some(j)) => {
                     let whole = carried.edited.contains(&j);
                     if let SdtContent::Paragraph(paragraph) = edited_content[j]
-                        && trailing_paragraph_insert_start.is_some_and(|start| position >= start)
+                        && let Some(start) = run_start(&trailing_inserted, position)
                     {
-                        if trailing_paragraph_insert_start == Some(position) {
+                        if start == position {
                             trailing_merged =
                                 mark_previous_paragraph(&mut content, "ins", &bindings, metadata)?;
                         }
@@ -486,6 +581,24 @@ pub(super) fn compare_control_from_xml(
                 }
                 (None, None) => unreachable!(),
             }
+            carry_markers(
+                &carried_markers,
+                position,
+                |marker| {
+                    let (side, content) = match aligned[marker] {
+                        (Some(left), _) => (0, original_content[left]),
+                        (None, Some(right)) => (1, edited_content[right]),
+                        _ => return None,
+                    };
+                    match content {
+                        SdtContent::RawXml(raw) => Some((side, raw.as_slice())),
+                        _ => None,
+                    }
+                },
+                content.last_mut().map(|(_, xml)| xml),
+                child_mark,
+                metadata,
+            )?;
             child_offsets.push((child_mark, metadata.leaf_publications.len(), child_offset));
         }
         if let Some(trailing) = whitespace_slots.last()

@@ -80,8 +80,9 @@ mod stories;
 mod text_boxes;
 
 use bookmarks::{
-    bookmark_coverage, holds_bookmarks_once, reconcile_body_bookmarks, rewritten_opening,
-    shared_bookmark_ids, without_bookmarks, word_attributes, zero_width_bookmark_ids,
+    bookmark_coverage, holds_bookmarks_once, raw_bookmark, reconcile_body_bookmarks,
+    rewritten_opening, shared_bookmark_ids, without_bookmarks, word_attributes,
+    zero_width_bookmark_ids,
 };
 use field_conversions::{restore_whole_hyperlinks, validate_field_conversion_role};
 use guard::{
@@ -198,7 +199,8 @@ use attributed_runs::{
     ignored_run_content, run_is_ignored, validate_raw_attribution,
 };
 use body::{
-    body_location, compare_body, moved_body_content, moved_paragraph, moved_table,
+    AlignedOwner, CarriedMarker, OneSidedOwner, body_location, carried_markers, carry_markers,
+    compare_body, moved_body_content, moved_paragraph, moved_table, relocate_kept_markers,
     restore_current_property_roots, restore_extracted_root, retain_source_root_namespaces,
 };
 use controls::{compare_control, compare_control_from_xml, marked_control};
@@ -222,7 +224,7 @@ use granular_units::{
 use paragraph_marks::{
     EmittedOwner, after_kept_table, final_paragraph, mark_before_final_paragraph,
     mark_previous_paragraph, marked_paragraph_properties_xml, marked_paragraph_xml,
-    next_kept_owner, previous_mark_position, trailing_paragraph, trailing_paragraphs,
+    next_kept_owner, previous_mark_position, trailing_paragraph, trailing_runs,
     unmatched_body_owner,
 };
 use paragraph_properties::{
@@ -387,6 +389,12 @@ struct Metadata<'a> {
     /// Those of them a whole paragraph wrote that way, whose start or end
     /// the acceptance or the rejection leaves at a paragraph edge.
     relocated_bookmarks: HashSet<i32>,
+    /// The bookmarks one input alone holds whose start or end sits between
+    /// two body paragraphs, which the comparison writes in the paragraph
+    /// beside it (see [`carried_markers`]): those of the original, which
+    /// the rejection keeps there, then those of the edited input, which the
+    /// acceptance keeps there.
+    carried_bookmarks: [HashSet<i32>; 2],
     whole_hyperlinks: WholeHyperlinks,
 }
 
@@ -762,6 +770,7 @@ impl Document {
                     shared_bookmarks: HashSet::new(),
                     point_bookmarks: HashSet::new(),
                     relocated_bookmarks: HashSet::new(),
+                    carried_bookmarks: Default::default(),
                     // Before the relationships are remapped: the comment
                     // story compares in place only when both inputs hold the
                     // same comment relationships.
@@ -975,6 +984,7 @@ impl Document {
             shared_bookmarks,
             point_bookmarks,
             relocated_bookmarks: HashSet::new(),
+            carried_bookmarks: Default::default(),
             whole_hyperlinks: WholeHyperlinks {
                 targets: std::rc::Rc::new(link_targets),
                 owner: original.doc_part_name.clone(),
@@ -1352,8 +1362,20 @@ impl Document {
         // the same text after either resolution; its start or end may sit at
         // the paragraph edge the resolution leaves it on, so the rest of the
         // stories is compared without it.
-        let relocated = &metadata.relocated_bookmarks;
-        let relocated_views = |resolved: &Document, input: &Document, outcome: &str| {
+        // A bookmark one input alone holds that sits between body paragraphs
+        // is written in the paragraph beside it (see `carried_markers`):
+        // the resolution that keeps it has it there, over the same text.
+        let relocated_with = |carried: &HashSet<i32>| {
+            metadata
+                .relocated_bookmarks
+                .union(carried)
+                .copied()
+                .collect::<HashSet<_>>()
+        };
+        let relocated_views = |resolved: &Document,
+                               input: &Document,
+                               outcome: &str,
+                               relocated: &HashSet<i32>| {
             if relocated.is_empty() {
                 return Ok((None, None));
             }
@@ -1370,7 +1392,12 @@ impl Document {
                 Some(without_bookmarks(input, relocated)?),
             ))
         };
-        let (accepted_view, edited_view) = relocated_views(&accepted, &edited, "acceptance")?;
+        let (accepted_view, edited_view) = relocated_views(
+            &accepted,
+            &edited,
+            "acceptance",
+            &relocated_with(&metadata.carried_bookmarks[1]),
+        )?;
         let mut accepted_body = normalized_package(
             accepted_view.as_ref().unwrap_or(&accepted),
             &original_stories,
@@ -1436,7 +1463,12 @@ impl Document {
             },
             Some(&new_ids),
         )?;
-        let (rejected_view, original_view) = relocated_views(&rejected, &original, "rejection")?;
+        let (rejected_view, original_view) = relocated_views(
+            &rejected,
+            &original,
+            "rejection",
+            &relocated_with(&metadata.carried_bookmarks[0]),
+        )?;
         let mut rejected_package = normalized_package(
             rejected_view.as_ref().unwrap_or(&rejected),
             &original_stories,
