@@ -8,10 +8,7 @@ use std::process::{Command, Output};
 use oxoffice_pptx::{Emu, Presentation};
 use serde_json::Value;
 
-#[path = "support/snapshots.rs"]
-mod snapshots;
-
-use snapshots::{assert_keys, corpus};
+use crate::snapshots::{assert_keys, corpus};
 
 const INCH: Emu = Emu(914_400);
 

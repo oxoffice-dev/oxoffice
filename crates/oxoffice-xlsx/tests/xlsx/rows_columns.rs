@@ -930,10 +930,11 @@ fn inserting_and_deleting_the_same_rows_and_columns_changes_nothing() {
             .filter(|sheet| sheet.kind() == oxoffice_xlsx::SheetKind::Worksheet)
             .map(|sheet| sheet.name().to_owned())
             .collect();
+        // What the file holds before any change: the same for every case of it.
+        let before = holders(&bytes);
         for name in names {
             for (insert, delete) in [("3:4", "3:4"), ("C:D", "C:D")] {
                 let case = format!("{} {name} {insert}", file.path);
-                let before = holders(&bytes);
                 let mut workbook = Workbook::from_bytes(&bytes).unwrap();
                 let columns = insert.chars().next().unwrap().is_ascii_alphabetic();
                 let mut sheet = workbook.sheet_mut(&name).unwrap();
@@ -952,8 +953,10 @@ fn inserting_and_deleting_the_same_rows_and_columns_changes_nothing() {
                     continue;
                 }
                 unmade.unwrap_or_else(|error| panic!("{case}: {error}"));
-                crate::sheet_ops::assert_valid(&workbook, &case);
-                assert_same(&before, &holders(&workbook.to_bytes().unwrap()), &case);
+                // One save serves both checks.
+                let saved = workbook.to_bytes().unwrap();
+                crate::sheet_ops::assert_valid_bytes(&saved, &case);
+                assert_same(&before, &holders(&saved), &case);
                 ran += 1;
             }
         }

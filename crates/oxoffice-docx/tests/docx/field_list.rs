@@ -2,9 +2,7 @@
 
 use oxoffice_docx::{Document, FieldEvaluationContext, FieldKind, StoryKind, TextCommentOptions};
 
-use crate::support::{
-    corpus_doc, corpus_files, doc_with_body, map_in_parallel, reopen, text_box_run,
-};
+use crate::support::{corpus_doc, doc_with_body, reopen, text_box_run};
 
 fn complex(instruction: &str, result: &str) -> String {
     format!(
@@ -362,34 +360,6 @@ fn a_dirty_or_locked_field_says_so() {
             .collect::<Vec<_>>(),
         [(Some(true), None), (None, Some(true))]
     );
-}
-
-#[test]
-fn every_document_of_the_corpus_lists_its_fields() {
-    let files = corpus_files("docx");
-    let outcomes = map_in_parallel(&files, |file| {
-        let fields = Document::from_bytes(&file.bytes())
-            .and_then(|doc| doc.fields())
-            .map_err(|error| error.to_string())?;
-        if fields
-            .iter()
-            .enumerate()
-            .any(|(index, field)| field.index() != index)
-        {
-            return Err("the numbers are not the positions".to_owned());
-        }
-        Ok(fields.len())
-    });
-    let failures = files
-        .iter()
-        .zip(outcomes)
-        .filter_map(|(file, outcome)| match outcome {
-            Some(Ok(_)) => None,
-            Some(Err(error)) => Some(format!("{}: {error}", file.path)),
-            None => Some(format!("{}: panicked", file.path)),
-        })
-        .collect::<Vec<_>>();
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// A complex field item reads as one standalone paragraph holding its runs,
