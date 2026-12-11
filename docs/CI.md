@@ -14,7 +14,8 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   dispatch run lint (with the WebAssembly check and the PowerPoint tests
   without the `render` feature: the WebAssembly bindings build the facade,
   so an edit must not need the rendering crates), the Rust tests, the Python
-  tests and, on Linux, `Timings` (the QUICK scaling sets). Tests build
+  tests (the scaling tests count bytes in them, on a wheel built with
+  `--features alloc-counter`, see [TESTING.md](TESTING.md#scaling-tests)). Tests build
   without debug assertions (`--profile scaling`). Debug assertions run in
   every local debug build and `cargo test`, in lint's pptx tests without
   `render`, and in the full checks (the Rust tests but the writings walk, and
@@ -73,9 +74,6 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     element) and the tests that make a publication fail on request run
     nowhere else. The other Python tests run on a wheel without them in
     `ci.yml` (a sample on a pull request, the whole suites on main);
-  - every scaling call on Linux; on Windows the quick set, one call per area.
-    The slower Windows runner shows growths that the 5 ms floor of the check
-    hides on Linux: in a call outside that set, they are no longer seen;
   - the stack of a release-profile wheel over the whole corpus.
 
   The render is the same bytes on every platform and the walks are
@@ -88,7 +86,7 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   twice and at the `opt-level` of its build.
 - **When to run them**: before a release ([RELEASE.md](RELEASE.md)), and
   on a pull request whose change the CI of pull requests does not cover: a
-  call that leaves or joins `GROWING`, a change to the corpus walks, a
+  change to the corpus walks, a
   snapshot, the render. Run it on a branch or
   a tag with `gh workflow run full-checks.yml --ref BRANCH`; to find the
   commit that broke it, push a branch at each candidate commit and run it
@@ -145,8 +143,8 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   without the cfg, or crate-private code dead without it, fails here.
 - **Python tests run in parallel** (`pytest -n auto`, pytest-xdist, one
   worker per CPU). A test writes only under `tmp_path` (or
-  `tmp_path_factory`). The scaling tests stay sequential: their timings need
-  a quiet runner.
+  `tmp_path_factory`). The scaling tests run in them like the others: they
+  count allocated bytes, which the load of the runner does not change.
 - On macOS the test jobs set `MACOSX_DEPLOYMENT_TARGET=11.0`, the value
   maturin builds the wheel with, meant to let `cargo test` share the units
   both builds have in common. On a warm run it did not: the workspace
