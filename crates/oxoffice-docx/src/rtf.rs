@@ -640,7 +640,7 @@ impl<'a> RtfWriter<'a> {
             self.ensure_paragraph_style(style_id, &location);
         }
         for run in &paragraph.accepted_view().runs {
-            let properties = self.run_properties(style_id.as_deref(), run.properties.as_ref());
+            let properties = self.run_properties(style_id.as_deref(), run.properties.as_deref());
             self.ensure_run_resources(&properties, &location);
         }
         let mark = self.paragraph_mark_properties(paragraph);
@@ -1501,7 +1501,7 @@ impl<'a> RtfWriter<'a> {
         location: &str,
     ) -> Result<()> {
         write!(output, "{{\\plain")?;
-        let properties = self.run_properties(paragraph_style, run.properties.as_ref());
+        let properties = self.run_properties(paragraph_style, run.properties.as_deref());
         self.write_run_format(output, &properties)?;
         output.push(b' ')?;
         for (content_index, content) in run.content.iter().enumerate() {
@@ -3133,10 +3133,10 @@ fn project_styles(
         let builder = |linked: bool| {
             let mut builder = StyleBuilder::paragraph(id, &name);
             if let Some(properties) = paragraph_properties.clone() {
-                builder = builder.paragraph_properties(properties);
+                builder = builder.paragraph_properties(*properties);
             }
             if let Some(properties) = run_properties.clone() {
-                builder = builder.run_properties(properties);
+                builder = builder.run_properties(*properties);
             }
             if !linked {
                 return builder;

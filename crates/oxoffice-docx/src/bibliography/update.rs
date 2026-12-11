@@ -953,7 +953,7 @@ impl BibliographyUpdateState {
                 }
                 if separate {
                     let mut leading = oxoffice_docx_oxml::text::CT_R::new(" ");
-                    leading.properties = Some(native_citation_run_properties(0)?);
+                    leading.properties = Some(Box::new(native_citation_run_properties(0)?));
                     runs.insert(0, leading);
                 }
                 return Ok(Some(runs));
@@ -962,19 +962,19 @@ impl BibliographyUpdateState {
             if !separate {
                 run = oxoffice_docx_oxml::text::CT_R::new(&format!(" {text}"));
             }
-            run.properties = Some(native_citation_run_properties(profile)?);
+            run.properties = Some(Box::new(native_citation_run_properties(profile)?));
             if !separate {
                 return Ok(Some(vec![run]));
             }
             let mut leading = oxoffice_docx_oxml::text::CT_R::new(" ");
-            leading.properties = Some(native_citation_run_properties(0)?);
+            leading.properties = Some(Box::new(native_citation_run_properties(0)?));
             return Ok(Some(vec![leading, run]));
         }
         let mut leading = oxoffice_docx_oxml::text::CT_R::new(" ");
-        leading.properties = Some(oxoffice_docx_oxml::CT_RPr {
+        leading.properties = Some(Box::new(oxoffice_docx_oxml::CT_RPr {
             no_proof: Some(true),
             ..Default::default()
-        });
+        }));
         let mut citation =
             oxoffice_docx_oxml::text::CT_R::new(&format!("({})", fragments.join("; ")));
         citation.properties = leading.properties.clone();

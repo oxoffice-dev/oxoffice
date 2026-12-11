@@ -313,7 +313,7 @@ fn clone_field_runs(runs: &[CT_R], children: &mut std::vec::IntoIter<Field>) -> 
                 .iter()
                 .map(|content| match content {
                     RunContent::Field(_) => {
-                        RunContent::Field(children.next().expect("run field clone slot"))
+                        RunContent::Field(Box::new(children.next().expect("run field clone slot")))
                     }
                     content => content.clone(),
                 })

@@ -500,7 +500,7 @@ fn layout_table_inner(
     if direct_width {
         resolved_properties.width = None;
     }
-    resolved_table.properties = Some(resolved_properties);
+    resolved_table.properties = Some(Box::new(resolved_properties));
     // The copy's paragraphs have other addresses than those the block
     // bookmarks were read for: they carry the markers they take. A marker
     // that cannot be written is left out, with a diagnostic, and the layout
@@ -533,7 +533,7 @@ fn layout_table_inner(
         .unwrap_or(false);
     let floating = tbl
         .properties
-        .as_ref()
+        .as_deref()
         .and_then(floating_table)
         .map(Box::new);
     // 1. Compute column widths. Content-driven autofit engages only for an
@@ -2012,7 +2012,7 @@ pub fn effective_table_cell_layers<'a>(
         return output;
     }
     let mut resolved_table = CT_Tbl::new();
-    resolved_table.properties = Some(resolve_base_table_properties(table, styles));
+    resolved_table.properties = Some(Box::new(resolve_base_table_properties(table, styles)));
     let mut rows = layout_table_rows(table, &[]);
     rows.retain(|(row, _)| !row.accepted_view_removes());
     // Only the count is used. Native fallback column inference is reused,

@@ -200,10 +200,10 @@ impl PyHeaderFooter {
                 paragraph.add_run(text);
             }
             if let Some(style) = style {
-                paragraph.properties = Some(oxoffice_docx::CT_PPr {
+                paragraph.properties = Some(Box::new(oxoffice_docx::CT_PPr {
                     style_id: Some(style),
                     ..Default::default()
-                });
+                }));
             }
             let fragment = oxoffice_docx::ContentFragment::paragraph(paragraph)
                 .map_err(|error| docx_to_pyerr(py, error))?;

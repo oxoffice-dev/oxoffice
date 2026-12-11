@@ -422,7 +422,7 @@ pub(super) fn source_citation_runs(
         ));
     }
     let mut leading = CT_R::new(" ");
-    leading.properties = Some(native_citation_run_properties(0)?);
+    leading.properties = Some(Box::new(native_citation_run_properties(0)?));
     let mut body: Vec<CT_R> = Vec::new();
     let mut append = |text: &str, profile| -> Result<()> {
         if text.is_empty() {
@@ -430,7 +430,7 @@ pub(super) fn source_citation_runs(
         }
         let properties = native_citation_run_properties(profile)?;
         if let Some(last) = body.last_mut()
-            && last.properties.as_ref() == Some(&properties)
+            && last.properties.as_deref() == Some(&properties)
         {
             let Some(oxoffice_docx_oxml::text::RunContent::Text(content)) =
                 last.content.first_mut()
@@ -441,7 +441,7 @@ pub(super) fn source_citation_runs(
             content.preserve_space = content.text.starts_with(' ') || content.text.ends_with(' ');
         } else {
             let mut run = CT_R::new(text);
-            run.properties = Some(properties);
+            run.properties = Some(Box::new(properties));
             body.push(run);
         }
         Ok(())
@@ -798,7 +798,7 @@ pub(super) fn ieee_bibliography_table(
         .filter(|width| *width > 0)
         .ok_or_else(|| bibliography_error("bibliography label exceeds the available text width"))?;
     let mut table = CT_Tbl::new();
-    table.properties = Some(CT_TblPr {
+    table.properties = Some(Box::new(CT_TblPr {
         width: Some(CT_TblWidth::pct(5000)),
         cell_spacing: Some(CT_TblWidth::dxa(15)),
         cell_margin: Some(CT_TblCellMar {
@@ -817,7 +817,7 @@ pub(super) fn ieee_bibliography_table(
             no_v_band: Some(true),
         }),
         ..Default::default()
-    });
+    }));
     table.grid = Some(CT_TblGrid {
         columns: vec![
             CT_TblGridCol {
@@ -832,7 +832,9 @@ pub(super) fn ieee_bibliography_table(
     });
     for (index, (number, mut reference)) in entries.into_iter().enumerate() {
         let mut label = CT_P::new();
-        label.properties = Some(bibliography_paragraph_properties(BibliographyStyle::Ieee));
+        label.properties = Some(Box::new(bibliography_paragraph_properties(
+            BibliographyStyle::Ieee,
+        )));
         label.runs.push(bibliography_display_run(
             &format!("[{number}] "),
             false,
@@ -873,22 +875,22 @@ pub(super) fn ieee_bibliography_table(
         table.rows.push(row);
     }
     let mut first = CT_P::new();
-    first.properties = Some(oxoffice_docx_oxml::CT_PPr {
+    first.properties = Some(Box::new(oxoffice_docx_oxml::CT_PPr {
         rpr: Some(oxoffice_docx_oxml::CT_RPr {
             no_proof: Some(true),
             ..Default::default()
         }),
         ..Default::default()
-    });
+    }));
     let mut trailing = CT_P::new();
-    trailing.properties = Some(oxoffice_docx_oxml::CT_PPr {
+    trailing.properties = Some(Box::new(oxoffice_docx_oxml::CT_PPr {
         rpr: Some(oxoffice_docx_oxml::CT_RPr {
             font_east_asia: Some("Times New Roman".into()),
             no_proof: Some(true),
             ..Default::default()
         }),
         ..Default::default()
-    });
+    }));
     Ok(vec![
         BodyContent::Paragraph(Box::new(first)),
         BodyContent::Table(Box::new(table)),

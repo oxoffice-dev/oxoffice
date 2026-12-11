@@ -333,7 +333,7 @@ fn replace_prepared_walk(
                 &walk.runs[first.run_index],
                 work.as_deref_mut(),
                 |run| {
-                    run.properties = properties.cloned();
+                    run.properties = properties.cloned().map(Box::new);
                 },
             )?;
             remove_emptied_runs_in(
@@ -1406,7 +1406,7 @@ fn selected_field_ancestors<'a>(
             let [RunContent::Field(field)] = parent.runs.get(run)?.content.as_slice() else {
                 return None;
             };
-            Some(field)
+            Some(&**field)
         })
         .collect()
 }

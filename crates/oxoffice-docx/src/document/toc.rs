@@ -134,15 +134,15 @@ impl Document {
         // TOC title
         let mut title_p = CT_P::new();
         let mut title_r = CT_R::new("Table of Contents");
-        title_r.properties = Some(CT_RPr {
+        title_r.properties = Some(Box::new(CT_RPr {
             bold: Some(true),
             ..Default::default()
-        });
+        }));
         title_p.runs.push(title_r);
-        title_p.properties = Some(CT_PPr {
+        title_p.properties = Some(Box::new(CT_PPr {
             space_after: Some(Twips(120)),
             ..Default::default()
-        });
+        }));
         toc_paragraphs.push(title_p);
 
         for heading in &headings {
@@ -151,11 +151,11 @@ impl Document {
             // Indentation based on heading level (each level indented 360 twips = 0.25")
             let indent = Twips(360 * (heading.level as i32 - 1));
 
-            p.properties = Some(CT_PPr {
+            p.properties = Some(Box::new(CT_PPr {
                 tabs: Some(right_tab.clone()),
                 ind_left: if indent.0 > 0 { Some(indent) } else { None },
                 ..Default::default()
-            });
+            }));
 
             // Run with heading text
             let text_run = CT_R::new(&heading.text);

@@ -447,7 +447,7 @@ impl BodyBlockScan {
                 tail: Arc::clone(&frame.tail),
                 definitions: definitions.clone(),
             });
-        let _ = self.identifier_proof.set(stored);
+        let _ = self.identifier_proof.set(stored.map(Box::new));
         definitions
     }
 
@@ -469,7 +469,7 @@ impl BodyBlockScan {
                         && facts.head.as_slice() == head
                         && facts.tail.as_slice() == tail =>
                 {
-                    Some(facts)
+                    Some(&**facts)
                 }
                 _ => None,
             };
@@ -488,8 +488,8 @@ impl BodyBlockScan {
             return None;
         }
         let stored = read_child_canonical_facts(&xml, child_start, child_end, frame);
-        let _ = self.canonical_read.set(stored);
-        self.canonical_read.get().and_then(Option::as_ref)
+        let _ = self.canonical_read.set(stored.map(Box::new));
+        self.canonical_read.get().and_then(Option::as_deref)
     }
 
     fn items(&self) -> &[StoryItemSpan] {
@@ -552,13 +552,13 @@ impl BodyBlockScan {
         }
         let _ = self
             .empty_namespace_owners
-            .set(Some(EmptyNamespaceChildProof {
+            .set(Some(Box::new(EmptyNamespaceChildProof {
                 root_declarations: frame.root_declarations.clone(),
                 body_declarations: frame.body_declarations.clone(),
                 body_bindings: frame.body_bindings.clone(),
                 head: Arc::clone(&frame.head),
                 tail: Arc::clone(&frame.tail),
-            }));
+            })));
         Some(())
     }
 
@@ -576,7 +576,7 @@ impl BodyBlockScan {
         scopes: &DocumentNamespaceScopes,
     ) -> Option<&NamespaceSpanProof> {
         if let Some(cached) = self.namespace_spans.get() {
-            return cached.as_ref().filter(|proof| {
+            return cached.as_deref().filter(|proof| {
                 proof.root_declarations == scopes.root_declarations
                     && proof.body_declarations == scopes.body_declarations
                     && proof.body_bindings == scopes.body_bindings
@@ -632,17 +632,17 @@ impl BodyBlockScan {
             }
             Ok(None) | Err(_) => None,
         };
-        let _ = self
-            .namespace_spans
-            .set(relative.map(|spans| NamespaceSpanProof {
+        let _ = self.namespace_spans.set(relative.map(|spans| {
+            Box::new(NamespaceSpanProof {
                 root_declarations: scopes.root_declarations.clone(),
                 body_declarations: scopes.body_declarations.clone(),
                 body_bindings: scopes.body_bindings.clone(),
                 head: Arc::new(head.to_vec()),
                 tail: Arc::new(tail.to_vec()),
                 spans,
-            }));
-        self.namespace_spans.get().and_then(Option::as_ref)
+            })
+        }));
+        self.namespace_spans.get().and_then(Option::as_deref)
     }
 
     /// Same child bytes and staged model, with no carried frame facts.

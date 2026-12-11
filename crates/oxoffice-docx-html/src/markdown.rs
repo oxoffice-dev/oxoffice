@@ -208,7 +208,7 @@ fn emit_paragraph(
 ) {
     let styles = &input.styles;
     let images = &input.images;
-    let detected_level = detect_heading_level(para.properties.as_ref(), styles);
+    let detected_level = detect_heading_level(para.properties.as_deref(), styles);
     // A heading numbered through its style, as Word numbers its headings,
     // stays a heading; only its own numbering makes it a list item.
     let list_info = match counted {
@@ -912,7 +912,7 @@ fn collect_run_pieces(
     images: &HashMap<String, ImageData>,
     pieces: &mut Vec<(String, Marks)>,
 ) {
-    let marks = Marks::from_rpr(run.properties.as_ref());
+    let marks = Marks::from_rpr(run.properties.as_deref());
     let mut raw = String::new();
     let code = run
         .properties

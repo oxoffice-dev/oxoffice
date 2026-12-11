@@ -430,11 +430,11 @@ pub(super) fn coalesced_paragraphs_equal(
         || original
             .properties
             .clone()
-            .and_then(nonempty_paragraph_properties)
+            .and_then(|properties| nonempty_paragraph_properties(*properties))
             == edited
                 .properties
                 .clone()
-                .and_then(nonempty_paragraph_properties))
+                .and_then(|properties| nonempty_paragraph_properties(*properties)))
         && equal_fields
         && coalesced_paragraph_signature(original, options)
             == coalesced_paragraph_signature(edited, options)
@@ -731,8 +731,8 @@ fn compare_complex_paragraph(
     if paragraph_boundaries_differ(original, edited, metadata.options)
         || (!metadata.options.ignore_formatting
             && paragraph_properties_differ(
-                original.properties.as_ref(),
-                edited.properties.as_ref(),
+                original.properties.as_deref(),
+                edited.properties.as_deref(),
             ))
     {
         return Err(Error::Other(format!(

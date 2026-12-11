@@ -284,7 +284,7 @@ pub(crate) fn write_mixed_field_run<W: std::io::Write>(
                 writer,
                 field,
                 foreign_word_namespace,
-                run.properties.as_ref(),
+                run.properties.as_deref(),
                 scope,
                 work,
             )?;
@@ -293,7 +293,7 @@ pub(crate) fn write_mixed_field_run<W: std::io::Write>(
                 writer,
                 field,
                 foreign_word_namespace,
-                run.properties.as_ref(),
+                run.properties.as_deref(),
                 source_context,
                 work,
             )?;
@@ -2089,7 +2089,7 @@ pub(super) fn write_field_result_run<W: std::io::Write>(
         FieldSource::New {
             cached_runs: Some(runs),
             ..
-        } => runs.first().and_then(|run| run.properties.as_ref()),
+        } => runs.first().and_then(|run| run.properties.as_deref()),
         _ => None,
     });
     if let Some(properties) = properties {

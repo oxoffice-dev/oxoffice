@@ -159,7 +159,7 @@ fn picture_or_note(shape: Shape) -> Option<CT_Drawing> {
         left_out: Some((subject, reason.to_owned())),
     }));
     Some(CT_Drawing {
-        inline: Some(inline),
+        inline: Some(Box::new(inline)),
         anchor: None,
     })
 }
@@ -183,7 +183,7 @@ pub(crate) fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
         let mut inline = CT_Inline::new(&relationship_id, cx.0, cy.0);
         inline.description = shape.description;
         return Some(CT_Drawing {
-            inline: Some(inline),
+            inline: Some(Box::new(inline)),
             anchor: None,
         });
     }
@@ -261,7 +261,7 @@ pub(crate) fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     anchor.dist_b = distance("mso-wrap-distance-bottom", Emu(0));
     Some(CT_Drawing {
         inline: None,
-        anchor: Some(anchor),
+        anchor: Some(Box::new(anchor)),
     })
 }
 

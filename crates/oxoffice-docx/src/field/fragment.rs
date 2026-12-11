@@ -484,7 +484,7 @@ fn prepare_effective_defaults(content: &mut [BodyContent], plan: &FontPlan<'_>) 
             {
                 direct.sz_cs = source.sz_cs;
             }
-            if *direct == CT_RPr::default() {
+            if **direct == CT_RPr::default() {
                 run.properties = None;
             }
         }
@@ -653,10 +653,10 @@ pub(super) fn import_fragment_content_with_state(
     let final_section_properties = fragment.document.body.sect_pr.take();
     if include_final_section_properties && let Some(section_properties) = final_section_properties {
         let mut paragraph = CT_P::new();
-        paragraph.properties = Some(CT_PPr {
+        paragraph.properties = Some(Box::new(CT_PPr {
             sect_pr: Some(section_properties),
             ..Default::default()
-        });
+        }));
         fragment
             .document
             .body

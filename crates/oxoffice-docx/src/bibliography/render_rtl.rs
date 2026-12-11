@@ -223,7 +223,7 @@ pub(super) fn apa_rtl_film_bibliography_paragraph(
         mark.language_bidi = grammar.language_bidi.map(str::to_owned);
         mark.language_east_asia = grammar.language_east_asia.map(str::to_owned);
     }
-    paragraph.properties = Some(properties);
+    paragraph.properties = Some(Box::new(properties));
     let roles = [(BibliographyContributorRole::ProducerName, grammar.producer), (BibliographyContributorRole::Writer, grammar.writer), (BibliographyContributorRole::Director, grammar.director)]
         .into_iter().map(|(role,label)| {
             let name = apa_bibliography_names(source, role, true, grammar);
@@ -942,7 +942,7 @@ pub(super) fn apa_rtl_legal_bibliography_paragraph(
             mark.language_bidi = grammar.language_bidi.map(str::to_owned);
             mark.language_east_asia = grammar.language_east_asia.map(str::to_owned);
         }
-        paragraph.properties = Some(properties);
+        paragraph.properties = Some(Box::new(properties));
         paragraph
     };
     if source.kind == BibliographySourceKind::Patent {

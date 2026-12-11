@@ -2352,8 +2352,8 @@ pub(crate) fn parse_source_rect(element: &BytesStart<'_>) -> Result<SourceRect> 
 /// `CT_Drawing` — A drawing element that wraps inline or anchor images.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CT_Drawing {
-    pub inline: Option<CT_Inline>,
-    pub anchor: Option<CT_Anchor>,
+    pub inline: Option<Box<CT_Inline>>,
+    pub anchor: Option<Box<CT_Anchor>>,
 }
 
 /// Apply the actual Empty-extent attribute action without constructing a drawing.
@@ -2578,7 +2578,7 @@ impl CT_Drawing {
 
     pub fn inline(inline: CT_Inline) -> Self {
         CT_Drawing {
-            inline: Some(inline),
+            inline: Some(Box::new(inline)),
             anchor: None,
         }
     }
@@ -2586,7 +2586,7 @@ impl CT_Drawing {
     pub fn anchor(anchor: CT_Anchor) -> Self {
         CT_Drawing {
             inline: None,
-            anchor: Some(anchor),
+            anchor: Some(Box::new(anchor)),
         }
     }
 
@@ -2799,7 +2799,10 @@ impl CT_Drawing {
         if let Some(output) = read_output {
             *output = retained;
         }
-        Ok(CT_Drawing { inline, anchor })
+        Ok(CT_Drawing {
+            inline: inline.map(Box::new),
+            anchor: anchor.map(Box::new),
+        })
     }
 
     pub fn to_xml<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {

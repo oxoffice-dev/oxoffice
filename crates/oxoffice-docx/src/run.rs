@@ -623,7 +623,8 @@ impl<'a> Run<'a> {
                 "field instruction must contain a field name".to_owned(),
             ));
         }
-        self.inner.append_content(RunContent::Field(field));
+        self.inner
+            .append_content(RunContent::Field(Box::new(field)));
         Ok(())
     }
 
@@ -653,10 +654,10 @@ impl<'a> Run<'a> {
         }
         let mut result = CT_R::new(cached_result);
         if let Some(style) = style {
-            result.properties = Some(CT_RPr {
+            result.properties = Some(Box::new(CT_RPr {
                 style_id: Some(style.to_owned()),
                 ..Default::default()
-            });
+            }));
         }
         let field = Field::from_instruction(
             parsed,
@@ -669,7 +670,8 @@ impl<'a> Run<'a> {
     /// Append a checked simple or complex field with its ordered cached content.
     pub fn add_field_value(&mut self, field: Field) -> Result<()> {
         field.validate_for_attachment()?;
-        self.inner.append_content(RunContent::Field(field));
+        self.inner
+            .append_content(RunContent::Field(Box::new(field)));
         Ok(())
     }
 

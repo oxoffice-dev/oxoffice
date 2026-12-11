@@ -138,7 +138,7 @@ impl CT_P {
                     &mut writer,
                     field,
                     None,
-                    run.properties.as_ref(),
+                    run.properties.as_deref(),
                     None,
                     work,
                 )?,

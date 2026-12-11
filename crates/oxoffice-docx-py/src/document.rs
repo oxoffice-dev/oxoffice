@@ -388,10 +388,10 @@ fn related_table_fragment(rows: usize, cols: usize) -> PyResult<oxoffice_docx::C
         ));
     }
     let mut table = CT_Tbl::new();
-    table.properties = Some(CT_TblPr {
+    table.properties = Some(Box::new(CT_TblPr {
         width: Some(CT_TblWidth::dxa(width * columns)),
         ..Default::default()
-    });
+    }));
     table.grid = Some(CT_TblGrid {
         columns: (0..cols)
             .map(|_| CT_TblGridCol {

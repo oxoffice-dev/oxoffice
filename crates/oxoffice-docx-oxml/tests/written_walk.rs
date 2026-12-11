@@ -531,10 +531,10 @@ fn edited_field_is_walked_from_what_the_writer_writes() {
         for content in &mut run.content {
             if let RunContent::Field(field) = content {
                 let mut run = CT_R::new("2");
-                run.properties = Some(CT_RPr {
+                run.properties = Some(Box::new(CT_RPr {
                     style_id: Some("NewFieldR".to_owned()),
                     ..CT_RPr::default()
-                });
+                }));
                 field.set_cached_runs(vec![run]).expect("result runs set");
                 edited = true;
             }
@@ -569,10 +569,10 @@ fn edited_field_in_an_inline_content_control_is_walked_from_what_the_writer_writ
             for content in &mut run.content {
                 if let RunContent::Field(field) = content {
                     let mut result = CT_R::new("2");
-                    result.properties = Some(CT_RPr {
+                    result.properties = Some(Box::new(CT_RPr {
                         style_id: Some("NewFieldR".to_owned()),
                         ..CT_RPr::default()
-                    });
+                    }));
                     field
                         .set_cached_runs(vec![result])
                         .expect("result runs set");

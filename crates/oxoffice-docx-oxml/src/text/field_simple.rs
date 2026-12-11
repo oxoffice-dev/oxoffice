@@ -335,7 +335,7 @@ fn parse_simple_field_body(
                         cached_segments.push(CachedDisplaySegment {
                             run_index: result_run_index,
                             text,
-                            properties: run.properties.clone(),
+                            properties: run.properties.as_deref().cloned(),
                         });
                     }
                     result_runs.push(run);
