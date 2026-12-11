@@ -39,102 +39,107 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-#[test]
-fn comments_margin_changes_the_render_only_when_asked() {
-    let input = commented();
-    let input = input.to_str().unwrap();
-    let mut pdfs = Vec::new();
-    for (name, extra) in [
-        ("default.pdf", &[][..]),
-        ("none.pdf", &["--comments", "none"][..]),
-        ("margin.pdf", &["--comments", "margin"][..]),
-    ] {
-        let out = scratch(name);
-        let mut args = vec![
-            "convert",
+/// These run the CLI as a process.
+mod system {
+    use super::*;
+
+    #[test]
+    fn comments_margin_changes_the_render_only_when_asked() {
+        let input = commented();
+        let input = input.to_str().unwrap();
+        let mut pdfs = Vec::new();
+        for (name, extra) in [
+            ("default.pdf", &[][..]),
+            ("none.pdf", &["--comments", "none"][..]),
+            ("margin.pdf", &["--comments", "margin"][..]),
+        ] {
+            let out = scratch(name);
+            let mut args = vec![
+                "convert",
+                input,
+                "--to",
+                "pdf",
+                "--bundled-fonts-only",
+                "--force",
+            ];
+            args.extend(extra);
+            args.extend(["-o", out.to_str().unwrap()]);
+            let output = docx(&args);
+            assert!(output.status.success(), "{name}: {}", stderr(&output));
+            pdfs.push(fs::read(out).unwrap());
+        }
+        assert_eq!(pdfs[0], pdfs[1], "none is the default");
+        assert_ne!(pdfs[0], pdfs[2], "margin draws the pane");
+
+        let dir = scratch("pages");
+        let output = docx(&[
+            "render",
             input,
-            "--to",
-            "pdf",
+            "--comments",
+            "margin",
             "--bundled-fonts-only",
             "--force",
-        ];
-        args.extend(extra);
-        args.extend(["-o", out.to_str().unwrap()]);
-        let output = docx(&args);
-        assert!(output.status.success(), "{name}: {}", stderr(&output));
-        pdfs.push(fs::read(out).unwrap());
+            "-o",
+            dir.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", stderr(&output));
     }
-    assert_eq!(pdfs[0], pdfs[1], "none is the default");
-    assert_ne!(pdfs[0], pdfs[2], "margin draws the pane");
 
-    let dir = scratch("pages");
-    let output = docx(&[
-        "render",
-        input,
-        "--comments",
-        "margin",
-        "--bundled-fonts-only",
-        "--force",
-        "-o",
-        dir.to_str().unwrap(),
-    ]);
-    assert!(output.status.success(), "{}", stderr(&output));
-}
-
-#[test]
-fn comments_margin_is_refused_where_it_cannot_apply() {
-    let input = commented();
-    let input = input.to_str().unwrap();
-    let html = scratch("out.html");
-    let pdf = scratch("forms.pdf");
-    for (args, message) in [
-        (
-            vec![
-                "convert",
-                input,
-                "--to",
-                "html",
-                "--comments",
+    #[test]
+    fn comments_margin_is_refused_where_it_cannot_apply() {
+        let input = commented();
+        let input = input.to_str().unwrap();
+        let html = scratch("out.html");
+        let pdf = scratch("forms.pdf");
+        for (args, message) in [
+            (
+                vec![
+                    "convert",
+                    input,
+                    "--to",
+                    "html",
+                    "--comments",
+                    "margin",
+                    "-o",
+                    html.to_str().unwrap(),
+                ],
+                "--comments applies only to PDF and image output",
+            ),
+            (
+                vec![
+                    "convert",
+                    input,
+                    "--to",
+                    "pdf",
+                    "--comments",
+                    "margin",
+                    "--fillable-forms",
+                    "-o",
+                    pdf.to_str().unwrap(),
+                ],
+                "comments in a margin and fillable forms exclude each other",
+            ),
+            (
+                vec![
+                    "convert",
+                    input,
+                    "--to",
+                    "pdf",
+                    "--comments",
+                    "bubbles",
+                    "-o",
+                    pdf.to_str().unwrap(),
+                ],
                 "margin",
-                "-o",
-                html.to_str().unwrap(),
-            ],
-            "--comments applies only to PDF and image output",
-        ),
-        (
-            vec![
-                "convert",
-                input,
-                "--to",
-                "pdf",
-                "--comments",
-                "margin",
-                "--fillable-forms",
-                "-o",
-                pdf.to_str().unwrap(),
-            ],
-            "comments in a margin and fillable forms exclude each other",
-        ),
-        (
-            vec![
-                "convert",
-                input,
-                "--to",
-                "pdf",
-                "--comments",
-                "bubbles",
-                "-o",
-                pdf.to_str().unwrap(),
-            ],
-            "margin",
-        ),
-    ] {
-        let output = docx(&args);
-        assert!(!output.status.success(), "{args:?}");
-        assert!(
-            stderr(&output).contains(message),
-            "{args:?}: {}",
-            stderr(&output)
-        );
+            ),
+        ] {
+            let output = docx(&args);
+            assert!(!output.status.success(), "{args:?}");
+            assert!(
+                stderr(&output).contains(message),
+                "{args:?}: {}",
+                stderr(&output)
+            );
+        }
     }
 }
