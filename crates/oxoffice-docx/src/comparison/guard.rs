@@ -449,9 +449,7 @@ impl GuardProjection<'_> {
                     // as an alternate content's: its model leaves out the
                     // wrap distances, and its raw bytes hold the box.
                     let Some(identity) = self.host(source, span, anchored, None)? else {
-                        return Err(Error::Other(
-                            "typed textbox has no admitted source body".into(),
-                        ));
+                        continue;
                     };
                     let RunContent::Drawing(drawing) = &mut projected.content[local] else {
                         unreachable!()
