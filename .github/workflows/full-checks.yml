@@ -6,8 +6,8 @@ name: Full checks
 # workflow walks, on Linux only (the render is the same bytes on every
 # platform and the walks are platform-free; ci.yml runs the tests on the
 # three, Python included); the Python tests of the Word edits made in place
-# under debug assertions, which nothing else runs; the stack a release-profile wheel needs on
-# the whole corpus. Budget: about 23 minutes a job. The full
+# under debug assertions, which nothing else runs; the scaling tests timed, sequentially (the CI counts
+# their bytes); the stack a release-profile wheel needs on the whole corpus. Budget: about 23 minutes a job. The full
 # checks do not grow: a set added here takes the
 # place of another, or runs a sample (docs/CI.md). No
 # schedule: run it on a commit before releasing it (docs/RELEASE.md), and
@@ -89,6 +89,46 @@ jobs:
         # FILTER is split into words on purpose.
         run: cargo test --profile "$PROFILE" --locked --workspace $PY_CRATES --exclude oxoffice-py-support --lib --test '*' -- $FILTER
 
+  # The scaling tests in their timed mode, sequential (`-n 0`, a quiet runner:
+  # a clock fails calls that are fine under load or xdist). The count that
+  # ci.yml runs on every commit does not see a cost that grows in time and
+  # allocates nothing; this does. The three files take about 10 minutes on
+  # the machine they were measured on, about 1.85 times that on a 4 vCPU
+  # runner: two shards (OXOFFICE_SHARD, conftest.py) of about 9 minutes each
+  # (docs/TESTING.md).
+  scaling:
+    name: Timed scaling (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/pinned-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+      - name: Build the wheel with the allocation counter, without debug assertions
+        run: |
+          python -m pip install --require-hashes -r .github/requirements/ci.txt
+          maturin build --profile test-wheel --locked -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
+          python -m pip install dist/*.whl
+      - name: Scaling tests, timed
+        env:
+          OXOFFICE_SCALING: timed
+          OXOFFICE_SHARD: ${{ matrix.shard }}
+        run: |
+          cd crates/oxoffice-py/tests
+          python -m pytest test_docx_scaling.py test_pptx_scaling.py test_xlsx_scaling.py -n 0 -q -rxX
+
   # Under debug assertions every in-place edit is compared with the staged
   # route, every published handle with the element it names, and the tests
   # that make a publication fail on request run: the wheels of ci.yml have
@@ -155,7 +195,7 @@ jobs:
   # called by another workflow.
   report:
     name: Report
-    needs: [rust, python, stack]
+    needs: [rust, scaling, python, stack]
     if: ${{ !cancelled() && github.workflow == 'Full checks' && github.ref == 'refs/heads/main' && inputs.report }}
     runs-on: ubuntu-latest
     permissions:

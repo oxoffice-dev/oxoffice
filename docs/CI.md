@@ -74,6 +74,10 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     element) and the tests that make a publication fail on request run
     nowhere else. The other Python tests run on a wheel without them in
     `ci.yml` (a sample on a pull request, the whole suites on main);
+  - the scaling tests in their timed mode (`OXOFFICE_SCALING=timed`, `-n 0`,
+    two shards of about 9 minutes): the CI counts the bytes every call
+    allocates and does not see a cost that grows in time and allocates
+    nothing, the clock does ([TESTING.md](TESTING.md#scaling-tests));
   - the stack of a release-profile wheel over the whole corpus.
 
   The render is the same bytes on every platform and the walks are

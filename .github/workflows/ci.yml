@@ -2,7 +2,7 @@ name: CI
 
 # One set of jobs, the same on every pull request (drafts and stacked ones
 # included), on every push to main and on a dispatch: lint, the Rust and
-# and the Python tests (the scaling tests among them, counting bytes).
+# the Python tests (the scaling tests among them, counting bytes).
 # - Pull request: Linux runs the whole Rust and Python suites, each split
 #   into shards on parallel runners; macOS and Windows run a smoke each
 #   (a build of the wheel, the Rust tests of the code that touches the
