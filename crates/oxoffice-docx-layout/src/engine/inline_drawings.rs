@@ -62,11 +62,23 @@ pub(super) fn push_inline_drawing(
         }
     } else {
         media.record_picture_draw_owner(&inline.embed_id);
-        InlineItem::Image {
-            form_mark,
-            width,
-            height,
-            media_id: media.id_for_relationship_with_diagnostic(&inline.embed_id, diagnostics),
+        let media_id = media.id_for_relationship_with_diagnostic(&inline.embed_id, diagnostics);
+        match inline.source_rect.and_then(|crop| {
+            super::cropped_picture::cropped_picture(&crop, width, height, media_id, media)
+        }) {
+            Some(group) => InlineItem::Group {
+                width,
+                height,
+                baseline: None,
+                math: false,
+                group,
+            },
+            None => InlineItem::Image {
+                form_mark,
+                width,
+                height,
+                media_id,
+            },
         }
     };
     if let Some(alternate_text) = inline

@@ -15,7 +15,7 @@ use quick_xml::name::{Namespace, ResolveResult};
 
 use crate::drawing::{
     AnchorAlignH, AnchorAlignV, CT_Anchor, CT_Drawing, CT_Inline, ST_RelativeFromH,
-    ST_RelativeFromV, WrapType,
+    ST_RelativeFromV, SourceRect, WrapType,
 };
 use crate::numbering::namespace_bindings;
 use crate::units::Emu;
@@ -38,6 +38,8 @@ pub(crate) struct Shape {
     pub(crate) relationship_id: Option<String>,
     /// `o:relid`, which names an image of a Word 2000 file by another id.
     pub(crate) relid: Option<String>,
+    /// `cropleft`, `croptop`, `cropright` and `cropbottom` of `v:imagedata`.
+    pub(crate) crop: [Option<String>; 4],
     pub(crate) wrap: Option<String>,
 }
 
@@ -95,6 +97,7 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                         shape.relationship_id = shape.relationship_id.take().or_else(|| {
                             namespaced_attribute(&reader, element, RELATIONSHIPS_NS, b"id")
                         });
+                        shape.crop = crop_attributes(&reader, element);
                         shape.relid = shape.relid.take().or_else(|| {
                             namespaced_attribute(&reader, element, OFFICE_NS, b"relid")
                         });
@@ -178,10 +181,12 @@ pub(crate) fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     let width = style_length(style, "width").filter(|width| *width > 0.0)?;
     let height = style_length(style, "height").filter(|height| *height > 0.0)?;
     let (cx, cy) = (Emu::from_pt(width), Emu::from_pt(height));
+    let source_rect = crop_rectangle(&shape.crop);
 
     if !style_value(style, "position").is_some_and(|value| value.eq_ignore_ascii_case("absolute")) {
         let mut inline = CT_Inline::new(&relationship_id, cx.0, cy.0);
         inline.description = shape.description;
+        inline.source_rect = source_rect;
         return Some(CT_Drawing {
             inline: Some(Box::new(inline)),
             anchor: None,
@@ -191,6 +196,7 @@ pub(crate) fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     let mut anchor = CT_Anchor::background(&relationship_id, cx.0, cy.0);
     anchor.name = None;
     anchor.description = shape.description;
+    anchor.source_rect = source_rect;
     anchor.behind_doc =
         style_value(style, "z-index").is_some_and(|value| value.trim().starts_with('-'));
     anchor.pos_h_relative_from = match style_value(style, "mso-position-horizontal-relative")
@@ -263,6 +269,49 @@ pub(crate) fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
         inline: None,
         anchor: Some(Box::new(anchor)),
     })
+}
+
+/// The four crop attributes of a `v:imagedata`, left, top, right, bottom.
+pub(crate) fn crop_attributes(
+    reader: &NsReader<&[u8]>,
+    element: &BytesStart<'_>,
+) -> [Option<String>; 4] {
+    [
+        b"cropleft".as_slice(),
+        b"croptop",
+        b"cropright",
+        b"cropbottom",
+    ]
+    .map(|name| unqualified_attribute(reader, element, name))
+}
+
+/// The crop of `v:imagedata`, each side a fraction of the picture: `3277f`
+/// in 65536ths, `5%`, or a plain fraction. A negative side extends the
+/// picture, as Word's `cropbottom="-16693f"` does. `None` when nothing is
+/// cropped.
+pub(crate) fn crop_rectangle(crop: &[Option<String>; 4]) -> Option<SourceRect> {
+    let side = |value: &Option<String>| -> i32 {
+        let Some(value) = value.as_deref().map(str::trim) else {
+            return 0;
+        };
+        let fraction = if let Some(fixed) = value.strip_suffix('f') {
+            fixed.parse::<f64>().ok().map(|number| number / 65_536.0)
+        } else if let Some(percent) = value.strip_suffix('%') {
+            percent.parse::<f64>().ok().map(|number| number / 100.0)
+        } else {
+            value.parse::<f64>().ok()
+        };
+        fraction
+            .filter(|fraction| fraction.is_finite() && (-10.0..1.0).contains(fraction))
+            .map_or(0, |fraction| (fraction * 100_000.0).round() as i32)
+    };
+    let rect = SourceRect {
+        left: side(&crop[0]),
+        top: side(&crop[1]),
+        right: side(&crop[2]),
+        bottom: side(&crop[3]),
+    };
+    (rect != SourceRect::default()).then_some(rect)
 }
 
 /// The value of one property of a CSS style string, matched without regard
