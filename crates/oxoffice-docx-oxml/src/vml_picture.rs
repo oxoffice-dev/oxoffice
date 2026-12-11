@@ -22,6 +22,7 @@ use crate::units::Emu;
 
 pub(crate) const VML_NS: &str = "urn:schemas-microsoft-com:vml";
 pub(crate) const WORD_OFFICE_NS: &str = "urn:schemas-microsoft-com:office:word";
+const OFFICE_NS: &str = "urn:schemas-microsoft-com:office:office";
 pub(crate) const RELATIONSHIPS_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
@@ -35,6 +36,8 @@ pub(crate) struct Shape {
     pub(crate) style: String,
     pub(crate) description: Option<String>,
     pub(crate) relationship_id: Option<String>,
+    /// `o:relid`, which names an image of a Word 2000 file by another id.
+    pub(crate) relid: Option<String>,
     pub(crate) wrap: Option<String>,
 }
 
@@ -92,6 +95,9 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                         shape.relationship_id = shape.relationship_id.take().or_else(|| {
                             namespaced_attribute(&reader, element, RELATIONSHIPS_NS, b"id")
                         });
+                        shape.relid = shape.relid.take().or_else(|| {
+                            namespaced_attribute(&reader, element, OFFICE_NS, b"relid")
+                        });
                     } else if word_office && local == b"wrap" {
                         shape.wrap = unqualified_attribute(&reader, element, b"type");
                     }
@@ -108,8 +114,8 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                     if shape.is_some() && depth == shape_depth {
                         // The end of a shape: the picture, or on to the next.
                         let done = shape.take()?;
-                        if done.relationship_id.is_some() {
-                            return picture_drawing(done);
+                        if done.relationship_id.is_some() || done.relid.is_some() {
+                            return picture_or_note(done);
                         }
                     }
                 }
@@ -119,6 +125,43 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
         }
         buffer.clear();
     }
+}
+
+/// The drawing of a picture shape, or, when the shape holds a picture the
+/// render cannot place, a drawing of nothing that says so, for the layout's
+/// left-out notes.
+fn picture_or_note(shape: Shape) -> Option<CT_Drawing> {
+    let hidden = |style: &str| {
+        style_value(style, "visibility").is_some_and(|value| value == "hidden")
+            || style_value(style, "display").is_some_and(|value| value == "none")
+    };
+    if hidden(&shape.style) {
+        return None;
+    }
+    let reason = match shape.relationship_id.as_deref() {
+        None => "names its image by o:relid, which the render does not read",
+        Some(_)
+            if ["width", "height"].iter().any(|name| {
+                style_length(&shape.style, name).is_none_or(|length| length <= 0.0)
+            }) =>
+        {
+            "its style gives no width and height in pt, in, cm, mm, pc or px"
+        }
+        Some(_) => return picture_drawing(shape),
+    };
+    let subject = match shape.relationship_id.as_deref() {
+        Some(id) => format!("VML picture ({id})"),
+        None => "VML picture".to_owned(),
+    };
+    let mut inline = CT_Inline::new("", 0, 0);
+    inline.vml = Some(Box::new(crate::vml_shapes::VmlShapes {
+        items: Vec::new(),
+        left_out: Some((subject, reason.to_owned())),
+    }));
+    Some(CT_Drawing {
+        inline: Some(inline),
+        anchor: None,
+    })
 }
 
 /// The drawing a shape stands for: its extent and, for an absolutely

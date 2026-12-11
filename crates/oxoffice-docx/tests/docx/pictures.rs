@@ -3546,3 +3546,79 @@ fn a_floating_vml_picture_may_start_before_the_page_edge() {
     assert_eq!(rects[0][0], -20, "{rects:?}");
     assert_eq!(792 - rects[0][1] - rects[0][3], -10, "{rects:?}");
 }
+
+// A line holding only objects smaller than the paragraph mark keeps the mark's
+// height, as in Word: two rules of 1.1 pt, each filling a line, are a line
+// of 13 to 14 pt apart, not 1.1 pt. A thin picture does the same.
+#[test]
+fn a_line_of_thin_objects_keeps_the_height_of_the_paragraph_mark() {
+    let rule = r##"<w:pict><v:rect style="width:468pt;height:1.1pt" filled="f"/></w:pict>"##;
+    let rules = painted(&doc_with_picture_body(&paragraph_with(&format!(
+        "{rule}</w:r><w:r>{rule}"
+    ))));
+    assert_eq!(rules.len(), 2, "{rules:?}");
+    assert!(rules[1].1[1] - rules[0].1[1] >= 12, "{rules:?}");
+
+    let picture = vml("width:468pt;height:1pt", "");
+    let pictures = drawn(&doc_with_picture_body(&paragraph_with(&format!(
+        "{picture}</w:r><w:r>{picture}"
+    ))));
+    assert_eq!(pictures.len(), 2, "{pictures:?}");
+    assert!(pictures[0][1] - pictures[1][1] >= 12, "{pictures:?}");
+}
+
+// A VML picture the render cannot place is named in the left-out notes, not
+// dropped silently; a hidden one is not left out, it is not shown.
+#[test]
+fn a_vml_picture_without_a_usable_size_or_image_id_is_named_in_the_left_out_notes() {
+    let rows = [
+        (
+            "no size",
+            "position:absolute",
+            r#"r:id="{rid}""#,
+            Some("no width and height"),
+        ),
+        (
+            "em units",
+            "width:5em;height:3em",
+            r#"r:id="{rid}""#,
+            Some("no width and height"),
+        ),
+        (
+            "percent",
+            "width:50%;height:50%",
+            r#"r:id="{rid}""#,
+            Some("no width and height"),
+        ),
+        (
+            "only o:relid",
+            "width:30pt;height:30pt",
+            r#"o:relid="rId9""#,
+            Some("o:relid"),
+        ),
+        (
+            "hidden",
+            "width:30pt;height:30pt;visibility:hidden",
+            r#"r:id="{rid}""#,
+            None,
+        ),
+        ("sized", "width:30pt;height:30pt", r#"r:id="{rid}""#, None),
+    ];
+    for (name, style, imagedata, note) in rows {
+        let picture = format!(
+            r##"<w:pict><v:shape id="_x0000_i1025" type="#_x0000_t75" style="{style}"><v:imagedata {imagedata}/></v:shape></w:pict>"##
+        );
+        let doc = doc_with_picture_body(&paragraph_with(&picture));
+        let (_, notes) = render_notes(&doc);
+        match note {
+            Some(text) => {
+                assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+                assert!(
+                    notes[0].contains("VML picture") && notes[0].contains(text),
+                    "{name}: {notes:?}"
+                );
+            }
+            None => assert!(notes.is_empty(), "{name}: {notes:?}"),
+        }
+    }
+}

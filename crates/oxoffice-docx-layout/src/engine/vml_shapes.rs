@@ -13,6 +13,9 @@ pub(super) fn vml_group(
     media: &MediaRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> GroupElement {
+    if let Some((subject, reason)) = &vml.left_out {
+        diagnostics.push(Diagnostic::left_out(subject, reason));
+    }
     let children = vml
         .items
         .iter()

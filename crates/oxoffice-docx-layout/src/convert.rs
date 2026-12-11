@@ -354,6 +354,12 @@ fn word_line_extent(item: &LineItem, fm: &FontManager) -> Option<WordLineExtent>
                 .filter(|baseline| baseline.is_finite() && height.is_finite())
                 .map(|baseline| baseline.clamp(0.0, height.max(0.0)));
             return Some(match baseline {
+                // A group with nothing under its baseline stands on it as a
+                // picture does: an object, whose line is never shorter than
+                // the paragraph mark's.
+                Some(baseline) if !*math && baseline >= *height => {
+                    WordLineExtent::Object { height: *height }
+                }
                 Some(baseline) if *math => WordLineExtent::Equation {
                     ascent: baseline,
                     descent: height - baseline,

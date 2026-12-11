@@ -41,15 +41,21 @@ scored 0.54 against Word's PDF, 0.98 once drawn).
   drawing (behind or in front) or in line standing on the baseline.
 - A hidden shape (`visibility:hidden`, `display:none`) and a shape neither
   filled nor outlined draw nothing.
+- A VML picture the render cannot place, because its style gives no width and
+  height in `pt`, `in`, `cm`, `mm`, `pc` or `px` (none, `em`, `%`) or it names
+  its image only by `o:relid`, is a drawing of nothing carrying its reason:
+  the render says `VML picture (rId5) left out of the render: ...` (a strict
+  render fails on it) instead of dropping it silently.
+- A line holding only objects smaller than the paragraph mark keeps the mark's
+  line height, as Word does, for a picture and a VML shape alike. The rule was
+  in `restore_word_line_heights`; an inline VML group stands on the baseline
+  with nothing under it, which it now counts as an object.
 
 ## Not done
 
 - `v:textbox` text of these shapes (a run of its own, as before).
 - Freeform shapes (`v:shape` with a `path`, curves, polylines), gradient and
   picture fills, shadows, dashes, arrowheads.
-- A line alone on its line leaves a line shorter than the paragraph mark's:
-  Word keeps the font's height for every line. The same holds for a picture
-  smaller than the mark; it is a line-breaking rule, not a shapes one.
 
 ## Plan
 

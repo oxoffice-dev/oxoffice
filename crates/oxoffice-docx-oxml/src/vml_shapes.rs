@@ -30,6 +30,9 @@ const DEFAULT_STROKE_WEIGHT: f64 = 0.75;
 #[derive(Debug, Clone, PartialEq)]
 pub struct VmlShapes {
     pub items: Vec<VmlItem>,
+    /// The subject and the reason of a picture the render cannot place, when
+    /// that is all this holds: it draws nothing and says so.
+    pub left_out: Option<(String, String)>,
 }
 
 /// One shape, placed in points from the drawing's top-left corner.
@@ -338,7 +341,10 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
         wrap,
         ..Shape::default()
     })?;
-    let shapes = Box::new(VmlShapes { items });
+    let shapes = Box::new(VmlShapes {
+        items,
+        left_out: None,
+    });
     match (&mut drawing.inline, &mut drawing.anchor) {
         (Some(inline), _) => inline.vml = Some(shapes),
         (_, Some(anchor)) => anchor.vml = Some(shapes),
