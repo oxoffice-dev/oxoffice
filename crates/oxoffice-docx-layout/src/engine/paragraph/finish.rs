@@ -22,6 +22,7 @@ pub(super) fn finish_block(
         form_paragraph,
         block_before,
         block_after,
+        para_style_id,
         properties,
         ..
     } = ctx;
@@ -53,8 +54,16 @@ pub(super) fn finish_block(
     } = broken;
 
     // Convert paragraph properties to layout values
-    let space_before = effective_ppr.space_before.map(|t| t.to_pt()).unwrap_or(0.0);
-    let space_after = effective_ppr.space_after.map(|t| t.to_pt()).unwrap_or(0.0);
+    let space_before = paragraph_space(
+        effective_ppr.space_before,
+        effective_ppr.before_autospacing,
+        input,
+    );
+    let space_after = paragraph_space(
+        effective_ppr.space_after,
+        effective_ppr.after_autospacing,
+        input,
+    );
     let keep_next = effective_ppr.keep_next.unwrap_or(false);
     let keep_lines = effective_ppr.keep_lines.unwrap_or(false);
     let page_break_before = effective_ppr.page_break_before.unwrap_or(false);
@@ -74,6 +83,16 @@ pub(super) fn finish_block(
         page_break_before,
         widow_control,
     );
+    result.auto_space_before = uses_html_auto_spacing(effective_ppr.before_autospacing, input);
+    result.auto_space_after = uses_html_auto_spacing(effective_ppr.after_autospacing, input);
+    result.contextual_spacing = effective_ppr.contextual_spacing.unwrap_or(false);
+    result.spacing_style = para_style_id
+        .or_else(|| {
+            styles
+                .get_default(oxoffice_docx_oxml::styles::StyleType::Paragraph)
+                .map(|style| style.style_id.as_str())
+        })
+        .map(std::sync::Arc::from);
     result.right_to_left = right_to_left;
     result.heading_level = heading_level;
     result.heading_text = heading_level.map(|_| heading_text);
@@ -103,4 +122,30 @@ pub(super) fn finish_block(
         paragraph_mark,
     }));
     Ok((result, paint))
+}
+
+/// The 14 pt Word uses for HTML auto spacing: the space a paragraph keeps
+/// above or below itself when `w:beforeAutospacing` or `w:afterAutospacing`
+/// is on, whatever `w:before` or `w:after` says.
+const HTML_AUTO_SPACING_PT: f64 = 14.0;
+
+/// One side of a paragraph's spacing in points.
+///
+/// A side set to auto spacing takes Word's HTML spacing. A document that
+/// sets `w:doNotUseHTMLParagraphAutoSpacing` (ECMA-376 Part 1, compatibility
+/// settings) keeps the fixed value of `w:before` or `w:after` instead.
+fn paragraph_space(
+    twips: Option<oxoffice_docx_oxml::units::Twips>,
+    auto: Option<bool>,
+    input: &LayoutInput,
+) -> f64 {
+    if uses_html_auto_spacing(auto, input) {
+        HTML_AUTO_SPACING_PT
+    } else {
+        twips.map(|t| t.to_pt()).unwrap_or(0.0)
+    }
+}
+
+fn uses_html_auto_spacing(auto: Option<bool>, input: &LayoutInput) -> bool {
+    auto == Some(true) && !input.do_not_use_html_paragraph_auto_spacing
 }

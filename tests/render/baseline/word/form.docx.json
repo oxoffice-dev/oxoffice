@@ -1,10 +1,10 @@
 {
   "file": "word/form.docx",
-  "reason": "a face picked for its glyphs no longer measures the line",
-  "resources": "1679c016b8447f85294c78aa348c0348479073a6850d3887499482af53472df2",
-  "outline_and_tags": "7af21b1c5774be05964f5a42cfc65d5416148d900dc4ffa40bd0b3998a33c4a2",
+  "reason": "a face picked for its glyphs no longer measures the line; theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
+  "resources": "0671b31985d67a2cf6ae9c0bae9ee317987d10a161521994dd12c3955da1f600",
+  "outline_and_tags": "3732d2d3099a55fb571f3105a5b07f20d115d293c76f6bb7720df75d4cfdce1f",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "c50f87078cdca0770dbaba3d659c02eed376bcdb109775113dfd7aebc8c1f9ae", "content": "13ee39fdac362a47868c8d205b45cbce960382fef99ea045a1eb0b85d0ab41a9", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
+    {"page": 1, "pixels": "751c2a856137b726d9ec08a22ac1caeb2f5140f6d98a01529f2b01724bb7cd1a", "content": "0e678d59ef0a881e64e4a137f7a8a60d78197560a06307259152c4bd68d1163b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
   ]
 }

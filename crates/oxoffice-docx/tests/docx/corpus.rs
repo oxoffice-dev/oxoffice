@@ -12,7 +12,7 @@ use std::fs;
 
 use oxoffice_docx::Document;
 
-use crate::support::{corpus_files, corpus_manifest, corpus_root, map_in_parallel};
+use crate::support::{CorpusFile, corpus_files, corpus_manifest, corpus_root, map_in_parallel};
 
 /// Every ZIP entry of a package, by name, as stored.
 fn entries(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
@@ -26,14 +26,15 @@ enum Failure {
     Rewritten(Vec<String>),
 }
 
-/// Opens, lists its story ranges, saves without an edit and reopens: every
-/// part is still there, with the same bytes.
-fn round_trip(original: &[u8]) -> Result<(), Failure> {
-    let saved = Document::from_bytes(original)
-        .and_then(|mut doc| {
-            doc.story_ranges()?;
-            doc.to_bytes()
-        })
+/// Lists its story ranges, saves without an edit and reopens: every part is
+/// still there, with the same bytes. Takes the document opened from
+/// `original`: saving normalises it, so it is the last check to use it.
+fn round_trip(original: &[u8], opened: Result<&mut Document, String>) -> Result<(), Failure> {
+    let saved = opened
+        .map_err(|error| Failure::Broken(format!("open, story ranges or save failed: {error}")))?;
+    let saved = saved
+        .story_ranges()
+        .and_then(|_| saved.to_bytes())
         .map_err(|error| Failure::Broken(format!("open, story ranges or save failed: {error}")))?;
     Document::from_bytes(&saved)
         .map_err(|error| Failure::Broken(format!("the saved file does not reopen: {error}")))?;
@@ -63,31 +64,122 @@ fn same_parts(found: &[String], listed: &[String]) -> bool {
     found == listed
 }
 
+/// A save without an edit rewrites only the parts the manifest lists for a
+/// known failure.
+fn every_document_saves_every_part_unchanged(
+    file: &CorpusFile,
+    bytes: &[u8],
+    opened: Result<&mut Document, String>,
+) -> Result<(), String> {
+    match (round_trip(bytes, opened), file.known_failure) {
+        (Ok(()), None) => Ok(()),
+        (Err(Failure::Rewritten(parts)), Some(issue)) if !same_parts(&parts, &file.rewritten) => {
+            Err(format!(
+                "a save rewrites {parts:?}, #{issue} allows only {:?}",
+                file.rewritten
+            ))
+        }
+        (Err(Failure::Rewritten(_)), Some(_)) => Ok(()),
+        (Err(Failure::Broken(error)), _) => Err(error),
+        (Err(Failure::Rewritten(parts)), None) => Err(format!(
+            "parts rewritten by a save without an edit: {parts:?}"
+        )),
+        (Ok(()), Some(issue)) => Err(format!(
+            "saves unchanged now, remove its known_failure (#{issue}) and rewritten lines from the manifest"
+        )),
+    }
+}
+
+/// Every document lists its fields, numbered by their positions.
+fn every_document_of_the_corpus_lists_its_fields(
+    opened: Result<&mut Document, String>,
+) -> Result<(), String> {
+    let fields = opened?.fields().map_err(|error| error.to_string())?;
+    match fields
+        .iter()
+        .enumerate()
+        .any(|(index, field)| field.index() != index)
+    {
+        true => Err("the numbers are not the positions".to_owned()),
+        false => Ok(()),
+    }
+}
+
+/// No document has a stray bookmark: the form fields LibreOffice writes (a
+/// start with no end, then one of the same name that has one) are not findings.
+fn no_corpus_document_has_a_stray_bookmark_and_libreoffice_form_fields_are_none(
+    bytes: &[u8],
+) -> Result<(), String> {
+    let stray = oxoffice_docx::validate_document_bytes(bytes)
+        .map(|report| {
+            report
+                .findings
+                .into_iter()
+                .map(|f| f.message)
+                .filter(|m| m.contains("bookmark start") || m.contains("bookmark end"))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    match stray.is_empty() {
+        true => Ok(()),
+        false => Err(format!("{stray:?}")),
+    }
+}
+
+/// A check that panics fails on its document and the others still run.
+fn guarded(check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(check))
+        .unwrap_or_else(|_| Err("panicked".to_owned()))
+}
+
+/// Every document of the corpus is opened once and passes every check of the
+/// corpus: it saves every part unchanged, lists its fields, and has no stray
+/// bookmark. Every failure is collected, with its check and its document.
+/// The fields are read first: the round trip saves the document, which
+/// normalises it, so it is the last to use it.
 #[test]
-fn every_document_saves_every_part_unchanged() {
+fn every_document_of_the_corpus_passes_every_corpus_check() {
     let files = corpus_files("docx");
-    let outcomes = map_in_parallel(&files, |file| round_trip(&file.bytes()));
+    let outcomes = map_in_parallel(&files, |file| {
+        let bytes = file.bytes();
+        let mut opened = Document::from_bytes(&bytes).map_err(|error| error.to_string());
+        let mut results = Vec::new();
+        results.push((
+            "every_document_of_the_corpus_lists_its_fields",
+            guarded(|| {
+                every_document_of_the_corpus_lists_its_fields(
+                    opened.as_mut().map_err(|e| e.clone()),
+                )
+            }),
+        ));
+        results.push((
+            "no_corpus_document_has_a_stray_bookmark_and_libreoffice_form_fields_are_none",
+            guarded(|| {
+                no_corpus_document_has_a_stray_bookmark_and_libreoffice_form_fields_are_none(&bytes)
+            }),
+        ));
+        results.push((
+            "every_document_saves_every_part_unchanged",
+            guarded(|| {
+                every_document_saves_every_part_unchanged(
+                    file,
+                    &bytes,
+                    opened.as_mut().map_err(|e| e.clone()),
+                )
+            }),
+        ));
+        results
+    });
     let mut failures = Vec::new();
     for (file, outcome) in files.iter().zip(outcomes) {
-        let outcome = outcome.unwrap_or_else(|| Err(Failure::Broken("panicked".to_owned())));
-        // A known failure may only rewrite the parts the manifest lists.
-        match (outcome, file.known_failure) {
-            (Ok(()), None) => {}
-            (Err(Failure::Rewritten(parts)), Some(issue)) if !same_parts(&parts, &file.rewritten) => failures
-                .push(format!(
-                    "{}: a save rewrites {parts:?}, #{issue} allows only {:?}",
-                    file.path, file.rewritten
-                )),
-            (Err(Failure::Rewritten(_)), Some(_)) => {}
-            (Err(Failure::Broken(error)), _) => failures.push(format!("{}: {error}", file.path)),
-            (Err(Failure::Rewritten(parts)), None) => failures.push(format!(
-                "{}: parts rewritten by a save without an edit: {parts:?}",
-                file.path
-            )),
-            (Ok(()), Some(issue)) => failures.push(format!(
-                "{}: saves unchanged now, remove its known_failure (#{issue}) and rewritten lines from the manifest",
-                file.path
-            )),
+        let Some(results) = outcome else {
+            failures.push(format!("{}: panicked", file.path));
+            continue;
+        };
+        for (check, result) in results {
+            if let Err(error) = result {
+                failures.push(format!("{check}: {}: {error}", file.path));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

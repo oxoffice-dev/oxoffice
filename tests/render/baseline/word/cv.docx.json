@@ -1,10 +1,10 @@
 {
   "file": "word/cv.docx",
-  "reason": "tagged links hold their text: the structure tree and the links' /Contents change",
+  "reason": "paragraph spacing: contextual spacing, html auto spacing, first page top (#965)",
   "resources": "abc26612fe06fbc48665e6a253fb62cd2725f19a96a1fbceeb323d1e05681606",
-  "outline_and_tags": "1d18f48082548c0c13bc6734ad4b0957120ada133fc85b09452c8c9accf3e566",
+  "outline_and_tags": "a6766a9d4f875e204b0b5b3dda5efa579370b77f27b682511ba5a29a0aaa83d2",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "32c4c33f510d2879100da9ccb0817f4f8983294710046499a673c89de914ff6f", "content": "0f8d431cf14a29de400ff61c087149d3ef75d7e526be08463a4c735eb2290d3b", "annotations": "c915cdefc33a343638debab1706b8333697e315185e6fbff53e6aa7c628bd91b", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"}
+    {"page": 1, "pixels": "308c4debc9f47190fda378e2f62a7ec00ac39e84e639127d4347df39f417b8d7", "content": "b99792dcf8837c4b775c168ee4a4defccf0680172561e4072cb2ebe2346bed9a", "annotations": "3c3b5f87eb56908b0a1d67a16aca190b67ae85a54660a3f4462bfb825ffa6c2f", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"}
   ]
 }

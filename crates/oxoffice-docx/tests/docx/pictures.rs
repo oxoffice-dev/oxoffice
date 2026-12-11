@@ -1440,9 +1440,11 @@ fn two_categories() -> ChartData {
 
 #[test]
 fn replaced_chart_data_reaches_the_cache_and_the_workbook_and_keeps_the_formatting() {
-    let corpus = crate::support::corpus_doc("word/manual.docx");
+    let mut corpus = crate::support::corpus_doc("word/manual.docx");
     let paragraph = chart_paragraph(&corpus);
     let (kind, old) = corpus.chart_data(paragraph).unwrap();
+    // The document as saved before any replacement, the same for every count.
+    let before = Saved::of(&mut corpus);
     let chart_name = "word/charts/chart1.xml";
     let formatting = |saved: &Saved| {
         let xml = saved.xml(chart_name);
@@ -1461,7 +1463,6 @@ fn replaced_chart_data_reaches_the_cache_and_the_workbook_and_keeps_the_formatti
     }
     for count in counts {
         let mut doc = crate::support::corpus_doc("word/manual.docx");
-        let before = Saved::of(&mut doc);
         let replacement = ChartData {
             categories: vec!["Lyon".into(), "Nantes".into(), "Brest".into()],
             series: (0..count)

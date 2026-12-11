@@ -2,9 +2,7 @@
 
 use oxoffice_docx::{Document, FieldEvaluationContext, FieldKind, StoryKind, TextCommentOptions};
 
-use crate::support::{
-    corpus_doc, corpus_files, doc_with_body, map_in_parallel, reopen, text_box_run,
-};
+use crate::support::{corpus_doc, doc_with_body, reopen, text_box_run};
 
 fn complex(instruction: &str, result: &str) -> String {
     format!(
@@ -364,30 +362,46 @@ fn a_dirty_or_locked_field_says_so() {
     );
 }
 
+/// A complex field item reads as one standalone paragraph holding its runs,
+/// first to last, whatever prefix each run binds the Word namespace to, even
+/// one it declares itself; the paragraph takes the prefix in scope at the
+/// first run.
 #[test]
-fn every_document_of_the_corpus_lists_its_fields() {
-    let files = corpus_files("docx");
-    let outcomes = map_in_parallel(&files, |file| {
-        let fields = Document::from_bytes(&file.bytes())
-            .and_then(|doc| doc.fields())
-            .map_err(|error| error.to_string())?;
-        if fields
-            .iter()
-            .enumerate()
-            .any(|(index, field)| field.index() != index)
-        {
-            return Err("the numbers are not the positions".to_owned());
-        }
-        Ok(fields.len())
-    });
-    let failures = files
-        .iter()
-        .zip(outcomes)
-        .filter_map(|(file, outcome)| match outcome {
-            Some(Ok(_)) => None,
-            Some(Err(error)) => Some(format!("{}: {error}", file.path)),
-            None => Some(format!("{}: panicked", file.path)),
-        })
-        .collect::<Vec<_>>();
-    assert!(failures.is_empty(), "{failures:#?}");
+fn a_complex_field_item_holds_its_runs_whatever_their_prefix() {
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let middle = r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r>"#;
+    let begin = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#;
+    let end = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let own_begin = format!(r#"<k:r xmlns:k="{W}"><k:fldChar k:fldCharType="begin"/></k:r>"#);
+    let own_end = format!(r#"<k:r xmlns:k="{W}"><k:fldChar k:fldCharType="end"/></k:r>"#);
+    for (case, runs, paragraph) in [
+        ("plain", format!("{begin}{middle}{end}"), "w:p"),
+        (
+            "end run declares its prefix",
+            format!("{begin}{middle}{own_end}"),
+            "w:p",
+        ),
+        (
+            "begin run declares its prefix",
+            format!("{own_begin}{middle}{end}"),
+            "k:p",
+        ),
+    ] {
+        let doc = doc_with_body(&format!("<w:p>{runs}</w:p>"));
+        let fields = doc
+            .story_item_snapshots()
+            .expect("story items")
+            .into_iter()
+            .filter(|item| item.location().item_kind() == oxoffice_docx::StoryItemKind::Field)
+            .map(|item| String::from_utf8_lossy(item.xml()).into_owned())
+            .collect::<Vec<_>>();
+        let [xml] = fields.as_slice() else {
+            panic!("{case}: one field item, got {fields:?}");
+        };
+        assert!(
+            xml.starts_with(&format!("<{paragraph} "))
+                && xml.ends_with(&format!(">{runs}</{paragraph}>")),
+            "{case}: {xml}"
+        );
+    }
 }

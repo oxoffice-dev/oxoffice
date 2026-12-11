@@ -74,7 +74,7 @@ impl<'a> Pager<'a> {
             page_floats: Vec::new(),
             ink_bottom: 0.0,
             page_flow_spaces: Vec::new(),
-            previous_space_after: 0.0,
+            previous_paragraph: None,
             resolved_in,
             resolved_out: ResolvedWraps::new(),
             body_fragments: Vec::new(),
@@ -260,18 +260,38 @@ impl<'a> Pager<'a> {
 
     /// The space a paragraph adds above itself at the cursor.
     ///
-    /// Nothing at the top of a page. Word otherwise keeps the larger of the
-    /// previous paragraph's space after and this space before, so only the
-    /// part of `before` that exceeds the space after already below the cursor
-    /// is added, unless the document asks for the two to be summed.
-    pub(super) fn space_before(&self, before: f64) -> f64 {
+    /// Nothing at the top of a page, except the first page of the document,
+    /// where Word keeps it. Word otherwise keeps the larger of the previous
+    /// paragraph's space after and this space before, so only the part of
+    /// the gap that exceeds the space after already below the cursor is
+    /// added, unless the document asks for the two to be summed. Contextual
+    /// spacing can shrink the gap below that space after, which then gives
+    /// back part of the cursor.
+    pub(super) fn space_before(&self, para: &ParagraphBlock) -> f64 {
         if self.cursor_y == 0.0 {
-            0.0
-        } else if self.geometry.do_not_use_html_paragraph_auto_spacing {
-            before
+            if self.page_number == 1 && self.track_index == 0 && !self.has_content() {
+                if para.auto_space_before {
+                    0.0
+                } else {
+                    para.space_before
+                }
+            } else {
+                0.0
+            }
+        } else if let Some(previous) = &self.previous_paragraph {
+            previous.gap_above(para, self.geometry.do_not_use_html_paragraph_auto_spacing)
+                - previous.space_after
         } else {
-            (before - self.previous_space_after).max(0.0)
+            para.space_before
         }
+    }
+
+    /// The space after the paragraph above the cursor, which the cursor
+    /// already includes.
+    pub(super) fn previous_space_after(&self) -> f64 {
+        self.previous_paragraph
+            .as_ref()
+            .map_or(0.0, |previous| previous.space_after)
     }
 
     pub(super) fn consume_trailing_run_page_break_before(&mut self, block_index: usize) -> bool {

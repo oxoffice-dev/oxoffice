@@ -642,8 +642,8 @@ fn compare_body_impl(
         owner_leaves.push(metadata.leaf_publications.split_off(item_leaf_mark));
     }
     let mut output = if let Some((source, spans, bindings)) = original_source {
-        let section_start = if original.body.sect_pr.is_some() {
-            direct_word_child_start(source, bindings, b"sectPr")?
+        let section = if original.body.sect_pr.is_some() {
+            direct_word_child_span(source, bindings, b"sectPr")?
         } else {
             None
         };
@@ -652,7 +652,7 @@ fn compare_body_impl(
             spans,
             &aligned,
             output,
-            section_start,
+            section,
             bindings,
             edited_source,
             &mut owner_leaves,
@@ -908,7 +908,7 @@ fn interleave_story_source(
     spans: &[Range<usize>],
     aligned: &[(Option<usize>, Option<usize>)],
     output: Vec<(EmittedOwner<'_>, String)>,
-    section_start: Option<usize>,
+    section: Option<Range<usize>>,
     bindings: &[(String, String)],
     edited_source: OriginalBodySource<'_>,
     owner_leaves: &mut [Vec<LeafPublication>],
@@ -921,12 +921,33 @@ fn interleave_story_source(
             "comparison source spans do not match related-story owners".to_owned(),
         ));
     }
-    let content_end = section_start.unwrap_or(source.len());
+    // The body's own section properties are published after its content.
+    // A producer may write content after them (Word reads it as body
+    // content): the gap holding them is published without them.
+    if let Some(section) = &section
+        && spans
+            .iter()
+            .any(|span| span.start < section.end && section.start < span.end)
+    {
+        return Err(Error::Other(
+            "comparison section properties overlap body content".to_owned(),
+        ));
+    }
+    let gap = |range: Range<usize>| match &section {
+        Some(section) if range.start <= section.start && section.end <= range.end => {
+            format!(
+                "{}{}",
+                &source[range.start..section.start],
+                &source[section.end..range.end]
+            )
+        }
+        _ => source[range].to_owned(),
+    };
     let mut tracked = String::new();
     if let Some(first) = spans.first() {
-        tracked.push_str(&source[..first.start]);
+        tracked.push_str(&gap(0..first.start));
     } else {
-        tracked.push_str(&source[..content_end]);
+        tracked.push_str(&gap(0..source.len()));
     }
     let mut next_original = 0usize;
     for (owner_index, ((left, right), (_, xml))) in aligned.iter().zip(output).enumerate() {
@@ -937,7 +958,7 @@ fn interleave_story_source(
                 ));
             }
             if *index > 0 {
-                tracked.push_str(&source[spans[index - 1].end..spans[*index].start]);
+                tracked.push_str(&gap(spans[index - 1].end..spans[*index].start));
             }
             next_original += 1;
         }
@@ -960,25 +981,21 @@ fn interleave_story_source(
         tracked.push_str(&published);
     }
     if let Some(last) = spans.last() {
-        if last.end > content_end {
-            return Err(Error::Other(
-                "comparison section properties overlap body content".to_owned(),
-            ));
-        }
-        tracked.push_str(&source[last.end..content_end]);
+        tracked.push_str(&gap(last.end..source.len()));
     }
     Ok(tracked)
 }
 
-fn direct_word_child_start(
+fn direct_word_child_span(
     xml: &str,
     bindings: &[(String, String)],
     local_name: &[u8],
-) -> Result<Option<usize>> {
+) -> Result<Option<Range<usize>>> {
     let (wrapped, offset) = story_wrapper(xml, bindings)?;
     let mut reader = NsReader::from_reader(wrapped.as_slice());
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
+    let mut found = None;
     let mut buffer = Vec::new();
     loop {
         let before = reader.buffer_position() as usize;
@@ -989,19 +1006,31 @@ fn direct_word_child_start(
             namespace,
             ResolveResult::Bound(Namespace(uri)) if uri == W_NS.as_bytes()
         );
+        let after = (reader.buffer_position() as usize).saturating_sub(offset);
         match event {
             Event::Start(element) => {
-                if depth == 2 && is_word && element.local_name().as_ref() == local_name {
-                    return Ok(Some(before.saturating_sub(offset)));
+                if found.is_none()
+                    && depth == 2
+                    && is_word
+                    && element.local_name().as_ref() == local_name
+                {
+                    found = Some(before.saturating_sub(offset));
                 }
                 depth += 1;
             }
             Event::Empty(element)
                 if depth == 2 && is_word && element.local_name().as_ref() == local_name =>
             {
-                return Ok(Some(before.saturating_sub(offset)));
+                return Ok(Some(before.saturating_sub(offset)..after));
             }
-            Event::End(_) => depth = depth.saturating_sub(1),
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                if depth == 2
+                    && let Some(start) = found
+                {
+                    return Ok(Some(start..after));
+                }
+            }
             Event::Eof => return Ok(None),
             _ => {}
         }

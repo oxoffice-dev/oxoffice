@@ -1,12 +1,12 @@
 {
   "file": "libreoffice/minutes.docx",
-  "reason": "a math fallback face renumbers the PDF font resources",
+  "reason": "paragraph spacing: contextual spacing, html auto spacing, first page top (#965)",
   "resources": "e524e092cf516bd5b400c96dc34bdaf7f6d3dc7062c0416721bd2c7a8b366013",
-  "outline_and_tags": "a4845d2f806363bc03a1e57b00d90033b23612c8a0e7e44dadd5446f0f0ea807",
+  "outline_and_tags": "7cf39b4d22ae0a0e2c24b02c97ba64f874880f6999aab79168df57a93bee2c83",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "dc9e9b11df2846da953954f699287a6daab852be0b5c71a87ff3f137039516c8", "content": "c13cc93b5363b9461c0bbb7ff52267c63628ba9396bcd968e70cc242d7c41af4", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
-    {"page": 2, "pixels": "56693f23fb901ae36a1da925c868131baf6138f637b6298c0d22e6e67dcf8f68", "content": "e7213d3ed84b164a6e52774f6b2a4f0be8743501796df9f1b893ddbd70091dbc", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
-    {"page": 3, "pixels": "d46bf1828078bbb96018e925e3965cdcd49c4e8a22217e934dd3506c9330de7c", "content": "8053af3a2551c1f5085ce60aa797ba5b563a3ff3e59efb740ca106267b4d7a1a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"}
+    {"page": 1, "pixels": "4d6da8c615385aa2a7721c4018ac6d147a0fb87c428069209e813043e8845750", "content": "66489af1f4dee7325a89eb59faef0e99f894ac0e331a8c07f320f762020c41cb", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
+    {"page": 2, "pixels": "7485e61b642b104f9e26897e99947cc57b529bd3c1208f53da63fbbfd147ecc6", "content": "e4343d266ee84cdda584d3af7a0492c1044a21bc63b4bbaca90c1195892e72d0", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
+    {"page": 3, "pixels": "6aba8e1898a7449b602cf45ce311d9bbbe5ce574158749da0201204c023ebdf0", "content": "cd3048a226f180c4b5da260f7c6a9173a728d6a0fe437c247f2e44745de1f92a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"}
   ]
 }

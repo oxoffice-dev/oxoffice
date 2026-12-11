@@ -1219,6 +1219,27 @@ fn doc_with_rtf_styles() -> Document {
 }
 
 #[test]
+fn odt_export_writes_the_theme_font_of_a_style_over_the_default_family() {
+    let mut doc = doc_with_rtf_styles();
+    doc.set_default_font_name_value(Some("Times New Roman"))
+        .unwrap();
+    let odt = doc.to_odt_bytes().unwrap();
+    let reread = Document::from_odt_bytes(&odt.bytes).unwrap().document;
+    let font = |index: usize| {
+        reread
+            .paragraph(index)
+            .unwrap()
+            .run(0)
+            .unwrap()
+            .font_name()
+            .map(str::to_owned)
+    };
+    // The quote style names the theme's heading font; the body keeps Times.
+    assert_eq!(font(2).as_deref(), Some("Cambria"));
+    assert_ne!(font(1).as_deref(), Some("Cambria"));
+}
+
+#[test]
 fn rtf_export_keeps_the_old_paragraph_spacing_a_docx_file_asks_for() {
     let mut doc = doc_with_rtf_styles();
     doc.set_compatibility_option(
@@ -1517,4 +1538,35 @@ fn effective_tab_stops_of_the_direct_layer_replace_those_of_the_style() {
         .map(|tab| tab.pos.0)
         .collect();
     assert_eq!(positions, [720]);
+}
+
+#[test]
+fn a_paragraph_with_two_property_elements_keeps_the_first_and_the_second_as_written() {
+    // Word keeps the properties of the first `w:pPr` of a paragraph. The
+    // second is no schema content: it is kept as written, after the first,
+    // also when the paragraph is written again after an edit.
+    let paragraph =
+        |properties: &str| format!(r#"<w:p>{properties}<w:r><w:t>text</w:t></w:r></w:p>"#);
+    let first = r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#;
+    let edited_first = r#"<w:pPr><w:jc w:val="left"/></w:pPr>"#;
+    for second in [r#"<w:pPr><w:jc w:val="right"/></w:pPr>"#, "<w:pPr/>"] {
+        let body = paragraph(&format!("{first}{second}"));
+        let mut doc = doc_with_body(&body);
+        assert_eq!(
+            doc.paragraph(0).unwrap().alignment(),
+            Some(Alignment::Center)
+        );
+        doc.paragraph_mut(0).unwrap().set_alignment(Alignment::Left);
+        let bytes = doc.to_bytes().unwrap();
+        let main =
+            String::from_utf8(crate::support::package_parts(&bytes)["word/document.xml"].clone())
+                .unwrap();
+        let expected = paragraph(&format!("{edited_first}{second}"));
+        assert!(main.contains(&expected), "{main}");
+        // Compared with itself, the paragraph is unchanged.
+        let mut original = doc_with_body(&body);
+        original
+            .compare(&doc_with_body(&body), "Reviewer", "2026-11-21T09:00:00Z")
+            .unwrap();
+    }
 }

@@ -64,7 +64,9 @@ pub(super) fn push_numbering_marker(
             });
             let marker_bold = marker_rpr.bold.unwrap_or(false);
             let marker_italic = marker_rpr.italic.unwrap_or(false);
-            let marker_font_family = marker_rpr.font_ascii.as_deref();
+            let marker_font_name =
+                resolve_font_family(&marker_rpr, input.theme.as_ref(), WordFontSlot::Ascii);
+            let marker_font_family = marker_font_name.as_deref();
 
             // Bullet glyphs are not in every font either, so the marker gets
             // the same coverage check as body text.

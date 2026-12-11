@@ -2055,30 +2055,22 @@ impl CT_RPr {
         if other.style_id.is_some() {
             self.style_id = other.style_id.clone();
         }
-        if other.font_ascii.is_some() {
-            self.font_ascii = other.font_ascii.clone();
+        // A layer that names a slot, by family or by theme reference, replaces
+        // both forms of it: Word reads the two as one setting, so a run that
+        // names a theme font is not left with the explicit family its style
+        // names, nor the reverse.
+        macro_rules! font_slot {
+            ($name:ident, $theme:ident) => {
+                if other.$name.is_some() || other.$theme.is_some() {
+                    self.$name = other.$name.clone();
+                    self.$theme = other.$theme.clone();
+                }
+            };
         }
-        if other.font_hansi.is_some() {
-            self.font_hansi = other.font_hansi.clone();
-        }
-        if other.font_east_asia.is_some() {
-            self.font_east_asia = other.font_east_asia.clone();
-        }
-        if other.font_cs.is_some() {
-            self.font_cs = other.font_cs.clone();
-        }
-        if other.font_ascii_theme.is_some() {
-            self.font_ascii_theme = other.font_ascii_theme.clone();
-        }
-        if other.font_hansi_theme.is_some() {
-            self.font_hansi_theme = other.font_hansi_theme.clone();
-        }
-        if other.font_east_asia_theme.is_some() {
-            self.font_east_asia_theme = other.font_east_asia_theme.clone();
-        }
-        if other.font_cs_theme.is_some() {
-            self.font_cs_theme = other.font_cs_theme.clone();
-        }
+        font_slot!(font_ascii, font_ascii_theme);
+        font_slot!(font_hansi, font_hansi_theme);
+        font_slot!(font_east_asia, font_east_asia_theme);
+        font_slot!(font_cs, font_cs_theme);
         if other.font_hint.is_some() {
             self.font_hint = other.font_hint.clone();
         }

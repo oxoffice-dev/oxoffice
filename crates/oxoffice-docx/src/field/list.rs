@@ -348,7 +348,11 @@ mod tests {
 
     #[test]
     fn the_one_pass_positions_are_those_of_the_per_story_read() {
-        for file in ["word/toc.docx", "libreoffice/form.docx"] {
+        for file in [
+            "google-docs/toc.docx",
+            "libreoffice/form.docx",
+            "word/paper.docx",
+        ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../tests/corpus/files")
                 .join(file);

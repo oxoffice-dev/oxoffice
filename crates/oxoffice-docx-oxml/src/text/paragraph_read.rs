@@ -432,7 +432,13 @@ impl CT_P {
                 Ok(Event::Start(ref e)) => {
                     let name = e.name();
                     let prefixes = word_prefixes_at(e, word_prefixes)?;
-                    if is_word_element(name.as_ref(), b"pPr", &prefixes) {
+                    if is_word_element(name.as_ref(), b"pPr", &prefixes) && properties.is_some() {
+                        // A second `w:pPr` is no schema content, and Word keeps
+                        // the first (a Word comparison of a file with two
+                        // writes only the first one's properties). The second
+                        // stays as written, unmodelled.
+                        extra_xml.push((runs.len(), capture_element(reader, e)?));
+                    } else if is_word_element(name.as_ref(), b"pPr", &prefixes) {
                         let (raw, mapped) = if ordinary.is_some() {
                             if let Some(cursor) = control_facts.as_deref() {
                                 cursor.capture_element(reader, e, event_start)?
@@ -836,7 +842,13 @@ impl CT_P {
                     {
                         // Properties holding nothing, in either writing; one
                         // with another attribute stays raw.
-                        properties.get_or_insert_default();
+                        if properties.is_some() {
+                            // A second `w:pPr`: kept as written, like a
+                            // second one with content.
+                            extra_xml.push((runs.len(), capture_empty(e, reader.empty_writing())?));
+                        } else {
+                            properties = Some(Default::default());
+                        }
                     } else if is_word_element(name.as_ref(), b"r", &prefixes) {
                         // A run with nothing inside is a run, as `<w:r></w:r>` was.
                         let raw = capture_empty(e, reader.empty_writing())?;

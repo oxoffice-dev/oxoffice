@@ -2004,6 +2004,84 @@ pub struct ParagraphBlock {
     /// last page break is dropped and what follows it takes no room, again
     /// after any re-break around a floating drawing.
     pub absorbed_by_section_break: bool,
+    /// Whether `w:contextualSpacing` is on for this paragraph: its space
+    /// before and after are dropped against a neighbour of the same style.
+    pub contextual_spacing: bool,
+    /// The paragraph's style, which `contextual_spacing` compares.
+    pub spacing_style: Option<std::sync::Arc<str>>,
+    /// Whether the space before is Word's HTML auto spacing, which a story's
+    /// first paragraph does not keep.
+    pub auto_space_before: bool,
+    /// Whether the space after is Word's HTML auto spacing, which a story's
+    /// last paragraph does not keep.
+    pub auto_space_after: bool,
+}
+
+/// What the paragraph above a place in a story leaves there: its space
+/// after and what contextual spacing needs to know about it.
+#[derive(Debug, Clone)]
+pub struct SpacingEdge {
+    /// The paragraph's space after in points.
+    pub space_after: f64,
+    contextual: bool,
+    style: Option<std::sync::Arc<str>>,
+}
+
+impl SpacingEdge {
+    /// The vertical gap between the paragraph above and `next`: the larger
+    /// of the two facing spaces, or their sum when the document asks for it
+    /// (`additive`, `w:doNotUseHTMLParagraphAutoSpacing`).
+    ///
+    /// Contextual spacing (ECMA-376 `w:contextualSpacing`) drops the space of
+    /// the paragraph that asks for it on the side facing a neighbour of the
+    /// same style; the neighbour's own space on that side stays unless it
+    /// asks as well.
+    pub fn gap_above(&self, next: &ParagraphBlock, additive: bool) -> f64 {
+        let same_style = self.style == next.spacing_style;
+        let after = if self.contextual && same_style {
+            0.0
+        } else {
+            self.space_after
+        };
+        let before = if next.contextual_spacing && same_style {
+            0.0
+        } else {
+            next.space_before
+        };
+        if additive {
+            after + before
+        } else {
+            after.max(before)
+        }
+    }
+}
+
+impl ParagraphBlock {
+    /// Drop the HTML auto spacing a paragraph keeps against the edge of its
+    /// story (a header, a footer, a note, a text box, a table cell): Word
+    /// adds none above the first paragraph and none below the last.
+    pub fn drop_auto_spacing_at_story_edge(&mut self, first: bool, last: bool) {
+        if first && self.auto_space_before {
+            self.space_before = 0.0;
+        }
+        if last && self.auto_space_after {
+            self.space_after = 0.0;
+        }
+    }
+
+    /// The facts about this paragraph its successor's spacing depends on.
+    pub fn spacing_edge(&self) -> SpacingEdge {
+        SpacingEdge {
+            space_after: self.space_after,
+            contextual: self.contextual_spacing,
+            style: self.spacing_style.clone(),
+        }
+    }
+
+    /// The gap between this paragraph and `next`, see [`SpacingEdge::gap_above`].
+    pub fn gap_above(&self, next: &ParagraphBlock, additive: bool) -> f64 {
+        self.spacing_edge().gap_above(next, additive)
+    }
 }
 
 /// Complete painted width of a supported paragraph border edge.
@@ -2189,6 +2267,10 @@ pub fn build_paragraph_block(
         reflow: None,
         content_offset_top: 0.0,
         absorbed_by_section_break: false,
+        contextual_spacing: false,
+        spacing_style: None,
+        auto_space_before: false,
+        auto_space_after: false,
     };
     block.add_border_padding();
     block
