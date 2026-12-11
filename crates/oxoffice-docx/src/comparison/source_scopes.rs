@@ -73,7 +73,9 @@ pub(super) fn publication_parents_at(
         // inside that event, in the scope of the element itself.
         if matches!(event, Event::Empty(_)) {
             let after = reader.buffer_position() as usize;
-            if !wrapped[before..after].ends_with("/>") {
+            if oxoffice_core::xml_element::element_span(&wrapped[before..after])
+                .is_ok_and(|span| !span.is_self_closing())
+            {
                 while let Some(&index) = pending.last()
                     && opening.len() + positions[index] < after
                 {
