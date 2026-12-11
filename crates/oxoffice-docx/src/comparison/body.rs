@@ -100,31 +100,103 @@ fn compare_body_impl(
         uncarried_field_owners(&aligned, &original_paragraphs, &edited_paragraphs, &carried)?,
         &mut metadata.ids,
     )?;
-    let trailing_inserted = trailing_paragraphs(&aligned, |(left, right)| {
+    // A bookmark start or end between two body paragraphs that one side
+    // alone holds goes into the paragraph of that side next to it (see
+    // [`carried_markers`]), and the marks are read without it.
+    let carried_markers = carried_markers(
+        aligned.len(),
+        |position| {
+            let (side, content, moved) = match aligned[position] {
+                (Some(left), None) => (0, &original.body.content[left], moves.original[left]),
+                (None, Some(right)) => (1, &edited.body.content[right], moves.edited[right]),
+                _ => return None,
+            };
+            Some((
+                side,
+                match content {
+                    BodyContent::Paragraph(_) => OneSidedOwner::Paragraph(moved.is_some()),
+                    BodyContent::RawXml(raw) => OneSidedOwner::Raw(raw),
+                    _ => OneSidedOwner::Other,
+                },
+            ))
+        },
+        |position| {
+            let (left, right) = aligned[position];
+            format!("{location}/raw[{}]", left.or(right).unwrap_or_default())
+        },
+    )?;
+    let visible = (0..aligned.len())
+        .filter(|&position| carried_markers[position].is_none())
+        .collect::<Vec<_>>();
+    let visible_aligned = visible
+        .iter()
+        .map(|&position| aligned[position])
+        .collect::<Vec<_>>();
+    // A body-level marker both versions hold (a bookmark start between two
+    // paragraphs, as Google Docs writes one before each heading) ends the
+    // paragraphs before it for their marks as the end of the body does: the
+    // paragraph before it cannot take the change of the next one across it.
+    // So each run of paragraphs one side alone holds that ends at such a
+    // marker is written as the run that ends the body (see
+    // [`trailing_paragraph`]), each with its own state. The last barrier is
+    // the end of the body.
+    let barriers = visible_aligned
+        .iter()
+        .enumerate()
+        .filter(|(_, (left, right))| {
+            right.is_some()
+                && left
+                    .and_then(|index| original.body.content.get(index))
+                    .is_some_and(|content| matches!(content, BodyContent::RawXml(_)))
+        })
+        .map(|(position, _)| position)
+        .chain(std::iter::once(visible_aligned.len()))
+        .collect::<Vec<_>>();
+    let inserted_one_sided = |(left, right): (Option<usize>, Option<usize>)| {
         right
             .filter(|_| left.is_none())
             .and_then(|index| edited.body.content.get(index))
-    });
-    let trailing_deleted = trailing_paragraphs(&aligned, |(left, right)| {
+    };
+    let deleted_one_sided = |(left, right): (Option<usize>, Option<usize>)| {
         left.filter(|_| right.is_none())
             .and_then(|index| original.body.content.get(index))
-    });
-    let inserted_moves = share_trailing_move(
-        &aligned,
-        trailing_inserted,
-        |(_, right)| right,
-        &edited.body.content,
-        &mut moves,
-        true,
-    );
-    let deleted_moves = share_trailing_move(
-        &aligned,
-        trailing_deleted,
-        |(left, _)| left,
-        &original.body.content,
-        &mut moves,
-        false,
-    );
+    };
+    let trailing_inserted = trailing_runs(&visible_aligned, &barriers, inserted_one_sided);
+    let trailing_deleted = trailing_runs(&visible_aligned, &barriers, deleted_one_sided);
+    let inserted_moves = trailing_inserted
+        .iter()
+        .map(|&(first, last, _)| {
+            share_trailing_move(
+                &visible_aligned,
+                Some((first, last)),
+                |(_, right)| right,
+                &edited.body.content,
+                &mut moves,
+                true,
+            )
+        })
+        .collect::<Vec<_>>();
+    let deleted_moves = trailing_deleted
+        .iter()
+        .map(|&(first, last, _)| {
+            share_trailing_move(
+                &visible_aligned,
+                Some((first, last)),
+                |(left, _)| left,
+                &original.body.content,
+                &mut moves,
+                false,
+            )
+        })
+        .collect::<Vec<_>>();
+    // The runs by their positions in `aligned`.
+    let in_aligned = |runs: Vec<(usize, usize, usize)>| {
+        runs.into_iter()
+            .map(|(first, last, barrier)| (visible[first], visible[last], barrier))
+            .collect::<Vec<_>>()
+    };
+    let trailing_inserted = in_aligned(trailing_inserted);
+    let trailing_deleted = in_aligned(trailing_deleted);
     // A final paragraph change marks the paragraph mark of an owner already
     // emitted, which must not be one that holds an existing revision.
     let refuse_held_mark = |position: Option<usize>| -> Result<()> {
@@ -143,7 +215,9 @@ fn compare_body_impl(
     // formatting. Caller ignore policies still govern ordinary comparison.
     let protected_equality_options = ComparisonOptions::default();
     let mut output: Vec<(EmittedOwner, String)> = Vec::new();
-    let mut trailing = TrailingState::default();
+    let mut trailing = (0..barriers.len())
+        .map(|_| TrailingState::default())
+        .collect::<Vec<_>>();
     let mut owner_leaves = Vec::new();
     for (position, (original_index, edited_index)) in aligned.iter().copied().enumerate() {
         let item_leaf_mark = metadata.leaf_publications.len();
@@ -152,7 +226,17 @@ fn compare_body_impl(
                 .and_then(|index| edited.body.content.get(index))
                 .or_else(|| left.and_then(|index| original.body.content.get(index)))
         };
-        let next_takes_mark = next_kept_owner(&aligned, position, |pair| {
+        if carried_markers[position].is_some() {
+            output.push((EmittedOwner::Whitespace, String::new()));
+            owner_leaves.push(metadata.leaf_publications.split_off(item_leaf_mark));
+            continue;
+        }
+        let visible_position = visible.binary_search(&position).map_err(|_| {
+            Error::Other(format!(
+                "comparison lost the position of {location} owner {position}"
+            ))
+        })?;
+        let next_takes_mark = next_kept_owner(&visible_aligned, visible_position, |pair| {
             matches!(
                 item(pair),
                 Some(BodyContent::Table(_) | BodyContent::ContentControl(_))
@@ -337,8 +421,10 @@ fn compare_body_impl(
                 let kind = if move_id.is_some() { "moveFrom" } else { "del" };
                 let whole = carried.original.contains(&left);
                 if let BodyContent::Paragraph(paragraph) = content
-                    && let Some((first, last)) =
-                        trailing_deleted.filter(|&(first, _)| position >= first)
+                    && let Some((run, &(first, last, barrier))) = trailing_deleted
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (first, last, _))| (*first..=*last).contains(&position))
                 {
                     trailing_paragraph(
                         &mut output,
@@ -349,12 +435,12 @@ fn compare_body_impl(
                             move_id,
                             carried: whole,
                             first: position == first,
-                            single: first == last || deleted_moves.whole,
-                            several_moves: deleted_moves.several,
+                            single: first == last || deleted_moves[run].whole,
+                            several_moves: deleted_moves[run].several,
                             next_takes_mark,
                             location,
                         },
-                        &mut trailing,
+                        &mut trailing[barrier],
                         &refuse_held_mark,
                         source_bindings,
                         metadata,
@@ -381,7 +467,7 @@ fn compare_body_impl(
                         &aligned,
                         &output,
                         kind,
-                        trailing.after_table,
+                        trailing[barriers.len() - 1].after_table,
                     )
                 {
                     refuse_held_mark(previous_mark_position(&output, kind))?;
@@ -419,8 +505,10 @@ fn compare_body_impl(
                 let kind = if move_id.is_some() { "moveTo" } else { "ins" };
                 let whole = carried.edited.contains(&right);
                 if let BodyContent::Paragraph(paragraph) = content
-                    && let Some((first, last)) =
-                        trailing_inserted.filter(|&(first, _)| position >= first)
+                    && let Some((run, &(first, last, barrier))) = trailing_inserted
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (first, last, _))| (*first..=*last).contains(&position))
                 {
                     trailing_paragraph(
                         &mut output,
@@ -431,12 +519,12 @@ fn compare_body_impl(
                             move_id,
                             carried: whole,
                             first: position == first,
-                            single: first == last || inserted_moves.whole,
-                            several_moves: inserted_moves.several,
+                            single: first == last || inserted_moves[run].whole,
+                            several_moves: inserted_moves[run].several,
                             next_takes_mark,
                             location,
                         },
-                        &mut trailing,
+                        &mut trailing[barrier],
                         &refuse_held_mark,
                         source_bindings,
                         metadata,
@@ -463,7 +551,7 @@ fn compare_body_impl(
                         &aligned,
                         &output,
                         kind,
-                        trailing.after_table,
+                        trailing[barriers.len() - 1].after_table,
                     )
                 {
                     refuse_held_mark(previous_mark_position(&output, kind))?;
@@ -486,6 +574,24 @@ fn compare_body_impl(
             }
             (None, None) => unreachable!(),
         }
+        carry_markers(
+            &carried_markers,
+            position,
+            |marker| match aligned[marker] {
+                (Some(left), None) => match &original.body.content[left] {
+                    BodyContent::RawXml(raw) => Some((0, raw.as_slice())),
+                    _ => None,
+                },
+                (None, Some(right)) => match &edited.body.content[right] {
+                    BodyContent::RawXml(raw) => Some((1, raw.as_slice())),
+                    _ => None,
+                },
+                _ => None,
+            },
+            output.last_mut().map(|(_, xml)| xml),
+            item_leaf_mark,
+            metadata,
+        )?;
         owner_leaves.push(metadata.leaf_publications.split_off(item_leaf_mark));
     }
     let mut output = if let Some((source, spans, bindings)) = original_source {
@@ -788,6 +894,10 @@ fn interleave_story_source(
             }
             next_original += 1;
         }
+        if xml.is_empty() {
+            // A body-level marker carried into a paragraph beside it.
+            continue;
+        }
         let template = left
             .map(|index| &source[spans[index].clone()])
             .or_else(|| right.map(|index| &edited_source.0[edited_source.1[index].clone()]));
@@ -1005,4 +1115,176 @@ pub(super) fn body_location(location: &str, content: &BodyContent, index: usize)
         BodyContent::ContentControl(_) => format!("{location}/content-control[{index}]"),
         BodyContent::RawXml(_) => format!("{location}/raw[{index}]"),
     }
+}
+
+/// Where a bookmark marker between two paragraphs that one side alone holds
+/// is written: the position in the alignment of the paragraph of that side
+/// it goes into, and whether it goes at that paragraph's end.
+#[derive(Clone, Copy)]
+pub(super) struct CarriedMarker {
+    paragraph: usize,
+    at_end: bool,
+}
+
+/// An owner one side alone holds, as [`carried_markers`] reads it.
+pub(super) enum OneSidedOwner<'r> {
+    /// A paragraph, and whether it is moved.
+    Paragraph(bool),
+    /// Markup kept verbatim between paragraphs.
+    Raw(&'r [u8]),
+    Other,
+}
+
+/// For each of the `len` positions of an alignment, where its owner goes
+/// when it is a bookmark start or end between two paragraphs (of a body or
+/// of a block content control) that one side alone holds, as Google Docs
+/// writes the start of each heading's `_Toc` bookmark before the heading.
+/// `one_sided` gives the side (0 the original) that alone holds a position,
+/// with its owner, and `location` names a position in a refusal.
+///
+/// No tracked change records a bookmark, and nothing can track a marker
+/// between paragraphs. So it goes into the paragraph of the same side after
+/// it, at its start, in a revision of its own (see [`carry_markers`]): the
+/// resolution that removes that paragraph removes it too, and the other
+/// keeps it at the start of the paragraph, which covers the same text. An
+/// end with no such paragraph after it goes at the end of the one before
+/// it instead. A marker with neither, or beside a moved paragraph, is
+/// refused.
+pub(super) fn carried_markers<'r>(
+    len: usize,
+    one_sided: impl Fn(usize) -> Option<(usize, OneSidedOwner<'r>)>,
+    location: impl Fn(usize) -> String,
+) -> Result<Vec<Option<CarriedMarker>>> {
+    // A bookmark marker one side alone holds: its side, whether it starts
+    // and its id.
+    let marker = |position: usize| match one_sided(position) {
+        Some((side, OneSidedOwner::Raw(raw))) => {
+            raw_bookmark(raw).map(|(start, id, _)| (side, start, id))
+        }
+        _ => None,
+    };
+    let mut carried = vec![None; len];
+    for (position, slot) in carried.iter_mut().enumerate() {
+        let Some((side, start, id)) = marker(position) else {
+            continue;
+        };
+        // The paragraph of that side that the markers of that side next to
+        // it lead to, when it is neither moved nor paired.
+        let paragraph = |mut positions: Box<dyn Iterator<Item = usize>>| {
+            positions
+                .find(|&other| marker(other).is_none_or(|(other_side, ..)| other_side != side))
+                .filter(|&other| {
+                    matches!(
+                        one_sided(other),
+                        Some((other_side, OneSidedOwner::Paragraph(false))) if other_side == side
+                    )
+                })
+        };
+        let after = paragraph(Box::new(position + 1..len)).map(|paragraph| CarriedMarker {
+            paragraph,
+            at_end: false,
+        });
+        let before = || {
+            (!start)
+                .then(|| paragraph(Box::new((0..position).rev())))
+                .flatten()
+                .map(|paragraph| CarriedMarker {
+                    paragraph,
+                    at_end: true,
+                })
+        };
+        match after.or_else(before).filter(|_| id.is_some()) {
+            Some(target) => *slot = Some(target),
+            None => {
+                let (action, paragraph) = if side == 0 {
+                    ("delete", "deleted")
+                } else {
+                    ("insert", "inserted")
+                };
+                return Err(Error::Other(format!(
+                    "comparison cannot {action} the bookmark {} at {}: no tracked change records a bookmark, and no {paragraph} paragraph beside it, other than a moved one, can hold it",
+                    if start { "start" } else { "end" },
+                    location(position)
+                )));
+            }
+        }
+    }
+    Ok(carried)
+}
+
+/// Write the bookmark markers [`carried_markers`] puts into the paragraph
+/// at `position` of the alignment, `owner` as emitted: the starts after its
+/// properties and the ends before it closes, each group in a revision of
+/// the side that alone holds them (`raw` gives that side and a marker's
+/// source), record their ids, and move the leaf publications from
+/// `leaf_mark` on that follow.
+pub(super) fn carry_markers<'r>(
+    carried: &[Option<CarriedMarker>],
+    position: usize,
+    raw: impl Fn(usize) -> Option<(usize, &'r [u8])>,
+    owner: Option<&mut String>,
+    leaf_mark: usize,
+    metadata: &mut Metadata<'_>,
+) -> Result<()> {
+    let (mut starts, mut ends) = (String::new(), String::new());
+    let mut kind = "del";
+    for (marker, target) in carried.iter().enumerate() {
+        let Some(target) = target.filter(|target| target.paragraph == position) else {
+            continue;
+        };
+        let (side, bytes) = raw(marker).ok_or_else(|| {
+            Error::Other("comparison lost a bookmark marker it carries".to_owned())
+        })?;
+        kind = if side == 0 { "del" } else { "ins" };
+        if let Some((_, Some(id), _)) = raw_bookmark(bytes) {
+            metadata.carried_bookmarks[side].insert(id);
+        }
+        let xml = std::str::from_utf8(bytes).map_err(utf8_error)?;
+        if target.at_end {
+            ends.push_str(xml);
+        } else {
+            starts.push_str(xml);
+        }
+    }
+    if starts.is_empty() && ends.is_empty() {
+        return Ok(());
+    }
+    let refusal = || {
+        Error::Other(
+            "comparison found no paragraph element to hold a bookmark marker beside it".to_owned(),
+        )
+    };
+    let paragraph = owner.ok_or_else(refusal)?;
+    let (opening_end, empty, _) = element_opening(paragraph)?;
+    if empty {
+        return Err(refusal());
+    }
+    let insert = |paragraph: &mut String,
+                  at: usize,
+                  markers: &str,
+                  metadata: &mut Metadata<'_>|
+     -> Result<()> {
+        let wrapped = metadata
+            .ids
+            .revision(kind, metadata.author, metadata.timestamp, markers)?;
+        paragraph.insert_str(at, &wrapped);
+        for leaf in &mut metadata.leaf_publications[leaf_mark..] {
+            if leaf.range.start >= at {
+                leaf.range.start += wrapped.len();
+                leaf.range.end += wrapped.len();
+            }
+        }
+        Ok(())
+    };
+    if !ends.is_empty() {
+        let at = paragraph.rfind("</").ok_or_else(refusal)?;
+        insert(paragraph, at, &ends, metadata)?;
+    }
+    if !starts.is_empty() {
+        let at = direct_word_element_spans(paragraph, "pPr")?
+            .first()
+            .map_or(opening_end, |span| span.end);
+        insert(paragraph, at, &starts, metadata)?;
+    }
+    Ok(())
 }

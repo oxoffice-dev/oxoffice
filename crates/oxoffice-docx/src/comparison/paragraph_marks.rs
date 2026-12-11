@@ -186,6 +186,25 @@ pub(super) fn trailing_paragraphs<'d>(
     paragraphs.last().copied().zip(paragraphs.first().copied())
 }
 
+/// [`trailing_paragraphs`] for the run that ends at each of `barriers`, the
+/// positions in `aligned` that end a story for the marks of the paragraphs
+/// before them (the last one is the end of the body): each run as its first
+/// and last paragraph positions and the index of its barrier.
+pub(super) fn trailing_runs<'d>(
+    aligned: &[(Option<usize>, Option<usize>)],
+    barriers: &[usize],
+    one_sided: impl Fn((Option<usize>, Option<usize>)) -> Option<&'d BodyContent> + Copy,
+) -> Vec<(usize, usize, usize)> {
+    barriers
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &barrier)| {
+            trailing_paragraphs(&aligned[..barrier], one_sided)
+                .map(|(first, last)| (first, last, index))
+        })
+        .collect()
+}
+
 /// The position in `output` of the owner whose paragraph mark
 /// [`mark_previous_paragraph`] marks for a final `kind` change.
 pub(super) fn previous_mark_position(

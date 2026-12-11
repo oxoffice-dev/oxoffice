@@ -725,7 +725,7 @@ fn body_bookmarks(xml: &[u8]) -> Result<Vec<BodyBookmark>> {
 
 /// A raw bookmark start or end the paragraph model keeps verbatim: whether
 /// it starts, its id and its name.
-fn raw_bookmark(raw: &[u8]) -> Option<(bool, Option<i32>, Option<String>)> {
+pub(super) fn raw_bookmark(raw: &[u8]) -> Option<(bool, Option<i32>, Option<String>)> {
     let mut reader = Reader::from_reader(raw);
     let (Ok(Event::Start(element)) | Ok(Event::Empty(element))) = reader.read_event() else {
         return None;

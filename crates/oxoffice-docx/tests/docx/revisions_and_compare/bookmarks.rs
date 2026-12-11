@@ -373,3 +373,154 @@ fn a_point_bookmark_both_versions_hold_after_text_in_a_replaced_paragraph_is_ref
         .expect_err("the point cannot be kept after the text");
     assert!(error.to_string().contains("over the same text"), "{error}");
 }
+
+// ---- A bookmark start between body paragraphs ----
+//
+// Google Docs starts the `_Toc` bookmark of each heading before the heading
+// paragraph, as a child of the body, and ends it inside the heading.
+
+/// A heading whose bookmark starts before it, among the body's children.
+fn body_marked_heading(text: &str, id: u32) -> String {
+    format!(
+        r#"<w:bookmarkStart w:id="{id}" w:name="_Toc{id}"/><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="{id}"/></w:p>"#
+    )
+}
+
+/// Two sections whose headings start their bookmark before them, with
+/// `section_a` in place of the first one's and `before_b` before the
+/// second one's bookmark start.
+fn sections(section_a: &str, before_b: &str) -> String {
+    format!(
+        "{}{section_a}{before_b}{}{}",
+        plain_paragraph("First paragraph."),
+        body_marked_heading("Section B", 2),
+        plain_paragraph("Text of section B.")
+    )
+}
+
+fn section_a() -> String {
+    format!(
+        "{}{}",
+        body_marked_heading("Section A", 1),
+        plain_paragraph("Text of section A.")
+    )
+}
+
+/// The names of the bookmarks a main story starts, in order.
+fn started_bookmarks(doc: &mut Document) -> Vec<String> {
+    main_part_xml(doc)
+        .split("<w:bookmarkStart ")
+        .skip(1)
+        .map(|tag| {
+            let name = &tag[tag.find(r#"w:name=""#).unwrap() + 8..];
+            name[..name.find('"').unwrap()].to_owned()
+        })
+        .collect()
+}
+
+/// Compare the bodies `original` and `edited`, check that accepting the
+/// redline gives the edited text and bookmarks back and rejecting it the
+/// original's, and return the redline's main story.
+fn compare_both_ways(original: &str, edited: &str) -> String {
+    let original = || doc_with_body(original);
+    let mut edited = doc_with_body(edited);
+    let mut doc = original();
+    doc.compare(&edited, AUTHOR, DATE)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let mut copy = accepted(&mut doc);
+    assert_eq!(texts(&copy), texts(&edited));
+    assert_eq!(started_bookmarks(&mut copy), started_bookmarks(&mut edited));
+    let mut copy = rejected(&mut doc);
+    assert_eq!(texts(&copy), texts(&original()));
+    assert_eq!(
+        started_bookmarks(&mut copy),
+        started_bookmarks(&mut original())
+    );
+    main_part_xml(&mut doc)
+}
+
+fn plain_paragraphs(prefix: &str, count: usize) -> String {
+    (1..=count)
+        .map(|n| plain_paragraph(&format!("{prefix} {n}.")))
+        .collect()
+}
+
+#[test]
+fn paragraphs_inserted_or_deleted_before_a_body_level_bookmark_start_are_tracked() {
+    // The paragraphs before the start carry their changes as those that end
+    // the body do: the paragraph before them marks its mark, and the last
+    // one keeps its own.
+    for count in 1..=3 {
+        let added = plain_paragraphs("Added", count);
+        compare_both_ways(&sections(&section_a(), ""), &sections(&section_a(), &added));
+        compare_both_ways(&sections(&section_a(), &added), &sections(&section_a(), ""));
+    }
+    // One paragraph on each side of the start, the second one in the
+    // bookmark.
+    let split = sections(&section_a(), &plain_paragraph("Added 1.")).replace(
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Section B"#,
+        &format!(
+            r#"{}<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Section B"#,
+            plain_paragraph("Added 2.")
+        ),
+    );
+    compare_both_ways(&sections(&section_a(), ""), &split);
+}
+
+#[test]
+fn a_section_deleted_or_inserted_with_its_body_level_bookmark_start_is_tracked() {
+    // The start goes into the heading, in a revision of its own, and goes
+    // with it.
+    let xml = compare_both_ways(&sections(&section_a(), ""), &sections("", ""));
+    let heading = &xml[xml.find(r#"w:name="_Toc1""#).unwrap()..];
+    assert!(
+        xml[..xml.find(r#"w:name="_Toc1""#).unwrap()]
+            .ends_with(r#"w16du:dateUtc="2026-11-21T09:00:00Z"><w:bookmarkStart w:id="1" "#)
+            && heading.find("Section A") < heading.find("</w:p>"),
+        "{xml}"
+    );
+    compare_both_ways(&sections("", ""), &sections(&section_a(), ""));
+    // A heading alone, which keeps its mark for the paragraph before it.
+    let heading = body_marked_heading("Section A", 1);
+    compare_both_ways(&sections(&heading, ""), &sections("", ""));
+    compare_both_ways(&sections("", ""), &sections(&heading, ""));
+    // A bookmark that ends between paragraphs too, after the section text.
+    let spanning = section_a()
+        .replace(r#"<w:bookmarkEnd w:id="1"/>"#, "")
+        .replace(
+            "Text of section A.</w:t></w:r></w:p>",
+            r#"Text of section A.</w:t></w:r></w:p><w:bookmarkEnd w:id="1"/>"#,
+        );
+    compare_both_ways(&sections(&spanning, ""), &sections("", ""));
+    compare_both_ways(&sections("", ""), &sections(&spanning, ""));
+}
+
+#[test]
+fn edits_beside_a_bookmark_start_between_paragraphs_of_a_block_control_are_tracked() {
+    let control = |inner: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:tag w:val="t"/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt>{}"#,
+            sections(inner, ""),
+            plain_paragraph("After.")
+        )
+    };
+    compare_both_ways(&control(&section_a()), &control(""));
+    compare_both_ways(&control(""), &control(&section_a()));
+    let added = format!("{}{}", section_a(), plain_paragraphs("Added", 2));
+    compare_both_ways(&control(&section_a()), &control(&added));
+}
+
+#[test]
+fn a_body_level_bookmark_start_with_no_paragraph_to_hold_it_is_refused() {
+    // Its table goes, and no tracked change records the start itself.
+    let table = r#"<w:bookmarkStart w:id="1" w:name="_Toc1"/><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p></w:tc></w:tr></w:tbl>"#;
+    let error = doc_with_body(&sections(table, ""))
+        .compare(&doc_with_body(&sections("", "")), AUTHOR, DATE)
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot delete the bookmark start at body/raw[1]"),
+        "{error}"
+    );
+}
