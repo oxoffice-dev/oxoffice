@@ -265,7 +265,7 @@ pub enum RevisionAction {
 }
 
 pub struct RevisionSelector<'a> {
-    pub id: Option<i32>,
+    pub id: Option<i64>,
     pub author: Option<&'a str>,
     pub start_date: Option<&'a str>,
     pub end_date: Option<&'a str>,
@@ -2080,6 +2080,7 @@ fn comparison_options_json(options: &ComparisonOptions) -> Value {
         "ignore_whitespace": options.ignore_whitespace,
         "ignore_fields": options.ignore_fields,
         "ignore_comments": options.ignore_comments,
+        "accept_existing": options.accept_existing,
         "ignored_stories": stories,
     })
 }

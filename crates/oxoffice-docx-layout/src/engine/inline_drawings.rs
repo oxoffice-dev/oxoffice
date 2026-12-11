@@ -22,11 +22,19 @@ pub(super) fn push_inline_drawing(
     let height = inline.extent_cy.to_pt();
     // A picture also carries a `pic:spPr`, so a parsed shape alone does not
     // make a text box: an embed id makes a picture, and that wins.
-    let shape = inline
-        .shape
-        .as_ref()
-        .filter(|_| inline.embed_id.is_empty() && inline.chart_rel_id.is_none());
-    let item = if let Some(relationship_id) = inline.chart_rel_id.as_deref() {
+    let shape = inline.shape.as_ref().filter(|_| {
+        inline.embed_id.is_empty() && inline.chart_rel_id.is_none() && inline.vml.is_none()
+    });
+    let item = if let Some(vml) = inline.vml.as_deref() {
+        InlineItem::Group {
+            width,
+            height,
+            // Like a picture, it stands on the baseline.
+            baseline: Some(height),
+            math: false,
+            group: super::vml_shapes::vml_group(vml, media, diagnostics),
+        }
+    } else if let Some(relationship_id) = inline.chart_rel_id.as_deref() {
         InlineItem::Group {
             width,
             height,

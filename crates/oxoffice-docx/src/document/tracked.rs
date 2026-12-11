@@ -53,7 +53,7 @@ impl TrackedChanges {
 #[derive(Debug, Clone)]
 pub(crate) struct Tracking {
     pub(crate) changes: TrackedChanges,
-    ids: Arc<Mutex<Vec<i32>>>,
+    ids: Arc<Mutex<Vec<i64>>>,
     /// What the replacement under way searches and writes: Word deletes each
     /// whole match and inserts the whole replacement (Word check W12).
     pub(crate) pattern: Option<Arc<ReplacePattern>>,
@@ -65,7 +65,7 @@ pub(crate) struct Tracking {
 
 impl Tracking {
     /// The ids of the revisions the session wrote so far.
-    pub(crate) fn held_ids(&self) -> Vec<i32> {
+    pub(crate) fn held_ids(&self) -> Vec<i64> {
         self.ids.lock().expect("tracking ids").clone()
     }
 }
@@ -1263,7 +1263,7 @@ impl Document {
             format!(r#" w:date="{}""#, quick_xml::escape::escape(date))
         });
         let name = format!("move{}", ranges[0]);
-        let side = |written: &str, kind: &str, id: i32| -> Result<(BodyContent, BodyContent)> {
+        let side = |written: &str, kind: &str, id: i64| -> Result<(BodyContent, BodyContent)> {
             let start = format!(
                 r#"<w:{kind}RangeStart w:id="{id}" w:author="{author}"{date} w:name="{name}"/>"#
             );
@@ -1440,13 +1440,13 @@ pub(super) fn block_xml(block: &BodyContent) -> Result<String> {
 
 impl Tracking {
     /// The ids the session wrote so far.
-    pub(crate) fn ids(&self) -> Vec<i32> {
+    pub(crate) fn ids(&self) -> Vec<i64> {
         self.ids.lock().expect("tracking ids").clone()
     }
 
     /// Record ids an edit wrote, once each: a debug cross-check that makes
     /// the same edit again on a copy writes the same ones.
-    pub(crate) fn record(&self, written: &[i32]) {
+    pub(crate) fn record(&self, written: &[i64]) {
         let mut ids = self.ids.lock().expect("tracking ids");
         for id in written {
             if !ids.contains(id) {
@@ -1457,7 +1457,7 @@ impl Tracking {
 
     /// Forget ids of the session's changes a later change of the same owner
     /// replaced, holding the old value they held.
-    pub(crate) fn forget(&self, replaced: &[i32]) {
+    pub(crate) fn forget(&self, replaced: &[i64]) {
         self.ids
             .lock()
             .expect("tracking ids")
@@ -1635,7 +1635,7 @@ impl TrackedDocument<'_> {
 
     /// The ids of the revisions this session wrote, in the order it wrote
     /// them.
-    pub fn revision_ids(&self) -> Vec<i32> {
+    pub fn revision_ids(&self) -> Vec<i64> {
         self.tracking.ids()
     }
 
@@ -1883,7 +1883,7 @@ impl TrackedSession {
     /// the order the session wrote them, read from the document's parts: an
     /// edit refused after its revisions took ids, on a copy it dropped or in
     /// place before it put the paragraph back, leaves none.
-    pub fn revision_ids(&self, document: &Document) -> Result<Vec<i32>> {
+    pub fn revision_ids(&self, document: &Document) -> Result<Vec<i64>> {
         let ids = self.0.ids();
         if ids.is_empty() {
             return Ok(ids);

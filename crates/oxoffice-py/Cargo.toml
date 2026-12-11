@@ -18,6 +18,8 @@ crate-type = ["cdylib"]
 [features]
 default = []
 extension-module = ["pyo3/extension-module"]
+# Counts what the extension allocates: `oxoffice._oxoffice.allocated()`. For the scaling tests, never in a release.
+alloc-counter = []
 
 [dependencies]
 oxoffice-cli = { workspace = true, features = ["system-fonts", "bundled-fonts"] }

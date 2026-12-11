@@ -20,9 +20,10 @@ use crate::drawing::{
 use crate::numbering::namespace_bindings;
 use crate::units::Emu;
 
-const VML_NS: &str = "urn:schemas-microsoft-com:vml";
-const WORD_OFFICE_NS: &str = "urn:schemas-microsoft-com:office:word";
-const RELATIONSHIPS_NS: &str =
+pub(crate) const VML_NS: &str = "urn:schemas-microsoft-com:vml";
+pub(crate) const WORD_OFFICE_NS: &str = "urn:schemas-microsoft-com:office:word";
+const OFFICE_NS: &str = "urn:schemas-microsoft-com:office:office";
+pub(crate) const RELATIONSHIPS_NS: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /// Space Word keeps between a floating VML shape and the text around it when
@@ -31,12 +32,15 @@ const DEFAULT_SIDE_DISTANCE: Emu = Emu(114_300);
 
 /// What one `v:shape` says about its picture.
 #[derive(Default)]
-struct Shape {
-    style: String,
-    description: Option<String>,
-    relationship_id: Option<String>,
-    crop: [Option<String>; 4],
-    wrap: Option<String>,
+pub(crate) struct Shape {
+    pub(crate) style: String,
+    pub(crate) description: Option<String>,
+    pub(crate) relationship_id: Option<String>,
+    /// `o:relid`, which names an image of a Word 2000 file by another id.
+    pub(crate) relid: Option<String>,
+    /// `cropleft`, `croptop`, `cropright` and `cropbottom` of `v:imagedata`.
+    pub(crate) crop: [Option<String>; 4],
+    pub(crate) wrap: Option<String>,
 }
 
 /// The picture `raw`, a `w:pict` or a `w:object`, holds, as a drawing layout
@@ -93,14 +97,10 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                         shape.relationship_id = shape.relationship_id.take().or_else(|| {
                             namespaced_attribute(&reader, element, RELATIONSHIPS_NS, b"id")
                         });
-                        for (slot, name) in shape.crop.iter_mut().zip([
-                            b"cropleft".as_slice(),
-                            b"croptop",
-                            b"cropright",
-                            b"cropbottom",
-                        ]) {
-                            *slot = unqualified_attribute(&reader, element, name);
-                        }
+                        shape.crop = crop_attributes(&reader, element);
+                        shape.relid = shape.relid.take().or_else(|| {
+                            namespaced_attribute(&reader, element, OFFICE_NS, b"relid")
+                        });
                     } else if word_office && local == b"wrap" {
                         shape.wrap = unqualified_attribute(&reader, element, b"type");
                     }
@@ -117,8 +117,8 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                     if shape.is_some() && depth == shape_depth {
                         // The end of a shape: the picture, or on to the next.
                         let done = shape.take()?;
-                        if done.relationship_id.is_some() {
-                            return picture_drawing(done);
+                        if done.relationship_id.is_some() || done.relid.is_some() {
+                            return picture_or_note(done);
                         }
                     }
                 }
@@ -130,9 +130,46 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
     }
 }
 
+/// The drawing of a picture shape, or, when the shape holds a picture the
+/// render cannot place, a drawing of nothing that says so, for the layout's
+/// left-out notes.
+fn picture_or_note(shape: Shape) -> Option<CT_Drawing> {
+    let hidden = |style: &str| {
+        style_value(style, "visibility").is_some_and(|value| value == "hidden")
+            || style_value(style, "display").is_some_and(|value| value == "none")
+    };
+    if hidden(&shape.style) {
+        return None;
+    }
+    let reason = match shape.relationship_id.as_deref() {
+        None => "names its image by o:relid, which the render does not read",
+        Some(_)
+            if ["width", "height"].iter().any(|name| {
+                style_length(&shape.style, name).is_none_or(|length| length <= 0.0)
+            }) =>
+        {
+            "its style gives no width and height in pt, in, cm, mm, pc or px"
+        }
+        Some(_) => return picture_drawing(shape),
+    };
+    let subject = match shape.relationship_id.as_deref() {
+        Some(id) => format!("VML picture ({id})"),
+        None => "VML picture".to_owned(),
+    };
+    let mut inline = CT_Inline::new("", 0, 0);
+    inline.vml = Some(Box::new(crate::vml_shapes::VmlShapes {
+        items: Vec::new(),
+        left_out: Some((subject, reason.to_owned())),
+    }));
+    Some(CT_Drawing {
+        inline: Some(inline),
+        anchor: None,
+    })
+}
+
 /// The drawing a shape stands for: its extent and, for an absolutely
 /// positioned shape, its anchor, all from the CSS style string.
-fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
+pub(crate) fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     let relationship_id = shape.relationship_id?;
     let style = shape.style.as_str();
     // A hidden shape is in the file and not on the page.
@@ -234,11 +271,25 @@ fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
     })
 }
 
+/// The four crop attributes of a `v:imagedata`, left, top, right, bottom.
+pub(crate) fn crop_attributes(
+    reader: &NsReader<&[u8]>,
+    element: &BytesStart<'_>,
+) -> [Option<String>; 4] {
+    [
+        b"cropleft".as_slice(),
+        b"croptop",
+        b"cropright",
+        b"cropbottom",
+    ]
+    .map(|name| unqualified_attribute(reader, element, name))
+}
+
 /// The crop of `v:imagedata`, each side a fraction of the picture: `3277f`
 /// in 65536ths, `5%`, or a plain fraction. A negative side extends the
 /// picture, as Word's `cropbottom="-16693f"` does. `None` when nothing is
 /// cropped.
-fn crop_rectangle(crop: &[Option<String>; 4]) -> Option<SourceRect> {
+pub(crate) fn crop_rectangle(crop: &[Option<String>; 4]) -> Option<SourceRect> {
     let side = |value: &Option<String>| -> i32 {
         let Some(value) = value.as_deref().map(str::trim) else {
             return 0;
@@ -265,7 +316,7 @@ fn crop_rectangle(crop: &[Option<String>; 4]) -> Option<SourceRect> {
 
 /// The value of one property of a CSS style string, matched without regard
 /// to case.
-fn style_value(style: &str, name: &str) -> Option<String> {
+pub(crate) fn style_value(style: &str, name: &str) -> Option<String> {
     style.split(';').find_map(|declaration| {
         let (key, value) = declaration.split_once(':')?;
         key.trim()
@@ -276,7 +327,7 @@ fn style_value(style: &str, name: &str) -> Option<String> {
 
 /// A length property in points. `pt`, `in`, `cm`, `mm`, `pc` and `px` (96 to
 /// the inch); a number without a unit is in points.
-fn style_length(style: &str, name: &str) -> Option<f64> {
+pub(crate) fn style_length(style: &str, name: &str) -> Option<f64> {
     let value = style_value(style, name)?;
     let split = value
         .find(|character: char| {
@@ -300,16 +351,16 @@ fn style_length(style: &str, name: &str) -> Option<f64> {
 /// Whether the shape is a watermark by its id (`WordPictureWatermark…`,
 /// `PowerPlusWaterMarkObject…`): a header draws those itself, centred on the
 /// page, so a run must not draw them again.
-fn is_watermark(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> bool {
+pub(crate) fn is_watermark(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> bool {
     unqualified_attribute(reader, element, b"id")
         .is_some_and(|id| id.to_ascii_lowercase().contains("watermark"))
 }
 
-fn namespace_is(namespace: &ResolveResult<'_>, expected: &str) -> bool {
+pub(crate) fn namespace_is(namespace: &ResolveResult<'_>, expected: &str) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(uri)) if *uri == expected.as_bytes())
 }
 
-fn unqualified_attribute(
+pub(crate) fn unqualified_attribute(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     expected: &[u8],
@@ -327,7 +378,7 @@ fn unqualified_attribute(
     })
 }
 
-fn namespaced_attribute(
+pub(crate) fn namespaced_attribute(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     expected_namespace: &str,

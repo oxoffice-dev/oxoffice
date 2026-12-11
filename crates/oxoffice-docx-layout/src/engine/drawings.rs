@@ -163,7 +163,8 @@ pub(crate) fn paragraph_inline_boxes(
             let Some(inline) = drawing.inline.as_ref() else {
                 continue;
             };
-            if !inline.embed_id.is_empty() || inline.chart_rel_id.is_some() {
+            if !inline.embed_id.is_empty() || inline.chart_rel_id.is_some() || inline.vml.is_some()
+            {
                 continue;
             }
             if let Some(shape) = inline.shape.as_ref() {
@@ -220,7 +221,9 @@ pub(crate) fn paragraph_anchors(para: &CT_P, view: RevisionView) -> Vec<Paragrap
             // A picture also carries a pic:spPr, so a parsed shape alone does
             // not mean this is a shape. An embed id is what makes it a
             // picture, and that takes precedence.
-            let picture_or_chart = !anchor.embed_id.is_empty() || anchor.chart_rel_id.is_some();
+            let picture_or_chart = !anchor.embed_id.is_empty()
+                || anchor.chart_rel_id.is_some()
+                || anchor.vml.is_some();
             let shape = if picture_or_chart {
                 None
             } else {
@@ -269,7 +272,12 @@ pub(super) fn collect_anchored_drawings(
         .enumerate()
     {
         let mut content_paint = WordAnchorPaint::Image;
-        let content = if let Some(relationship_id) = anchor.chart_rel_id.as_deref() {
+        let content = if let Some(vml) = anchor.vml.as_deref() {
+            content_paint = WordAnchorPaint::Group {
+                policies: Default::default(),
+            };
+            block::AnchoredContent::Group(super::vml_shapes::vml_group(vml, media, diagnostics))
+        } else if let Some(relationship_id) = anchor.chart_rel_id.as_deref() {
             content_paint = WordAnchorPaint::Group {
                 policies: Default::default(),
             };

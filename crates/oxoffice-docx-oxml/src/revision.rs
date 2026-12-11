@@ -364,7 +364,7 @@ pub enum RevisionContent {
 #[allow(non_camel_case_types)]
 pub struct CT_Revision {
     kind: RevisionKind,
-    id: i32,
+    id: i64,
     author: String,
     timestamp: Option<String>,
     raw_xml: Vec<u8>,
@@ -529,7 +529,7 @@ impl PartialEq for CT_Revision {
 /// The actual root decoder, shared by construction and contextual source actions.
 pub(crate) struct RevisionHeader {
     pub(crate) kind: RevisionKind,
-    id: i32,
+    id: i64,
     author: String,
     timestamp: Option<String>,
 }
@@ -543,7 +543,11 @@ impl RevisionHeader {
         let kind = revision_kind(start.name().as_ref(), prefixes).ok_or_else(|| {
             crate::OxmlError::InvalidValue("unsupported revision element".to_owned())
         })?;
-        let id = required_word_attribute(start, b"id", prefixes)?.parse()?;
+        let id = crate::shared::whole_number(
+            start,
+            "w:id",
+            &required_word_attribute(start, b"id", prefixes)?,
+        )?;
         let author = optional_word_attribute(start, b"author", prefixes)?;
         let author = match (author, require_author) {
             (Some(author), _) => author,
@@ -613,6 +617,11 @@ impl CT_Revision {
                     *output = staged;
                 }
                 Ok(Some(revision))
+            }
+            // A revision id that is no whole number is refused with its
+            // element and value: reading it as raw XML would lose its text.
+            Err(crate::OxmlError::InvalidValue(message)) if message.contains(" w:id=\"") => {
+                Err(crate::OxmlError::InvalidValue(message))
             }
             Err(_) => Ok(None),
         }
@@ -779,7 +788,7 @@ impl CT_Revision {
         self.kind
     }
 
-    pub fn id(&self) -> i32 {
+    pub fn id(&self) -> i64 {
         self.id
     }
 

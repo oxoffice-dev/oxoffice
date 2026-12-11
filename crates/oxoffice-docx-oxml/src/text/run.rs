@@ -297,9 +297,10 @@ impl RunChildPlan {
                     .unwrap_or_default(),
             )),
             A::FootnoteReference | A::EndnoteReference => {
-                let id = optional_word_attribute(start, b"id", prefixes)
-                    .and_then(|value| value.parse::<i32>().ok())
-                    .unwrap_or(0);
+                let id = match optional_word_attribute(start, b"id", prefixes) {
+                    Some(value) => crate::shared::whole_number::<i32>(start, "w:id", &value)?,
+                    None => 0,
+                };
                 let custom_mark = optional_word_attribute(start, b"customMarkFollows", prefixes)
                     .filter(|value| crate::shared::ST_OnOff::parse(value) == Some(true))
                     .map(|_| String::new());
@@ -1626,7 +1627,11 @@ impl CT_R {
                         // as an `mc:AlternateContent` drawing is.
                         let vml_picture = (!legacy_horizontal_rule
                             && (is_word_pict || is_word_object))
-                            .then(|| crate::vml_picture::parse_vml_picture(&raw, &prefixes))
+                            .then(|| {
+                                crate::vml_picture::parse_vml_picture(&raw, &prefixes).or_else(
+                                    || crate::vml_shapes::parse_vml_shapes(&raw, &prefixes),
+                                )
+                            })
                             .flatten();
                         let has_vml_picture = vml_picture.is_some();
                         alt_drawings.extend(vml_picture);

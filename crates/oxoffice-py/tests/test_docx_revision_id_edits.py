@@ -14,7 +14,7 @@ from test_docx_block_handles import STALE, outcome
 def saved(tmp_path_factory):
     """A body with paragraphs "tracked k" holding a tracked insertion of id 901 + k, a table, a header and a comment
     on the fifth paragraph."""
-    path = edit_cost_docx(tmp_path_factory.mktemp("revisions") / "plain.docx", 12)
+    path = edit_cost_docx(tmp_path_factory.mktemp("revisions") / "plain.docx", 12, probes=2)
     doc = oxdocx.Document.open(path)
     doc.add_comment_on_text(doc.paragraphs[5].runs[0].text, author="Reviewer", text="a remark")
     out = path.with_name("saved.docx")

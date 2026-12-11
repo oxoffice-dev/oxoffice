@@ -100,12 +100,12 @@ pub(super) fn reconcile_comment_ids(original: &Document, edited: &mut Document) 
                 IdAllocator::new(
                     left.iter()
                         .chain(&right)
-                        .map(|comment| comment.id)
-                        .chain(taken.iter().copied())
+                        .map(|comment| i64::from(comment.id))
+                        .chain(taken.iter().map(|&id| i64::from(id)))
                         .collect(),
                 )
             });
-            allocator.allocate()?
+            allocator.allocate_i32()?
         } else {
             comment.id
         };

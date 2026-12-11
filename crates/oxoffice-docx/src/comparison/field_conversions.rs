@@ -14,14 +14,14 @@ pub(super) fn validate_field_conversion_role(
     witnesses: &[FieldConversionWitness],
     whole: &[WholeFieldWitness],
     role: usize,
-    new_ids: &HashSet<i32>,
+    new_ids: &HashSet<i64>,
     restorations: &HyperlinkRestorations,
 ) -> Result<()> {
     /// One input's side of a conversion: the field's occurrence there, and
     /// the id and payload of the one wrapper that publishes it.
     struct Side<'w> {
         source: &'w FieldSourceOccurrence,
-        revision_id: i32,
+        revision_id: i64,
         generated_span: &'w str,
         input_complex: bool,
     }
@@ -592,10 +592,10 @@ fn map_nested_conversion_metadata(
 fn transported_publication(
     candidate: &Document,
     part: &str,
-    revision_id: i32,
+    revision_id: i64,
     generated_span: &str,
     role: usize,
-    new_ids: &HashSet<i32>,
+    new_ids: &HashSet<i64>,
     restorations: &HyperlinkRestorations,
 ) -> Result<(Vec<u8>, Vec<Range<usize>>)> {
     let roots = publication_roots(candidate, part, revision_id, generated_span, role)?;
@@ -662,7 +662,7 @@ fn publication_part<'d>(candidate: &'d Document, part: &str) -> Result<&'d [u8]>
 fn publication_roots(
     candidate: &Document,
     part: &str,
-    revision_id: i32,
+    revision_id: i64,
     generated_span: &str,
     role: usize,
 ) -> Result<Vec<Range<usize>>> {
@@ -748,7 +748,7 @@ pub(super) fn restore_whole_hyperlinks(
     resolved: &mut Document,
     witnesses: &[WholeHyperlinkWitness],
     role: usize,
-    new_ids: &HashSet<i32>,
+    new_ids: &HashSet<i64>,
 ) -> Result<HyperlinkRestorations> {
     let witnesses = witnesses
         .iter()

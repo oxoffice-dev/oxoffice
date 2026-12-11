@@ -28,9 +28,12 @@ def debug_build():
     return native._debug_build
 
 
+BODY = 20  # body paragraphs of the shared document: a table follows the tenth and the twentieth, an empty paragraph ends the section
+
+
 @pytest.fixture(scope="module")
 def body(tmp_path_factory):
-    path = edit_cost_docx(tmp_path_factory.mktemp("in-place") / "body.docx", 25, probes=1, picture_side=40)
+    path = edit_cost_docx(tmp_path_factory.mktemp("in-place") / "body.docx", BODY, probes=1, picture_side=8)
     return path.read_bytes()
 
 
@@ -182,7 +185,7 @@ def staged_targets(doc):
     commented = next(paragraph for paragraph in doc.paragraphs if paragraph.text == "commented 0")
     noted = doc.paragraphs[REMOVED + 2]
     doc.add_footnote(noted, "a note")
-    return {"comment": commented, "note": noted, "section": doc.paragraphs[25]}
+    return {"comment": commented, "note": noted, "section": doc.paragraphs[BODY]}
 
 
 @pytest.mark.parametrize("target", ["comment", "note", "section"])

@@ -69,6 +69,56 @@ fn one_revision_is_accepted_or_rejected_by_its_id() {
     assert_eq!(doc.text(), "AlphaCharlie\n");
 }
 
+/// Revision ids wider than 32 bits, as a producer writing a millisecond clock
+/// puts them: the file opens, reads, resolves and saves.
+const WIDE_ID: i64 = 1_778_776_725_727;
+
+/// Every revision element that carries an id, each with a wide one.
+fn wide_id_body() -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">end of the </w:t></w:r>"#,
+            r#"<w:ins w:id="{a}" w:author="Ada" w:date="2026-01-01T00:00:00Z"><w:r><w:t>month</w:t></w:r></w:ins>"#,
+            r#"<w:del w:id="{b}" w:author="Ben" w:date="2026-01-02T00:00:00Z"><w:r><w:delText> gone</w:delText></w:r></w:del>"#,
+            r#"<w:r><w:t>.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:rPr><w:b/><w:rPrChange w:id="{c}" w:author="Cy"><w:rPr/></w:rPrChange></w:rPr><w:t>bolded</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:jc w:val="center"/><w:pPrChange w:id="{d}" w:author="Dee"><w:pPr/></w:pPrChange></w:pPr><w:r><w:t>centred</w:t></w:r></w:p>"#,
+        ),
+        a = WIDE_ID,
+        b = WIDE_ID + 1,
+        c = WIDE_ID + 2,
+        d = WIDE_ID + 3,
+    )
+}
+
+#[test]
+fn a_revision_id_wider_than_32_bits_is_read_listed_resolved_and_saved() {
+    let mut doc = doc_with_body(&wide_id_body());
+    let doc = reopen(&mut doc);
+    assert_eq!(doc.paragraph(0).unwrap().text(), "end of the month.");
+    let listed: Vec<i64> = doc.revisions().iter().map(|r| r.id()).collect();
+    assert_eq!(listed, [WIDE_ID, WIDE_ID + 1, WIDE_ID + 2, WIDE_ID + 3]);
+
+    let mut accepted = doc_with_body(&wide_id_body());
+    assert_eq!(accepted.accept_revision_id(WIDE_ID + 1).unwrap(), 1);
+    assert_eq!(reopen(&mut accepted).revisions().len(), 3);
+    let mut rejected = doc_with_body(&wide_id_body());
+    rejected.reject_revision_id(WIDE_ID).unwrap();
+    assert_eq!(
+        reopen(&mut rejected).paragraph(0).unwrap().text(),
+        "end of the ."
+    );
+
+    let mut saved = doc_with_body(&wide_id_body());
+    let xml = main_xml(&mut saved);
+    for id in listed {
+        assert!(
+            xml.contains(&format!(r#"w:id="{id}""#)),
+            "{id} kept verbatim"
+        );
+    }
+}
+
 /// A run made bold, a paragraph centred, a table given a width and a
 /// section given a page size, each from no properties: Word writes the empty
 /// prior value (`<w:rPr/>`), LibreOffice writes none (`EMPTY` is `></w:...>`
@@ -104,7 +154,7 @@ fn changes_from_no_properties(word: bool, form: &str) -> String {
 #[test]
 fn a_property_change_with_no_prior_value_resolves_as_one_from_no_properties() {
     for form in ["></w:...>", "/>"] {
-        let resolved = |word: bool, accept: bool, id: Option<i32>| {
+        let resolved = |word: bool, accept: bool, id: Option<i64>| {
             let mut doc = doc_with_body(&changes_from_no_properties(word, form));
             let count = match (accept, id) {
                 (true, None) => doc.accept_all(),

@@ -3429,6 +3429,7 @@ fn a_cropped_picture_is_drawn_larger_than_its_box_whichever_way_the_crop_is_writ
     let inline = "width:100pt;height:50pt";
     let floating = "position:absolute;margin-left:100pt;margin-top:200pt;width:100pt;height:50pt;\
                     mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    const PAGE: &str = "mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
     let (whole, cut) = ([72, 670, 100, 50], [39, 670, 133, 100]);
     let rows = [
         ("DrawingML inline", drawing(r#"l="25000" t="50000""#), cut),
@@ -3456,6 +3457,13 @@ fn a_cropped_picture_is_drawn_larger_than_its_box_whichever_way_the_crop_is_writ
             "VML negative side",
             vml_crop(inline, r#"cropbottom="-32768f""#),
             [72, 687, 100, 33],
+        ),
+        (
+            "VML in a group",
+            paragraph_with(&format!(
+                r##"<w:pict><v:group style="position:absolute;margin-left:100pt;margin-top:200pt;width:200pt;height:100pt;{PAGE}" coordsize="200,100"><v:shape id="_x0000_s1" type="#_x0000_t75" style="position:absolute;left:20;top:10;width:100;height:50"><v:imagedata r:id="{{rid}}" cropleft="0.25" croptop="0.5"/></v:shape></v:group></w:pict>"##
+            )),
+            [87, 532, 133, 100],
         ),
         ("a DrawingML crop of nothing", drawing(r#"l="0""#), whole),
         (
@@ -3507,8 +3515,12 @@ fn a_cropped_picture_is_clipped_to_its_box_whichever_way_the_crop_is_written() {
             .unwrap();
         reopen(&mut doc)
     };
+    let in_a_group = doc_with_picture_body(&paragraph_with(
+        r##"<w:pict><v:group style="position:absolute;margin-left:100pt;margin-top:200pt;width:200pt;height:100pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page" coordsize="200,100"><v:shape id="_x0000_s1" type="#_x0000_t75" style="position:absolute;left:20;top:10;width:100;height:50"><v:imagedata r:id="{rid}" cropleft="0.25" croptop="0.5"/></v:shape></v:group></w:pict>"##,
+    ));
     // (name, document, box left and top in pt)
     let crops_in_the_box = [
+        ("VML in a group", in_a_group, (120, 210)),
         (
             "DrawingML inline",
             doc_with_picture_body(&drawing(r#"l="25000" t="50000""#)),
@@ -3577,4 +3589,310 @@ fn pixels(doc: &Document) -> impl Fn(i64, i64) -> u8 + use<> {
     let page = oxoffice_pdf::render_page_to_png(&layout.layout, 0, 72.0).unwrap();
     let pixels = oxoffice_render_test::fingerprint::Pixels::decode(&page);
     move |x, y| pixels.rgba[((y as u32 * pixels.width + x as u32) * 4) as usize]
+}
+
+/// What a page draws that is not text: the kind, the box on the page in points
+/// from its top-left corner, the fill as `RRGGBB` and opacity, and the
+/// outline's weight.
+type Painted = (&'static str, [i64; 4], Option<String>, Option<f64>);
+
+fn painted(doc: &Document) -> Vec<Painted> {
+    use oxoffice_layout::{Paint, PositionedElement};
+    let result = doc.layout().unwrap();
+    let mut out = Vec::new();
+    oxoffice_layout::walk(
+        &result.layout.pages[0].elements,
+        &mut |element, transform| {
+            let round = |rect: oxoffice_layout::Rect| {
+                let rect = transform.transform_rect_bbox(rect);
+                [rect.x, rect.y, rect.width, rect.height].map(|value| value.round() as i64)
+            };
+            match element {
+                PositionedElement::Path(path) => {
+                    let fill = path.fill.as_ref().and_then(|paint| match paint {
+                        Paint::Solid(color) => Some(format!(
+                            "{:02X}{:02X}{:02X}@{:.1}",
+                            (color.r * 255.0).round() as u8,
+                            (color.g * 255.0).round() as u8,
+                            (color.b * 255.0).round() as u8,
+                            color.a
+                        )),
+                        _ => None,
+                    });
+                    let kind = if path.path.commands.iter().any(|command| {
+                        matches!(command, oxoffice_layout::PathCommand::CurveTo { .. })
+                    }) {
+                        "curve"
+                    } else {
+                        "box"
+                    };
+                    out.push((
+                        kind,
+                        round(path.path.bounds().unwrap()),
+                        fill,
+                        path.stroke.as_ref().map(|stroke| stroke.width),
+                    ));
+                }
+                PositionedElement::Image { rect, .. } => {
+                    out.push(("image", round(*rect), None, None))
+                }
+                PositionedElement::Line {
+                    start, end, width, ..
+                } => out.push((
+                    "line",
+                    round(oxoffice_layout::Rect {
+                        x: start.x.min(end.x),
+                        y: start.y.min(end.y),
+                        width: (end.x - start.x).abs(),
+                        height: (end.y - start.y).abs(),
+                    }),
+                    None,
+                    Some(*width),
+                )),
+                _ => {}
+            }
+        },
+    );
+    out
+}
+
+// A VML shape is drawn with the fill and the outline its attributes say (white
+// and black at 0.75 pt when they say nothing), turned and flipped by its
+// style; the shapes of a group are placed by the group's `coordsize` and
+// `coordorigin`, and a hidden or an unfilled and unstroked shape draws nothing.
+#[test]
+fn vml_shapes_are_drawn_with_their_fill_outline_turn_and_group_space() {
+    let page = "mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let pict = |inner: &str| paragraph_with(&format!("<w:pict>{inner}</w:pict>"));
+    let rows: Vec<(&str, String, Vec<Painted>)> = vec![
+        (
+            "a filled rectangle without outline",
+            pict(r##"<v:rect style="width:100pt;height:50pt" fillcolor="#FF0000" stroked="f"/>"##),
+            vec![("box", [72, 72, 100, 50], Some("FF0000@1.0".into()), None)],
+        ),
+        (
+            "an oval with a named fill and the default outline",
+            pict(&format!(
+                r#"<v:oval style="position:absolute;margin-left:100pt;margin-top:200pt;width:40pt;height:30pt;{page}" fillcolor="gray"/>"#
+            )),
+            vec![(
+                "curve",
+                [100, 200, 40, 30],
+                Some("808080@1.0".into()),
+                Some(0.75),
+            )],
+        ),
+        (
+            "a translucent rounded rectangle with a heavy outline",
+            pict(
+                r##"<v:roundrect style="width:60pt;height:60pt" strokecolor="#0000FF" strokeweight="2pt"><v:fill color="#00FF00" opacity="0.5"/></v:roundrect>"##,
+            ),
+            vec![(
+                "curve",
+                [72, 72, 60, 60],
+                Some("00FF00@0.5".into()),
+                Some(2.0),
+            )],
+        ),
+        (
+            "a rectangle turned by a quarter",
+            pict(
+                r##"<v:rect style="width:100pt;height:50pt;rotation:90" fillcolor="#000000" stroked="f"/>"##,
+            ),
+            // About its centre (122, 97): 50 wide and 100 high.
+            vec![("box", [97, 47, 50, 100], Some("000000@1.0".into()), None)],
+        ),
+        (
+            "a group places its shapes by its coordinate space",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:200pt;height:100pt;{page}" coordsize="2000,1000" coordorigin="0,0"><v:rect style="position:absolute;left:1000;top:500;width:500;height:250" fillcolor="#112233" stroked="f"/><v:oval style="position:absolute;left:0;top:0;width:200;height:200" fillcolor="#445566" stroked="f"/></v:group>"##
+            )),
+            vec![
+                ("box", [200, 150, 50, 25], Some("112233@1.0".into()), None),
+                ("curve", [100, 100, 20, 20], Some("445566@1.0".into()), None),
+            ],
+        ),
+        (
+            "a group with an origin away from zero",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:0pt;margin-top:0pt;width:100pt;height:100pt;{page}" coordsize="100,100" coordorigin="-10,-10"><v:rect style="position:absolute;left:0;top:0;width:10;height:10" fillcolor="#FFFFFF" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [10, 10, 10, 10], Some("FFFFFF@1.0".into()), None)],
+        ),
+        (
+            "a group turned a quarter turns its shapes about its centre",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:200pt;height:100pt;rotation:90;{page}" coordsize="2000,1000"><v:rect style="position:absolute;left:0;top:0;width:1000;height:1000" fillcolor="#010101" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [150, 50, 100, 100], Some("010101@1.0".into()), None)],
+        ),
+        (
+            "a group flipped across turns its shapes about its centre",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:200pt;height:100pt;flip:x;{page}" coordsize="2000,1000"><v:rect style="position:absolute;left:0;top:0;width:1000;height:1000" fillcolor="#020202" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [200, 100, 100, 100], Some("020202@1.0".into()), None)],
+        ),
+        (
+            "a picture in a group",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:200pt;height:100pt;{page}" coordsize="2000,1000"><v:shape id="_x0000_s1" type="#_x0000_t75" style="position:absolute;left:0;top:0;width:1000;height:500"><v:imagedata r:id="{{rid}}"/></v:shape></v:group>"##
+            )),
+            vec![("image", [100, 100, 100, 50], None, None)],
+        ),
+        (
+            "a hidden group hides its shapes",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:0pt;margin-top:0pt;width:200pt;height:100pt;{page}" coordsize="2000,1000"><v:group style="position:absolute;left:0;top:0;width:1000;height:1000;visibility:hidden" coordsize="100,100"><v:rect style="position:absolute;left:0;top:0;width:50;height:50" fillcolor="#030303" stroked="f"/></v:group><v:rect style="position:absolute;left:1000;top:0;width:100;height:100" fillcolor="#040404" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [100, 0, 10, 10], Some("040404@1.0".into()), None)],
+        ),
+        (
+            "a shape without left and top sits at the origin of its group",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:100pt;height:100pt;{page}" coordsize="100,100" coordorigin="50,50"><v:rect style="position:absolute;width:10;height:10" fillcolor="#050505" stroked="f"/></v:group>"##
+            )),
+            vec![("box", [100, 100, 10, 10], Some("050505@1.0".into()), None)],
+        ),
+        (
+            "a hidden rectangle",
+            pict(
+                r##"<v:rect style="width:100pt;height:50pt;visibility:hidden" fillcolor="#FF0000"/>"##,
+            ),
+            vec![],
+        ),
+        (
+            "a rectangle neither filled nor outlined",
+            pict(r#"<v:rect style="width:100pt;height:50pt" filled="f" stroked="f"/>"#),
+            vec![],
+        ),
+    ];
+    for (name, body, expected) in rows {
+        assert_eq!(painted(&doc_with_picture_body(&body)), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_floating_vml_picture_may_start_before_the_page_edge() {
+    let style = "position:absolute;margin-left:-20pt;margin-top:-10pt;width:100pt;height:50pt;\
+                 mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let rects = drawn(&doc_with_picture_body(&paragraph_with(&vml(style, ""))));
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert_eq!(rects[0][0], -20, "{rects:?}");
+    assert_eq!(792 - rects[0][1] - rects[0][3], -10, "{rects:?}");
+}
+
+// A line holding only objects smaller than the paragraph mark keeps the mark's
+// height, as in Word: two rules of 1.1 pt, each filling a line, are a line
+// of 13 to 14 pt apart, not 1.1 pt. A thin picture does the same.
+#[test]
+fn a_line_of_thin_objects_keeps_the_height_of_the_paragraph_mark() {
+    let rule = r##"<w:pict><v:rect style="width:468pt;height:1.1pt" filled="f"/></w:pict>"##;
+    let rules = painted(&doc_with_picture_body(&paragraph_with(&format!(
+        "{rule}</w:r><w:r>{rule}"
+    ))));
+    assert_eq!(rules.len(), 2, "{rules:?}");
+    assert!(rules[1].1[1] - rules[0].1[1] >= 12, "{rules:?}");
+
+    let picture = vml("width:468pt;height:1pt", "");
+    let pictures = drawn(&doc_with_picture_body(&paragraph_with(&format!(
+        "{picture}</w:r><w:r>{picture}"
+    ))));
+    assert_eq!(pictures.len(), 2, "{pictures:?}");
+    assert!(pictures[0][1] - pictures[1][1] >= 12, "{pictures:?}");
+}
+
+// A VML picture the render cannot place is named in the left-out notes, not
+// dropped silently; a hidden one is not left out, it is not shown.
+#[test]
+fn a_vml_picture_without_a_usable_size_or_image_id_is_named_in_the_left_out_notes() {
+    let rows = [
+        (
+            "no size",
+            "position:absolute",
+            r#"r:id="{rid}""#,
+            Some("no width and height"),
+        ),
+        (
+            "em units",
+            "width:5em;height:3em",
+            r#"r:id="{rid}""#,
+            Some("no width and height"),
+        ),
+        (
+            "percent",
+            "width:50%;height:50%",
+            r#"r:id="{rid}""#,
+            Some("no width and height"),
+        ),
+        (
+            "only o:relid",
+            "width:30pt;height:30pt",
+            r#"o:relid="rId9""#,
+            Some("o:relid"),
+        ),
+        (
+            "hidden",
+            "width:30pt;height:30pt;visibility:hidden",
+            r#"r:id="{rid}""#,
+            None,
+        ),
+        ("sized", "width:30pt;height:30pt", r#"r:id="{rid}""#, None),
+    ];
+    for (name, style, imagedata, note) in rows {
+        let picture = format!(
+            r##"<w:pict><v:shape id="_x0000_i1025" type="#_x0000_t75" style="{style}"><v:imagedata {imagedata}/></v:shape></w:pict>"##
+        );
+        let doc = doc_with_picture_body(&paragraph_with(&picture));
+        let (_, notes) = render_notes(&doc);
+        match note {
+            Some(text) => {
+                assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+                assert!(
+                    notes[0].contains("VML picture") && notes[0].contains(text),
+                    "{name}: {notes:?}"
+                );
+            }
+            None => assert!(notes.is_empty(), "{name}: {notes:?}"),
+        }
+    }
+}
+
+// A `v:line` goes from its `from` to its `to` whichever way that points, and
+// the `w:pict` it is in is written back as read after an edit elsewhere.
+#[test]
+fn a_vml_line_keeps_its_direction_and_the_pict_is_written_back_as_read() {
+    let page = "mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let group = |from: &str, to: &str| {
+        format!(
+            r##"<w:pict><v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:100pt;height:100pt;{page}" coordsize="100,100"><v:line from="{from}" to="{to}" strokecolor="#000000"/></v:group></w:pict>"##
+        )
+    };
+    let rows = [
+        ("down and right", "0,0", "100,100", [100, 100, 200, 200]),
+        ("down and left", "100,0", "0,100", [200, 100, 100, 200]),
+        ("up and left", "100,100", "0,0", [200, 200, 100, 100]),
+        ("up and right", "0,100", "100,0", [100, 200, 200, 100]),
+    ];
+    for (name, from, to, expected) in rows {
+        let doc = doc_with_picture_body(&paragraph_with(&group(from, to)));
+        let result = doc.layout().unwrap();
+        let mut lines = Vec::new();
+        oxoffice_layout::walk(
+            &result.layout.pages[0].elements,
+            &mut |element, transform| {
+                if let oxoffice_layout::PositionedElement::Line { start, end, .. } = element {
+                    let (start, end) = (transform.apply(*start), transform.apply(*end));
+                    lines.push([start.x, start.y, end.x, end.y].map(|value| value.round() as i64));
+                }
+            },
+        );
+        assert_eq!(lines, [expected], "{name}");
+    }
+
+    let pict = group("0,0", "100,100");
+    let mut doc = doc_with_picture_body(&paragraph_with(&pict));
+    doc.add_paragraph("edited elsewhere");
+    let xml = saved_part(&mut doc, "/word/document.xml");
+    assert!(xml.contains(&pict), "{xml}");
 }

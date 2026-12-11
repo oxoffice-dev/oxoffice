@@ -83,6 +83,9 @@ pub struct PageGeometry {
     /// A document setting, carried with the geometry like `mirror_margins`
     /// because every pagination pass reads the geometry.
     pub do_not_use_html_paragraph_auto_spacing: bool,
+    /// Whether the mark of a paragraph that ends in a page break moves to the
+    /// next page (see `LayoutInput::split_page_break_and_paragraph_mark`).
+    pub split_page_break_and_paragraph_mark: bool,
     /// Degrees the section's body band rotates for `w:sectPr/w:textDirection`.
     ///
     /// `None` is the horizontal section, which keeps the band and the
@@ -154,6 +157,7 @@ impl Default for PageGeometry {
             vertical_alignment: None,
             mirror_margins: false,
             do_not_use_html_paragraph_auto_spacing: false,
+            split_page_break_and_paragraph_mark: false,
             body_rotation: None,
         }
     }
