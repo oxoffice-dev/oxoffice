@@ -2536,7 +2536,7 @@ class Document:
     def open(path: _Path | _BinaryIO) -> Document:
         """Open the document at ``path``, a filesystem path or a seekable binary stream read from its start (use
         ``Document.from_bytes`` for bytes). ``PackageError`` when the file is missing or is not a valid package.
-        A Strict Open XML document is read as the Transitional one it twins, and ``save`` writes Transitional.
+        A Strict Open XML document is read as the Transitional one it twins, and a save writes Transitional.
         Static method.
         """
     @staticmethod

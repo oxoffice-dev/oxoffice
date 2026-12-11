@@ -19,7 +19,7 @@ and tell the user the rest in one line. Only what was seen in Google Slides is l
 
 ## Strict Open XML
 
-A deck saved by PowerPoint as Strict Open XML (`purl.oclc.org/ooxml` namespaces) is read as the Transitional deck it twins. The save writes
+A deck saved by PowerPoint as Strict Open XML (purl.oclc.org/ooxml namespaces) is read as the Transitional deck it twins. The save writes
 Transitional, so the file no longer says Strict (PowerPoint opens it all the same): keep the original when Strict matters.
 
 ## PowerPoint for Mac

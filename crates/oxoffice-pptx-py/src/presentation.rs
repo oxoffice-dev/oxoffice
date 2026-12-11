@@ -190,7 +190,8 @@ impl PyPresentation {
         }
     }
 
-    /// Opens the presentation at ``path`` (or from a seekable binary stream), as ``Presentation(path)`` does.
+    /// Opens the presentation at ``path`` (or from a seekable binary stream), as ``Presentation(path)`` does. A Strict
+    /// Open XML presentation is read as the Transitional one it twins, and a save writes Transitional.
     #[staticmethod]
     fn open(path: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<Self> {
         Self::new(Some(path), py)
@@ -216,7 +217,8 @@ impl PyPresentation {
             .and_then(Self::from_presentation_owned)
     }
 
-    /// Opens a presentation from the bytes of a file, as ``Presentation(BytesIO(data))`` does.
+    /// Opens a presentation from the bytes of a file, as ``Presentation(BytesIO(data))`` does. A Strict Open XML
+    /// presentation is read as the Transitional one it twins, and a save writes Transitional.
     #[staticmethod]
     fn from_bytes(bytes: &[u8], py: Python<'_>) -> PyResult<Self> {
         oxoffice_pptx::Presentation::from_bytes(bytes)
