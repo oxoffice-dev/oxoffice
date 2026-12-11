@@ -10,14 +10,22 @@ use oxoffice_opc::OpcPackage;
 /// These document bytes with the main part typed by the `xml` Default only,
 /// as a generator that writes no Override for it does.
 fn with_default_typed_main_part(bytes: Vec<u8>) -> Vec<u8> {
+    with_default_typed_main_part_as(bytes, None)
+}
+
+/// The same, the Default giving the main part `content_type` instead of its
+/// own when one is given.
+fn with_default_typed_main_part_as(bytes: Vec<u8>, content_type: Option<&str>) -> Vec<u8> {
     let mut package = OpcPackage::from_reader(Cursor::new(bytes)).expect("package opens");
     let part = package.main_document_part().expect("main part");
-    let content_type = package
+    let content_type_of_main = package
         .content_types
         .remove_override(&part)
         .expect("the new document types its main part by an Override");
     package.content_types.defaults.clear();
-    package.content_types.add_default("xml", &content_type);
+    package
+        .content_types
+        .add_default("xml", content_type.unwrap_or(&content_type_of_main));
     package.content_types.add_default(
         "rels",
         "application/vnd.openxmlformats-package.relationships+xml",
@@ -37,6 +45,17 @@ fn a_main_part_typed_by_a_default_opens_and_saves() {
     let reopened = Document::from_bytes(&doc.to_bytes().expect("saves")).expect("reopens");
     assert_eq!(texts(&reopened), ["kept", "added"]);
     doc.to_pdf_deterministic().expect("converts to PDF");
+}
+
+#[test]
+fn a_default_that_types_the_main_part_as_a_foreign_type_is_refused() {
+    for foreign in [
+        "application/xml",
+        "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+    ] {
+        let bytes = with_default_typed_main_part_as(docx_with_body("<w:p/>"), Some(foreign));
+        assert!(Document::from_bytes(&bytes).is_err(), "{foreign}");
+    }
 }
 
 #[test]

@@ -830,6 +830,7 @@ impl CT_Revision {
             // Word's Compare writes wrappers with no runs (`<w:del .../>`): the
             // reader keeps them as markers and there is no content to project.
             if revision_is_empty_element(&self.raw_xml)? {
+                self.read_context = None;
                 return Ok(None);
             }
             // This is the same successful revision reader's actual produced map.
