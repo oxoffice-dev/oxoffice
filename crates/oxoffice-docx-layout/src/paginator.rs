@@ -59,7 +59,9 @@ use anchors::{
     translate_element_tree,
 };
 pub(crate) use anchors::{inline_shape_elements, shape_text_extent};
-use borders::{render_border_edges, render_cell_borders, render_paragraph_border_edges};
+use borders::{
+    BorderReference, render_border_edges, render_cell_borders, render_paragraph_border_edges,
+};
 pub use endnotes::append_endnote_pages;
 pub(crate) use endnotes::{
     EndnoteFurniture, append_endnote_pages_at_document_end, append_endnote_pages_for_references,
