@@ -2682,3 +2682,34 @@ fn the_title_insert_toc_writes_is_found_after_a_save_and_reopen() {
         .unwrap();
     assert_eq!(doc.find_content_indices("Scope"), vec![heading]);
 }
+
+/// A paragraph of `depth` complex IF fields, each inside the one before.
+fn nested_if_fields(depth: usize) -> String {
+    let run = |inner: &str| format!("<w:r>{inner}</w:r>");
+    let begin = run(r#"<w:fldChar w:fldCharType="begin"/>"#)
+        + &run(r#"<w:instrText xml:space="preserve"> IF 1 = 1 </w:instrText>"#);
+    let close = run(r#"<w:fldChar w:fldCharType="separate"/>"#)
+        + &run("<w:t>x</w:t>")
+        + &run(r#"<w:fldChar w:fldCharType="end"/>"#);
+    format!(
+        "<w:p>{}{}{}</w:p>",
+        begin.repeat(depth),
+        run("<w:t>x</w:t>"),
+        close.repeat(depth)
+    )
+}
+
+// Each field is admitted over its whole source, nested fields included, so a
+// paragraph of fields nested n deep costs n squared at best: past the depth
+// Word itself allows (20) a document is refused, naming the limit, rather
+// than read for minutes.
+#[test]
+fn fields_nested_past_the_limit_are_refused_and_those_within_it_read() {
+    let within = doc_with_body(&nested_if_fields(32));
+    assert_eq!(texts(&within), ["x"]);
+    let error = Document::from_bytes(&crate::support::docx_with_body(&nested_if_fields(33)))
+        .err()
+        .expect("33 nested fields are refused")
+        .to_string();
+    assert!(error.contains("nested more than 32 deep"), "{error}");
+}

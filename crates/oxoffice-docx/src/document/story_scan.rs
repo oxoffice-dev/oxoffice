@@ -1164,12 +1164,30 @@ pub(super) fn structural_fingerprint(xml: &[u8]) -> Result<u64> {
     Ok(hash)
 }
 
+/// The identity of the source bytes of a field a typed parse admitted: the
+/// length and a hash, so a nested field is not kept whole once per level.
+type AdmittedFieldSources = std::collections::HashSet<(usize, u64)>;
+
+fn field_source_identity(source: &[u8]) -> (usize, u64) {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    (source.len(), hasher.finish())
+}
+
+/// Whether the typed parser admits the complex field `candidate` as written.
+///
+/// `admitted` holds the fields the parses of this paragraph already returned:
+/// a field nested in an admitted one is among them, so it is not parsed again
+/// on its own. Parsing each level alone re-admits every field it holds, which
+/// made a paragraph of fields nested `n` deep cost `n` cubed.
 fn typed_complex_field_candidate_is_admitted(
     xml: &[u8],
     paragraph: &Range<usize>,
     candidate: &StoryItemSpan,
     inherited_scope: &BTreeMap<String, String>,
     inherited_word_prefixes: &[String],
+    admitted: &mut AdmittedFieldSources,
 ) -> Result<bool> {
     let paragraph_xml = &xml[paragraph.clone()];
     let mut reader = oxoffice_core::xml_reader::Reader::from_reader(paragraph_xml);
@@ -1285,9 +1303,14 @@ fn typed_complex_field_candidate_is_admitted(
     fragment.extend_from_slice(b"</");
     fragment.extend_from_slice(&paragraph_name);
     fragment.push(b'>');
+    let identity = field_source_identity(&isolated);
+    if admitted.contains(&identity) {
+        return Ok(true);
+    }
     let Ok(sources) = CT_P::story_complex_field_sources(&fragment, inherited_word_prefixes) else {
         return Ok(false);
     };
+    admitted.extend(sources.iter().map(|source| field_source_identity(source)));
     Ok(sources.iter().any(|source| source == &isolated))
 }
 
@@ -1793,7 +1816,9 @@ pub(super) fn scan_story_items(
             candidates.iter().map(|&index| items[index].scan.start),
         )?;
         let mut held = Vec::new();
+        let mut admitted_sources = AdmittedFieldSources::new();
         for (paragraph, word_prefixes) in &paragraphs {
+            admitted_sources.clear();
             let first =
                 candidates.partition_point(|&index| items[index].scan.start < paragraph.start);
             held.clear();
@@ -1804,8 +1829,13 @@ pub(super) fn scan_story_items(
                     .take_while(|&index| items[index].scan.start <= paragraph.end)
                     .filter(|&index| items[index].scan.end <= paragraph.end),
             );
-            // In document order of the items, as they were always read.
-            held.sort_unstable();
+            // Outermost first (the order of the results does not matter, the
+            // map is keyed by position): a field nested in an admitted one is
+            // then known from the parse of the one around it.
+            held.sort_unstable_by_key(|&index| {
+                let full = &items[index].full;
+                (full.start, std::cmp::Reverse(full.end), index)
+            });
             for &index in &held {
                 let candidate = &items[index];
                 let scope = scopes.get(&candidate.scan.start).ok_or_else(|| {
@@ -1817,6 +1847,7 @@ pub(super) fn scan_story_items(
                     candidate,
                     scope,
                     word_prefixes,
+                    &mut admitted_sources,
                 )?;
                 typed_complex_admission.insert(candidate.full.start, admitted);
             }
