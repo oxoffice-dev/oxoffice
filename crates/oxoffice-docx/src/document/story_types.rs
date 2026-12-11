@@ -504,6 +504,7 @@ impl<'a> StoryItemRef<'a> {
             return Ok(Cow::Owned(complex_story_field_xml(
                 source.xml.as_ref(),
                 &item,
+                None,
             )?));
         }
         match source.xml {

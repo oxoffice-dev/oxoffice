@@ -1,12 +1,12 @@
 {
   "file": "authored/report.docx",
-  "reason": "outline entries open the page a heading moved to; endnotes follow a table that ends the thesis",
+  "reason": "paragraph spacing: contextual spacing, html auto spacing, first page top (#965)",
   "resources": "012d2710a5c66402d5457bce0d6d47f99b58d924a597e895504e1f3f79032115",
-  "outline_and_tags": "84c299e4ab3537373fbcbfc42af2d57d5083407ea25b386d3e57ccdf2ebc547b",
+  "outline_and_tags": "d84ad2db010b8fa5afc44a06036b396c6403bb50252cad804f813a7814b723a9",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "707100859bb444a5c0aa0a776e08550d9a6bbe10fdbf47b60534d5e7b37d13cb", "content": "a417f4fcdadd9a43f98efadc4df4b140f15de87de28cc35dbcf9e4a4d7aa96d7", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5536f92fae914c9ed45070fc5f8fd801f97a76cc5cdd29688b0c2dc78c2de5b9"},
-    {"page": 2, "pixels": "111d25a979588f391baf92f35627bdb6e0be61ca660ba72d2bd3c36a747c8ed8", "content": "37fe588fd3bfea587dbf387fabe21b3ac5dd0d980be721986eb85a1a23a913c0", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "a5718a71f0919025b4e7d627bd658a7cf7c26368c86a5eab9c3536421e2cdd27"},
+    {"page": 1, "pixels": "b64eff5b27243d06236623350b78b495791ff51419c572ba933bd2bf956092e0", "content": "019e6db9f8b670ab5fdbc7540bdb75ca535a8da1d84604132c57543ce2f8de8b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5536f92fae914c9ed45070fc5f8fd801f97a76cc5cdd29688b0c2dc78c2de5b9"},
+    {"page": 2, "pixels": "00764647d849ee13674df224162fc63c69caf304d4e966b7926ad6012f7d65a6", "content": "b6e805d376744d032af25f57b454f8f222a3bf042f25cae37813f50dc3eed379", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "a5718a71f0919025b4e7d627bd658a7cf7c26368c86a5eab9c3536421e2cdd27"},
     {"page": 3, "pixels": "f35d92b4a3cc35e16622ef5517615dfb8bf4dcff2b19b3b0524027ee34049386", "content": "4651d1be6dd2fb55a6dd083d2810c0361b3d3dc91b5604187d87e79394ef62b2", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "905d56677498fc1c8cce2f815e1bcb4a4911deb71c46b84c544b2c35f67a9be6"}
   ]
 }

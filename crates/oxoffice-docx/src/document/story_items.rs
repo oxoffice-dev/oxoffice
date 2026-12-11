@@ -303,7 +303,7 @@ impl Document {
                     let text =
                         story_item_text_with_scope(source.xml.as_ref(), item, scope, &items)?;
                     let xml = if item.complex_field {
-                        complex_story_field_xml(source.xml.as_ref(), item)?
+                        complex_story_field_xml(source.xml.as_ref(), item, Some(scope))?
                     } else if standalone {
                         let scope = item_scopes.get(&item.full.start).ok_or_else(|| {
                             Error::Other(
