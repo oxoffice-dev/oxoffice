@@ -1,4 +1,4 @@
-//! Snapshots shared by the CLI test files that include this module: the key
+//! Snapshots shared by the CLI test modules that use this one: the key
 //! paths of a JSON output, and short text listings, each kept in a file under
 //! `tests/snapshots/`. A change shows as a diff of that file in the pull
 //! request that makes it. `OXOFFICE_SNAPSHOTS_UPDATE=1` rewrites the files a

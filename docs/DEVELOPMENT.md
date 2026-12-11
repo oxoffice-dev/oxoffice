@@ -171,7 +171,7 @@ by type.
 ```bash
 cargo check -p <crate> --all-targets
 cargo test -p <crate>                     # one crate
-cargo test -p <crate> --test <file>       # one integration binary
+cargo test -p <crate> --test <binary>     # one integration binary, `<module>::` after it for one module
 cargo nextest run --profile smoke ...     # what macOS and Windows run on a pull request (CI uses cargo-nextest)
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --workspace --all-targets --all-features --profile scaling -- -D warnings   # without debug assertions, as lint does
@@ -216,7 +216,9 @@ itself is `oxoffice_cli_support::api`.
 - The integration tests of a facade crate are one binary, one module per
   area: `crates/oxoffice-docx/tests/docx/` (`--test docx`),
   `crates/oxoffice-pptx/tests/pptx/` (`--test pptx`) and
-  `crates/oxoffice-xlsx/tests/xlsx/` (`--test xlsx`). A new area is a new
+  `crates/oxoffice-xlsx/tests/xlsx/` (`--test xlsx`); so are those of the
+  command line, `crates/oxoffice-cli/tests/cli/` (`--test cli`, one module
+  per file, `--test cli docx_fill::` for one). A new area is a new
   module, not a new file under `tests/`, so each crate links one binary.
   The `libreoffice` module of the xlsx binary opens what the crate makes and
   edits in LibreOffice and runs where `soffice` is installed, the other
@@ -309,7 +311,7 @@ installed ([spec](../specs/2026-12-06-agent-guide-in-the-tool.md)).
   (`maturin develop`), after a change to a command's JSON.
   `test_guide_output.py` fails until it is run (`--check` says the first
   difference).
-- **Kept right by tests**: `crates/oxoffice-cli/tests/guide.rs` checks the
+- **Kept right by tests**: `crates/oxoffice-cli/tests/cli/guide.rs` checks the
   budgets, that every `oxoffice ...` command and flag a page cites exists,
   that every `oxoffice <fmt> guide WORDS` it cites finds a section, and that
   `oxoffice --help` leads to the guide.
