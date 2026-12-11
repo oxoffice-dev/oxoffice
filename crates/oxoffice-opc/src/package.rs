@@ -519,6 +519,7 @@ impl OpcPackage {
                 limit: limits.max_entries as u64,
             });
         }
+        refuse_before_inflating(&archive.metadata(), limits)?;
         let mut raw_parts: HashMap<String, Vec<u8>> = HashMap::new();
         let mut raw_part_identities = HashSet::new();
         let mut total_uncompressed_bytes = 0_u64;
@@ -1565,6 +1566,54 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_le_bytes(
         bytes.get(offset..offset.checked_add(8)?)?.try_into().ok()?,
     ))
+}
+
+/// The smallest a ZIP local file header can be, before its name and extra field.
+const LOCAL_HEADER_MIN: u64 = 30;
+
+/// Refuse from the central directory alone, before any entry is inflated:
+/// the declared sizes over the limits, and entries whose stored bytes overlap
+/// (a ZIP bomb has many entries read from the same bytes, so that a small
+/// file inflates to many times its size).
+fn refuse_before_inflating(
+    metadata: &zip::read::ZipArchiveMetadata,
+    limits: PackageReadLimits,
+) -> Result<()> {
+    let mut declared_total = 0_u64;
+    let mut spans = Vec::with_capacity(metadata.len());
+    for index in 0..metadata.len() {
+        let entry = metadata.entry(index)?;
+        if entry.is_dir() {
+            continue;
+        }
+        if entry.size() > limits.max_part_uncompressed_bytes {
+            return Err(OpcError::PackageLimitExceeded {
+                kind: "part size",
+                limit: limits.max_part_uncompressed_bytes,
+            });
+        }
+        declared_total = declared_total.saturating_add(entry.size());
+        spans.push((
+            entry.header_start(),
+            entry
+                .header_start()
+                .saturating_add(LOCAL_HEADER_MIN)
+                .saturating_add(entry.compressed_size()),
+        ));
+    }
+    if declared_total > limits.max_total_uncompressed_bytes {
+        return Err(OpcError::PackageLimitExceeded {
+            kind: "total uncompressed size",
+            limit: limits.max_total_uncompressed_bytes,
+        });
+    }
+    spans.sort_unstable();
+    if spans.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+        return Err(invalid_zip(
+            "ZIP entries overlap: the stored bytes of one entry are read as another's, refused before inflating",
+        ));
+    }
+    Ok(())
 }
 
 fn invalid_zip(detail: &'static str) -> OpcError {
