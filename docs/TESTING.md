@@ -52,14 +52,14 @@ grow with the document (a whole-document read, a bulk read of cells) keeps a
 linear bound: its bytes at the large size stay under a few times those at the
 small one, which a quadratic cost exceeds. Opening a document costs about 2
 seconds at 16N paragraphs and the counts are exact, so 4N is enough: at 4N and
-at 16N the same calls grow.
+at 16N the same calls grow (the timed mode below uses 16N).
 
 The tests need a wheel with the counter and without debug assertions (debug
 builds check every edit against a copy of the whole document, so every call
 grows with it):
 
 ```bash
-maturin build --profile scaling -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
+maturin build --profile test-wheel -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
 pip install --force-reinstall dist/*.whl
 pytest crates/oxoffice-py/tests/test_docx_scaling.py -n 4
 ```
@@ -70,14 +70,37 @@ a default feature, never in a release build, not in the `.pyi` stubs. A wheel
 built without it makes the scaling tests fail under `CI` and skip elsewhere,
 with the command above in the message; so does a debug build.
 
-A docx call of `GROWING` is a strict xfail: its slope is over `SLOPE` today,
-and it is grouped by route in the test (calls of one route have the same slope
-to the byte: they copy the document, or index it again). When a fix makes a call
-flat, the XPASS fails the run until the call leaves the set. A call of `GROWING`
-that grows faster than the body (over `LINEAR` times its bytes at the small size)
-fails. After the count, each docx call's small document is saved and opened
-again, so that a call that leaves a document that does not save fails here (the
-class matrix of `test_docx_tracked_changes.py` runs the calls in a session too).
+A call known to grow (`GROWING` in the docx test, `GROWING_BANDS` in the pptx
+one) sits in a route (docx) or a band (pptx) of calls of nearly the same slope,
+each with a ceiling, about 1.5 times its largest slope. Its test ends in one of
+three ways: at most `SLOPE` (it has become flat: fail, remove it from the set),
+over the ceiling (it got worse: fail), in between (an expected failure). They
+are `pytest.fail` and `pytest.xfail`, not a marker, so that the ceiling is not
+swallowed. A call that grows faster than the body (over `LINEAR` times its bytes
+at the small size) fails. The four splice calls (a paragraph or a table put in
+the body) are held to `SPLICE_SLOPE = 64`. The first of the three calls, which
+the least hides, must stay under `LINEAR` times the first call at the small size
+(a first call that grows faster than the document fails). After the count, each
+docx call's small document is saved and opened again, so that a call that leaves
+a document that does not save fails here (the class matrix of
+`test_docx_tracked_changes.py` runs the calls in a session too).
+
+**What the count does not see.** A cost that grows in time and allocates nothing
+(a loop over every paragraph) passes the bytes. The timed mode covers it, for
+the release gate (`full-checks.yml`):
+
+```bash
+OXOFFICE_SCALING=timed pytest -n 0 crates/oxoffice-py/tests/test_{docx,pptx,xlsx}_scaling.py
+```
+
+It runs the same tests, which then also assert the clock criterion of the former
+timed tests (the least time at the large size under a ratio times the small one
+plus a floor: 2.5 and 5 ms, 1.25 and 0.5 ms for the splice calls, 2.5 and 0.3 ms
+for the table setters, 24 and 5 ms for the reads that follow the document), and
+the large docx document is 16N, not 4N. A clock needs a sequential run (`-n 0`)
+on a quiet runner: under load or xdist it fails calls that are fine. A call that
+fails on time and passes on bytes goes to `SLOW` of its file, with its measured
+ratio, an expected failure in the timed mode only.
 
 The formula evaluator has its own scaling check, chains of a million formulas
 calculated in both directions (`#[ignore]`d in the unit tests, which run a chain
