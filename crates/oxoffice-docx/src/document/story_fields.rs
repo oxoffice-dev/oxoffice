@@ -158,13 +158,6 @@ fn complex_story_field_runs(
         return Ok(result);
     }
     let last = story_run_shell(xml, last_start)?;
-    let mut result = Vec::new();
-    if last_start == item.scan.start {
-        result.extend_from_slice(&xml[item.scan.start..first.open_end]);
-        result.extend_from_slice(&xml[item.full.clone()]);
-        result.extend_from_slice(&xml[first.close_start..first.close_end]);
-        return Ok(result);
-    }
     result.extend_from_slice(&xml[item.scan.start..first.open_end]);
     result.extend_from_slice(&xml[item.full.start..first.close_end]);
     result.extend_from_slice(&xml[first.close_end..last_start]);
