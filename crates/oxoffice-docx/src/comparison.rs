@@ -304,6 +304,10 @@ pub struct ComparisonOptions {
     pub ignore_fields: bool,
     pub ignore_comments: bool,
     pub ignored_stories: Vec<ComparisonStoryKind>,
+    /// Compare each input that holds tracked changes in its accepted view, as
+    /// Word does, and report that in a diagnostic. Off, a change to a
+    /// paragraph that holds a tracked revision is refused.
+    pub accept_existing: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -609,6 +613,86 @@ impl Document {
     /// reconciled as for [`Document::compare`]. An ignored footnote or endnote
     /// story keeps this document's notes of that kind whole.
     pub fn compare_with_options(
+        &mut self,
+        edited: &Document,
+        author: &str,
+        timestamp: &str,
+        options: &ComparisonOptions,
+    ) -> Result<Vec<ComparisonDiagnostic>> {
+        if options.accept_existing {
+            return self.compare_accepted_views(edited, author, timestamp, options);
+        }
+        self.compare_with_options_inner(edited, author, timestamp, options)
+            .map_err(|error| self.hint_accept_existing(edited, error))
+    }
+
+    /// The comparison of the accepted views of both inputs, on copies: the
+    /// document changes only when the comparison holds.
+    fn compare_accepted_views(
+        &mut self,
+        edited: &Document,
+        author: &str,
+        timestamp: &str,
+        options: &ComparisonOptions,
+    ) -> Result<Vec<ComparisonDiagnostic>> {
+        let options = ComparisonOptions {
+            accept_existing: false,
+            ..options.clone()
+        };
+        let mut notes = Vec::new();
+        let mut original = self.clone_for_staging();
+        let mut accepted = |document: &mut Document, location: &str, whose: &str| {
+            let count = document.accept_all()?;
+            if count > 0 {
+                notes.push(ComparisonDiagnostic {
+                    location: location.to_owned(),
+                    message: format!(
+                        "accepted {count} existing tracked revision{} of the {whose} before comparing",
+                        if count == 1 { "" } else { "s" }
+                    ),
+                });
+            }
+            Ok::<_, Error>(count)
+        };
+        accepted(&mut original, "original", "original")?;
+        let mut edited_copy = edited.clone_for_staging();
+        let edited_count = accepted(&mut edited_copy, "edited", "edited version")?;
+        let edited = if edited_count > 0 {
+            &edited_copy
+        } else {
+            edited
+        };
+        let mut diagnostics =
+            original.compare_with_options_inner(edited, author, timestamp, &options)?;
+        *self = original;
+        notes.append(&mut diagnostics);
+        Ok(notes)
+    }
+
+    /// A refusal that comes from a tracked revision of either input also
+    /// names the way out.
+    fn hint_accept_existing(&self, edited: &Document, error: Error) -> Error {
+        match error {
+            Error::Other(message)
+                if message.contains("tracked revision")
+                    && (self.holds_modeled_revisions() || edited.holds_modeled_revisions()) =>
+            {
+                Error::Other(format!(
+                    "{message}; --accept-existing (Python: accept_existing=True) compares the accepted view of their tracked changes"
+                ))
+            }
+            error => error,
+        }
+    }
+
+    fn holds_modeled_revisions(&self) -> bool {
+        !self.revisions().is_empty()
+            || self
+                .story_revisions()
+                .is_ok_and(|revisions| !revisions.is_empty())
+    }
+
+    fn compare_with_options_inner(
         &mut self,
         edited: &Document,
         author: &str,

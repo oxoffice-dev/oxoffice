@@ -782,6 +782,12 @@ enum Command {
     /// unchanged. Any other change to it fails with its location and creates
     /// no output. Section properties holding revisions must also remain
     /// unchanged in both inputs. Changing them fails without creating output.
+    /// The failure names `--accept-existing`, Word's "compare as if tracked
+    /// changes were accepted": each file that holds tracked changes is then
+    /// compared in its accepted view, so the redline holds only the new
+    /// revisions, and a diagnostic per file says how many were accepted
+    /// (`accepted N existing tracked revisions of the original before
+    /// comparing`). The input files are not changed.
     ///
     /// Bookmark ids, which Word renumbers on every save, and the `_Toc` names
     /// a rebuilt table of contents gives its heading bookmarks are no change:
@@ -861,6 +867,11 @@ enum Command {
         /// Keep the original comments and anchors, dropping the edited ones
         #[arg(long)]
         ignore_comments: bool,
+        /// Compare each file that holds tracked changes as if they were
+        /// accepted, as Word does, and report it; off, a change to a paragraph
+        /// that holds one is refused
+        #[arg(long)]
+        accept_existing: bool,
         /// Keep one story of the original, repeatable: body, header, footer,
         /// comment, text_box, footnote, or endnote
         #[arg(
@@ -1811,6 +1822,7 @@ pub fn run(cli: Cli) {
             ignore_whitespace,
             ignore_fields,
             ignore_comments,
+            accept_existing,
             ignore_stories,
             output,
             json,
@@ -1825,6 +1837,7 @@ pub fn run(cli: Cli) {
                 ignore_whitespace,
                 ignore_fields,
                 ignore_comments,
+                accept_existing,
                 ignored_stories: ignore_stories,
             },
             &output,

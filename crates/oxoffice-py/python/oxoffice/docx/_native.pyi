@@ -2843,6 +2843,7 @@ class Document:
         ignore_whitespace: bool = False,
         ignore_fields: bool = False,
         ignore_comments: bool = False,
+        accept_existing: bool = False,
         ignored_stories: _Sequence[
             _Literal["body", "header", "footer", "comment", "text_box", "footnote", "endnote"]
         ] | None = None,
@@ -2863,6 +2864,12 @@ class Document:
         revisions take ids that no compared story of either document uses. Any other change to such a paragraph, table
         or content control raises ``DocxError`` with its location, and the document is left unchanged. Section
         properties holding revisions must also stay unchanged in both inputs. Changing them raises ``DocxError``.
+        The error names ``accept_existing=True``: Word's "compare as if tracked changes were accepted". With it, each
+        of this document and ``edited`` that holds tracked changes is compared in its accepted view, so the redline
+        holds only the new revisions, and the result says it with one ``ComparisonDiagnostic`` per such document
+        (location ``original`` or ``edited``: ``accepted N existing tracked revisions of the original before
+        comparing``). Neither input is changed by the acceptance, and a refused comparison leaves this document as it
+        was. Without tracked changes in either, it does nothing.
 
         Bookmark ids, which Word renumbers on every save, and the ``_Toc`` names a rebuilt table of contents gives its
         heading bookmarks are no change: a body bookmark both documents hold keeps this document's id, a heading
