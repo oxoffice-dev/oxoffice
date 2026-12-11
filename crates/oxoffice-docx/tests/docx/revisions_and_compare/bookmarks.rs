@@ -524,3 +524,26 @@ fn a_body_level_bookmark_start_with_no_paragraph_to_hold_it_is_refused() {
         "{error}"
     );
 }
+
+#[test]
+fn a_toc_bookmark_starting_between_paragraphs_renamed_and_renumbered_is_no_change() {
+    // A rebuilt table of contents renames the heading bookmarks, and Word
+    // renumbers the ids: the paired headings keep the original's.
+    let renamed = |body: String| {
+        body.replace(r#"w:id="1""#, r#"w:id="41""#)
+            .replace("_Toc1", "_Toc77")
+            .replace(r#"w:id="2""#, r#"w:id="42""#)
+            .replace("_Toc2", "_Toc78")
+    };
+    let original = || doc_with_body(&sections(&section_a(), ""));
+    for added in ["", &plain_paragraph("Added 1.")] {
+        let edited = doc_with_body(&renamed(sections(&section_a(), added)));
+        let mut doc = original();
+        doc.compare(&edited, AUTHOR, DATE)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(started_bookmarks(&mut doc), ["_Toc1", "_Toc2"]);
+        assert_eq!(kinds(&doc).len(), if added.is_empty() { 0 } else { 2 });
+        assert_eq!(texts(&accepted(&mut doc)), texts(&edited));
+        assert_eq!(texts(&rejected(&mut doc)), texts(&original()));
+    }
+}

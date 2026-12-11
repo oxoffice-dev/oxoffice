@@ -17,6 +17,8 @@ it inside the heading (#958). `Document::compare` read such a marker as an opaqu
   One paragraph compared fine.
 - A section deleted or inserted with its marker: `comparison cannot delete (insert) an unmatched opaque body node`.
 - The same edits inside a block content control failed the same way.
+- A `_Toc` start there renamed between the versions (a rebuilt table of contents) was refused (`cannot replace
+  unlike body structures`): `reconcile_body_bookmarks` paired only the `_Toc` bookmarks inside paragraphs.
 
 ## Decision
 
@@ -31,17 +33,18 @@ it inside the heading (#958). `Document::compare` read such a marker as an opaqu
   bookmarks as they read the ones a whole paragraph relocates (`holds_bookmarks_once`, `bookmark_coverage`), on the
   side that keeps them.
 - Both rules apply to the body walk and to the block control walk.
+- **`reconcile_body_bookmarks` reads the generated starts that lead a body paragraph as that paragraph's**, before its
+  own: a paired heading takes the original's `_Toc` names and ids for them too, and the markers read alike when the
+  blocks are paired.
 - A marker one side alone holds with no paragraph of that side beside it (before a table), or beside a moved
   paragraph, is refused with a plain message naming the bookmark marker.
-
-Not done: a `_Toc` start between paragraphs renamed between the versions (a rebuilt table of contents) is still
-refused, as before; `reconcile_body_bookmarks` pairs only the bookmarks inside paragraphs. No real file shows it yet.
 
 ## Plan
 
 One pull request. Rust tests by behaviour: one to three paragraphs inserted or deleted before a marker, one on each
 side of it; a section deleted or inserted with its marker, a heading alone, a bookmark that also ends between
-paragraphs; the same edits in a block control; the refusal. Each checks the text and the bookmark names after
+paragraphs; the same edits in a block control; the refusal; renamed and renumbered `_Toc` starts, with and without an
+edit. Each checks the text and the bookmark names after
 acceptance and rejection; each fails without the fix.
 
 ## Links

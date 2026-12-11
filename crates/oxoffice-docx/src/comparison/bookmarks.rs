@@ -62,24 +62,61 @@ pub(super) fn reconcile_body_bookmarks(
         }
     }
 
-    // The generated bookmarks of each body paragraph, in order. The blocks
-    // of the body pair as the comparison pairs them, by signature and then
-    // by kind in each gap, and a paired heading's bookmarks pair in order
-    // when both hold as many.
+    // The generated bookmark starts between a body paragraph and the one
+    // before it, which Google Docs writes before each heading: by body index
+    // of the paragraph they lead, as (id, name), and the indices of the
+    // markers themselves.
+    let leading = |document: &Document| {
+        let content = &document.document.body.content;
+        let mut leading = vec![Vec::new(); content.len()];
+        let mut markers = HashSet::new();
+        for (index, item) in content.iter().enumerate() {
+            if !matches!(item, BodyContent::Paragraph(_)) {
+                continue;
+            }
+            for (before, item) in content[..index].iter().enumerate().rev() {
+                let BodyContent::RawXml(raw) = item else {
+                    break;
+                };
+                if raw.iter().all(u8::is_ascii_whitespace) {
+                    continue;
+                }
+                let Some((start, id, name)) = raw_bookmark(raw) else {
+                    break;
+                };
+                if let Some(name) = name.filter(|name| start && generated_heading_bookmark(name)) {
+                    leading[index].insert(0, (id, name));
+                    markers.insert(before);
+                }
+            }
+        }
+        (leading, markers)
+    };
+    // The generated bookmarks of each body paragraph, in order, those that
+    // lead it first. The blocks of the body pair as the comparison pairs
+    // them, by signature and then by kind in each gap, and a paired
+    // heading's bookmarks pair in order when both hold as many.
     let generated = |document: &Document| {
+        let (leading, _) = leading(document);
         document
             .document
             .body
             .content
             .iter()
-            .map(|content| match content {
-                BodyContent::Paragraph(paragraph) => paragraph
-                    .bookmark_markers
-                    .iter()
-                    .filter(|marker| marker.is_start())
-                    .filter_map(|marker| marker.name())
-                    .filter(|name| generated_heading_bookmark(name))
-                    .map(str::to_owned)
+            .zip(leading)
+            .map(|(content, leading)| match content {
+                BodyContent::Paragraph(paragraph) => leading
+                    .into_iter()
+                    .map(|(_, name)| name)
+                    .chain(
+                        paragraph
+                            .bookmark_markers
+                            .iter()
+                            .filter(|marker| marker.is_start())
+                            .filter_map(|marker| marker.name())
+                            .filter(|name| generated_heading_bookmark(name))
+                            .map(str::to_owned),
+                    )
                     .collect(),
                 _ => Vec::new(),
             })
@@ -89,12 +126,18 @@ pub(super) fn reconcile_body_bookmarks(
     // without the generated bookmarks, and without the ids of the others,
     // which the rewrite aligns.
     let signatures = |document: &Document| {
+        let (leading, markers) = leading(document);
         document
             .document
             .body
             .content
             .iter()
-            .map(|content| {
+            .zip(leading)
+            .enumerate()
+            .map(|(index, (content, leading))| {
+                if markers.contains(&index) {
+                    return "x:generated bookmark start".to_owned();
+                }
                 let BodyContent::Paragraph(paragraph) = content else {
                     return body_signature_with_options(content, options);
                 };
@@ -108,6 +151,7 @@ pub(super) fn reconcile_body_bookmarks(
                         marker.is_start() && marker.name().is_some_and(generated_heading_bookmark)
                     })
                     .filter_map(|marker| marker.id())
+                    .chain(leading.into_iter().filter_map(|(id, _)| id))
                     .collect::<HashSet<_>>();
                 let mut paragraph = paragraph.clone();
                 paragraph

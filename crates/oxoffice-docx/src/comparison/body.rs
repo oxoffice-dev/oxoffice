@@ -1255,8 +1255,8 @@ pub(super) fn carry_markers<'r>(
         )
     };
     let paragraph = owner.ok_or_else(refusal)?;
-    let (opening_end, empty, _) = element_opening(paragraph)?;
-    if empty {
+    let span = oxoffice_core::xml_element::element_span(paragraph.as_str())?;
+    if span.is_self_closing() {
         return Err(refusal());
     }
     let insert = |paragraph: &mut String,
@@ -1277,13 +1277,12 @@ pub(super) fn carry_markers<'r>(
         Ok(())
     };
     if !ends.is_empty() {
-        let at = paragraph.rfind("</").ok_or_else(refusal)?;
-        insert(paragraph, at, &ends, metadata)?;
+        insert(paragraph, span.end_tag.start, &ends, metadata)?;
     }
     if !starts.is_empty() {
         let at = direct_word_element_spans(paragraph, "pPr")?
             .first()
-            .map_or(opening_end, |span| span.end);
+            .map_or(span.start_tag.end, |properties| properties.end);
         insert(paragraph, at, &starts, metadata)?;
     }
     Ok(())
