@@ -45,6 +45,7 @@ class Arg:
     package: str = "docx"
     omitted: object = None
     page: bool = False  # a page geometry length: a bare nonzero int below PAGE_FLOOR is refused
+    once: bool = False  # a call that adds what it names, so one target takes one call: each check builds its own
 
 
 PAGE_FLOOR = 45720  # 0.05 inch in EMU
@@ -91,7 +92,7 @@ def tab_stop():
     return lambda value: tabs.add_tab_stop(value), lambda: emu(tabs[0].position) if len(tabs) else None
 
 
-arg("TabStops.add_tab_stop(position)", tab_stop, TWIPS, "refused")
+arg("TabStops.add_tab_stop(position)", tab_stop, TWIPS, "refused", once=True)
 
 
 def default_font_size():
@@ -159,7 +160,7 @@ def style(method, keyword):
 for method in ("add_style", "set_style"):
     for keyword, (_, _, unit) in STYLE_KEYWORDS.items():
         arg(f"Document.{method}({keyword})", style(method, keyword), unit,
-            "refused" if keyword == "tab_stops" else "omits")
+            "refused" if keyword == "tab_stops" else "omits", once=method == "add_style")
 
 
 SECTION_LENGTHS = ("page_width", "page_height", "margin_top", "margin_right", "margin_bottom", "margin_left", "gutter",
@@ -282,7 +283,7 @@ def list_level(keyword):
 
 # An omitted indent is the level's default: half an inch, with a quarter-inch hanging indent.
 for keyword, default in (("left_indent", 720 * TWIPS), ("hanging_indent", 360 * TWIPS)):
-    arg(f"ListLevel({keyword})", list_level(keyword), TWIPS, "omits", omitted=default)
+    arg(f"ListLevel({keyword})", list_level(keyword), TWIPS, "omits", omitted=default, once=True)
 
 
 def picture(owner, keyword):
@@ -305,7 +306,7 @@ def picture(owner, keyword):
 for owner in ("Document", "Run", "Cell"):
     for keyword in ("width", "height"):
         arg(f"{owner}.add_picture({keyword})", picture(owner, keyword), EMU, "omits", zero=False,
-            omitted=NATIVE_PICTURE_SIDE)
+            omitted=NATIVE_PICTURE_SIDE, once=owner == "Run")
 
 
 def picture_size(method, keyword):
@@ -580,29 +581,51 @@ def zero_rows():
             for name, spec in ARGS.items() if spec.zero for value in zeros(spec)]
 
 
-@pytest.mark.parametrize(("name", "value"), zero_rows())
-def test_a_bare_zero_and_a_zero_length_are_accepted(name, value):
-    apply, read = ARGS[name].target()
-    apply(value)
-    if read:
-        assert read() == 0
+class Session:
+    """The target of one argument, shared by the checks of that argument. A document is built once per argument (a
+    PowerPoint presentation costs as much as every check on it), and each check starts from a known state of the
+    property: `zeroed` where a check must see a value arrive (a stale value cannot make it pass), `primed` where a
+    refusal must leave a value in place (a refusal that cleared it is seen). An argument whose property refuses zero
+    cannot be zeroed, and one whose call adds what it names takes one call a target: their checks take a new target."""
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.shared = None if spec.once else spec.target()
+
+    def zeroed(self):
+        if not self.spec.zero or self.spec.once:
+            return self.spec.target()
+        apply, read = self.shared
+        apply(0)
+        return apply, read
+
+    def primed(self):
+        if self.spec.once:
+            return self.spec.target()
+        apply, read = self.spec.target() if not self.spec.zero else self.shared
+        apply(valid(self.spec))
+        return apply, read
 
 
-@pytest.mark.parametrize("name", rows())
-def test_a_length_is_stored_as_given(name):
-    spec = ARGS[name]
-    apply, read = spec.target()
+def check_a_bare_zero_and_a_zero_length_are_accepted(name, spec, session):
+    for value in zeros(spec):
+        apply, read = session.primed()
+        apply(value)
+        if read:
+            assert read() == 0, type(value).__name__
+
+
+def check_a_length_is_stored_as_given(name, spec, session):
+    apply, read = session.zeroed()
     apply(valid(spec))
     if read:
         assert read() == stored(valid(spec), spec.unit)
 
 
-@pytest.mark.parametrize("name", rows(lambda spec: spec.unit > EMU and not spec.page))
-def test_a_bare_integer_that_rounds_to_zero_is_refused(name):
+def check_a_bare_integer_that_rounds_to_zero_is_refused(name, spec, session):
     """12, and the largest bare integers that round to zero, one unit less than a unit on each side: a property tagged
     with a smaller unit than the one it is stored in takes them."""
-    spec = ARGS[name]
-    apply, read = spec.target()
+    apply, read = session.primed()
     before = read() if read else None
     unit = {TWIPS: "twips", HALF_POINTS: "half-points", CENTIPOINTS: "hundredths of a point"}[spec.unit]
     for value in (12, spec.unit - 1, -(spec.unit - 1)):
@@ -612,12 +635,10 @@ def test_a_bare_integer_that_rounds_to_zero_is_refused(name):
             assert read() == before, (name, value)
 
 
-@pytest.mark.parametrize("name", rows())
-def test_a_bare_integer_is_emu(name):
+def check_a_bare_integer_is_emu(name, spec, session):
     """The smallest bare integer a rounding property keeps, one unit (635 is one twip), is stored. Where one unit is
     outside the property's range, and where nothing rounds, a bare integer of the valid length is."""
-    spec = ARGS[name]
-    apply, read = spec.target()
+    apply, read = session.zeroed()
     value = spec.unit if spec.unit > EMU and spec.zero else int(valid(spec))
     if spec.page and spec.zero:
         value = PAGE_FLOOR
@@ -627,12 +648,10 @@ def test_a_bare_integer_is_emu(name):
         assert read() == value
 
 
-@pytest.mark.parametrize("name", rows(lambda spec: spec.page))
-def test_a_page_geometry_length_in_twips_read_as_emu_is_refused(name):
+def check_a_page_geometry_length_in_twips_read_as_emu_is_refused(name, spec, session):
     """1440 meant as twips (one inch), Letter's 15840 and A4's 16838 are far under 0.05 inch of EMU: they are refused
     with a message that names Twips and Inches, and the page keeps its size."""
-    spec = ARGS[name]
-    apply, read = spec.target()
+    apply, read = session.primed()
     before = read() if read else None
     for value in (1, 1440, 15840, 16838, PAGE_FLOOR - 1, -1440):
         with pytest.raises(ValueError, match=rf"^{label(name)}: bare integer {value} is read as EMU.*Twips\({value}\).*Inches\(1\)"):
@@ -644,28 +663,24 @@ def test_a_page_geometry_length_in_twips_read_as_emu_is_refused(name):
     apply(0) if spec.zero else None
 
 
-@pytest.mark.parametrize("name", rows(lambda spec: spec.unit > EMU and spec.zero))
-def test_a_length_that_rounds_to_zero_is_taken_as_given(name):
-    spec = ARGS[name]
-    apply, read = spec.target()
+def check_a_length_that_rounds_to_zero_is_taken_as_given(name, spec, session):
+    apply, read = session.primed()
     apply(PLength(12) if spec.package == "pptx" else Emu(12))
     if read:
         assert read() == 0
 
 
-@pytest.mark.parametrize("name", rows())
-def test_bool_and_float_are_refused(name):
-    apply, _ = ARGS[name].target()
+def check_bool_and_float_are_refused(name, spec, session):
+    apply, _ = session.primed()
     for value in (True, False, 1.5):
-        if ARGS[name].floats and value == 1.5:
+        if spec.floats and value == 1.5:
             continue
         with pytest.raises(TypeError, match=f"^{label(name)} requires a Length"):
             apply(value)
 
 
-@pytest.mark.parametrize("name", rows())
-def test_none(name):
-    spec = ARGS[name]
+def check_none(name, spec, session):
+    # A target of its own: what None does where it omits depends on the state the argument was left in.
     apply, read = spec.target()
     if spec.none == "refused":
         with pytest.raises(TypeError, match=f"^{label(name)} requires a Length or a bare integer EMU$"):
@@ -681,6 +696,35 @@ def test_none(name):
         assert read() == 0
     elif read:
         assert read() == (before if spec.omitted is None else spec.omitted)
+
+
+# The behaviours, each with the arguments it applies to.
+CHECKS = [
+    (check_a_bare_zero_and_a_zero_length_are_accepted, lambda spec: spec.zero),
+    (check_a_length_is_stored_as_given, lambda spec: True),
+    (check_a_bare_integer_that_rounds_to_zero_is_refused, lambda spec: spec.unit > EMU and not spec.page),
+    (check_a_bare_integer_is_emu, lambda spec: True),
+    (check_a_page_geometry_length_in_twips_read_as_emu_is_refused, lambda spec: spec.page),
+    (check_a_length_that_rounds_to_zero_is_taken_as_given, lambda spec: spec.unit > EMU and spec.zero),
+    (check_bool_and_float_are_refused, lambda spec: True),
+    (check_none, lambda spec: True),
+]
+
+
+@pytest.mark.parametrize("name", rows())
+def test_every_length_argument_reads_its_value_by_one_rule(name):
+    """Every behaviour of the module's rule on one argument, each on its own line of the failure report: the checks
+    above, named after what they guarantee, all run whatever fails before them."""
+    spec = ARGS[name]
+    session = Session(spec)
+    failures = []
+    for check, applies in CHECKS:
+        if applies(spec):
+            try:
+                check(name, spec, session)
+            except (Exception, pytest.fail.Exception) as error:  # noqa: BLE001 - reported with the others
+                failures.append(f"{check.__name__.removeprefix('check_')}: {type(error).__name__}: {error}")
+    assert not failures, f"{name}:\n" + "\n".join(failures)
 
 
 class Index:
