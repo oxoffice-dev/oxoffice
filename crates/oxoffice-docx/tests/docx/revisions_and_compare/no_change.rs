@@ -472,7 +472,11 @@ fn a_held_revision_written_with_other_markup_spacing_compares_unchanged() {
 
 /// `original` compared with `edited` by run and by word: the redline
 /// resolves to either version.
-fn resolves_both_ways(original: impl Fn() -> Document, edited: impl Fn() -> Document, case: &str) {
+pub(super) fn resolves_both_ways(
+    original: impl Fn() -> Document,
+    edited: impl Fn() -> Document,
+    case: &str,
+) {
     for granularity in [ComparisonGranularity::Run, ComparisonGranularity::Word] {
         let options = ComparisonOptions {
             granularity,
