@@ -2895,7 +2895,8 @@ impl PyDocument {
     /// another id or inside a hyperlink or control, or when it holds a complex field or a comment range both
     /// documents hold. A bookmark start or end between two paragraphs, as Google Docs writes the start of each
     /// heading's bookmark, goes into the deleted or inserted paragraph beside it, in a revision of its own; with no
-    /// such paragraph it is refused.
+    /// such paragraph it is refused. One both documents hold, after paragraphs added or removed with no paragraph
+    /// before them, goes at the start of the paragraph after it.
     #[pyo3(signature = (
         edited,
         author,

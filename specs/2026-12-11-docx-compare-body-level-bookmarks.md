@@ -36,15 +36,20 @@ it inside the heading (#958). `Document::compare` read such a marker as an opaqu
 - **`reconcile_body_bookmarks` reads the generated starts that lead a body paragraph as that paragraph's**, before its
   own: a paired heading takes the original's `_Toc` names and ids for them too, and the markers read alike when the
   blocks are paired.
+- **A marker both versions hold that ends a run with no paragraph before it** (at the start of the story, after a
+  table, or after another such marker) goes, with the markers both hold right after it, at the start of the paragraph
+  both hold after them, which covers the same text; the run then marks that paragraph as any other. With no such
+  paragraph the run is refused.
 - A marker one side alone holds with no paragraph of that side beside it (before a table), or beside a moved
-  paragraph, is refused with a plain message naming the bookmark marker.
+  paragraph, is refused with a plain message naming the bookmark marker; so is one of a bookmark the other version
+  holds inside a paragraph, and a marker paired with a different one.
 
 ## Plan
 
 One pull request. Rust tests by behaviour: one to three paragraphs inserted or deleted before a marker, one on each
 side of it; a section deleted or inserted with its marker, a heading alone, a bookmark that also ends between
-paragraphs; the same edits in a block control; the refusal; renamed and renumbered `_Toc` starts, with and without an
-edit. Each checks the text and the bookmark names after
+paragraphs; the same edits in a block control; edits after a table and at the start of the body or of a block
+control; two adjacent sections; the refusals; renamed and renumbered `_Toc` starts, with and without an edit. Each checks the text and the bookmark names after
 acceptance and rejection; each fails without the fix.
 
 ## Links

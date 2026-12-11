@@ -103,7 +103,7 @@ fn compare_body_impl(
     // A bookmark start or end between two body paragraphs that one side
     // alone holds goes into the paragraph of that side next to it (see
     // [`carried_markers`]), and the marks are read without it.
-    let carried_markers = carried_markers(
+    let mut carried_markers = carried_markers(
         aligned.len(),
         |position| {
             let (side, content, moved) = match aligned[position] {
@@ -120,14 +120,61 @@ fn compare_body_impl(
                 },
             ))
         },
+        &metadata.shared_bookmarks,
         |position| {
             let (left, right) = aligned[position];
             format!("{location}/raw[{}]", left.or(right).unwrap_or_default())
         },
     )?;
-    let visible = (0..aligned.len())
-        .filter(|&position| carried_markers[position].is_none())
-        .collect::<Vec<_>>();
+    let visible_of = |carried: &[Option<CarriedMarker>]| {
+        (0..aligned.len())
+            .filter(|&position| carried[position].is_none())
+            .collect::<Vec<_>>()
+    };
+    let mut visible = visible_of(&carried_markers);
+    let block = |content: &BodyContent| {
+        matches!(
+            content,
+            BodyContent::Table(_) | BodyContent::ContentControl(_)
+        )
+    };
+    let one_sided_owner = |side: usize, content: &BodyContent| match content {
+        BodyContent::Paragraph(_) => AlignedOwner::Paragraph(Some(side)),
+        content if block(content) => AlignedOwner::Block(Some(side)),
+        _ => AlignedOwner::Other,
+    };
+    if relocate_kept_markers(
+        &visible,
+        |position| match aligned[position] {
+            (Some(left), Some(right)) => {
+                match (&original.body.content[left], &edited.body.content[right]) {
+                    (BodyContent::RawXml(raw), BodyContent::RawXml(_))
+                        if raw_bookmark(raw).is_some() =>
+                    {
+                        AlignedOwner::Marker
+                    }
+                    (BodyContent::Paragraph(_), BodyContent::Paragraph(_))
+                        if !held_original.holds(Some(left)) && !held_edited.holds(Some(right)) =>
+                    {
+                        AlignedOwner::Paragraph(None)
+                    }
+                    (left, right) if block(left) && block(right) => AlignedOwner::Block(None),
+                    _ => AlignedOwner::Other,
+                }
+            }
+            (Some(left), None) => one_sided_owner(0, &original.body.content[left]),
+            (None, Some(right)) => one_sided_owner(1, &edited.body.content[right]),
+            (None, None) => AlignedOwner::Other,
+        },
+        &mut carried_markers,
+        |position| {
+            let (left, right) = aligned[position];
+            format!("{location}/raw[{}]", left.or(right).unwrap_or_default())
+        },
+    )? {
+        visible = visible_of(&carried_markers);
+    }
+    let (carried_markers, visible) = (carried_markers, visible);
     let visible_aligned = visible
         .iter()
         .map(|&position| aligned[position])
@@ -578,7 +625,7 @@ fn compare_body_impl(
             &carried_markers,
             position,
             |marker| match aligned[marker] {
-                (Some(left), None) => match &original.body.content[left] {
+                (Some(left), _) => match &original.body.content[left] {
                     BodyContent::RawXml(raw) => Some((0, raw.as_slice())),
                     _ => None,
                 },
@@ -1124,6 +1171,8 @@ pub(super) fn body_location(location: &str, content: &BodyContent, index: usize)
 pub(super) struct CarriedMarker {
     paragraph: usize,
     at_end: bool,
+    /// Whether both versions hold the marker (see [`relocate_kept_markers`]).
+    shared: bool,
 }
 
 /// An owner one side alone holds, as [`carried_markers`] reads it.
@@ -1149,10 +1198,12 @@ pub(super) enum OneSidedOwner<'r> {
 /// keeps it at the start of the paragraph, which covers the same text. An
 /// end with no such paragraph after it goes at the end of the one before
 /// it instead. A marker with neither, or beside a moved paragraph, is
-/// refused.
+/// refused, and so is one of a bookmark that both versions hold (`shared`)
+/// when the other one holds that marker inside a paragraph.
 pub(super) fn carried_markers<'r>(
     len: usize,
     one_sided: impl Fn(usize) -> Option<(usize, OneSidedOwner<'r>)>,
+    shared: &HashSet<i32>,
     location: impl Fn(usize) -> String,
 ) -> Result<Vec<Option<CarriedMarker>>> {
     // A bookmark marker one side alone holds: its side, whether it starts
@@ -1163,11 +1214,24 @@ pub(super) fn carried_markers<'r>(
         }
         _ => None,
     };
+    let between = (0..len)
+        .filter_map(|position| {
+            let (side, start, id) = marker(position)?;
+            Some((side, start, id?))
+        })
+        .collect::<HashSet<_>>();
     let mut carried = vec![None; len];
     for (position, slot) in carried.iter_mut().enumerate() {
         let Some((side, start, id)) = marker(position) else {
             continue;
         };
+        if id.is_some_and(|id| shared.contains(&id) && !between.contains(&(1 - side, start, id))) {
+            return Err(Error::Other(format!(
+                "comparison cannot compare the bookmark {} at {}: the other version holds the same bookmark inside a paragraph, and no tracked change records a bookmark marker moved into or out of one",
+                if start { "start" } else { "end" },
+                location(position)
+            )));
+        }
         // The paragraph of that side that the markers of that side next to
         // it lead to, when it is neither moved nor paired.
         let paragraph = |mut positions: Box<dyn Iterator<Item = usize>>| {
@@ -1183,6 +1247,7 @@ pub(super) fn carried_markers<'r>(
         let after = paragraph(Box::new(position + 1..len)).map(|paragraph| CarriedMarker {
             paragraph,
             at_end: false,
+            shared: false,
         });
         let before = || {
             (!start)
@@ -1191,6 +1256,7 @@ pub(super) fn carried_markers<'r>(
                 .map(|paragraph| CarriedMarker {
                     paragraph,
                     at_end: true,
+                    shared: false,
                 })
         };
         match after.or_else(before).filter(|_| id.is_some()) {
@@ -1227,7 +1293,9 @@ pub(super) fn carry_markers<'r>(
     metadata: &mut Metadata<'_>,
 ) -> Result<()> {
     let (mut starts, mut ends) = (String::new(), String::new());
-    let mut kind = "del";
+    // A marker both versions hold goes in as it is, the others in a
+    // revision of their side.
+    let mut kind = None;
     for (marker, target) in carried.iter().enumerate() {
         let Some(target) = target.filter(|target| target.paragraph == position) else {
             continue;
@@ -1235,9 +1303,11 @@ pub(super) fn carry_markers<'r>(
         let (side, bytes) = raw(marker).ok_or_else(|| {
             Error::Other("comparison lost a bookmark marker it carries".to_owned())
         })?;
-        kind = if side == 0 { "del" } else { "ins" };
+        kind = (!target.shared).then_some(if side == 0 { "del" } else { "ins" });
         if let Some((_, Some(id), _)) = raw_bookmark(bytes) {
-            metadata.carried_bookmarks[side].insert(id);
+            for side in if target.shared { 0..2 } else { side..side + 1 } {
+                metadata.carried_bookmarks[side].insert(id);
+            }
         }
         let xml = std::str::from_utf8(bytes).map_err(utf8_error)?;
         if target.at_end {
@@ -1264,9 +1334,14 @@ pub(super) fn carry_markers<'r>(
                   markers: &str,
                   metadata: &mut Metadata<'_>|
      -> Result<()> {
-        let wrapped = metadata
-            .ids
-            .revision(kind, metadata.author, metadata.timestamp, markers)?;
+        let wrapped = match kind {
+            Some(kind) => {
+                metadata
+                    .ids
+                    .revision(kind, metadata.author, metadata.timestamp, markers)?
+            }
+            None => markers.to_owned(),
+        };
         paragraph.insert_str(at, &wrapped);
         for leaf in &mut metadata.leaf_publications[leaf_mark..] {
             if leaf.range.start >= at {
@@ -1286,4 +1361,83 @@ pub(super) fn carry_markers<'r>(
         insert(paragraph, at, &starts, metadata)?;
     }
     Ok(())
+}
+
+/// An owner of an alignment position, as [`relocate_kept_markers`] reads it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AlignedOwner {
+    /// A bookmark start or end between paragraphs that both versions hold.
+    Marker,
+    /// A paragraph that one side alone holds (0 the original), or both.
+    Paragraph(Option<usize>),
+    /// A table or block content control, likewise.
+    Block(Option<usize>),
+    /// Anything else, a paragraph both hold with an existing revision
+    /// included.
+    Other,
+}
+
+/// Relocate, in `carried`, each bookmark marker between paragraphs that
+/// both versions hold and that ends a run of paragraphs one side alone
+/// holds with no paragraph before the run (at the start of the story, or
+/// after a table): the paragraph before a marker carries the change of the
+/// run before it (see [`trailing_paragraph`]), and there is none. Such a
+/// marker, and the markers both hold right after it, go at the start of the
+/// paragraph both versions hold after them, which covers the same text,
+/// and the run then marks that paragraph as any other. With no such
+/// paragraph, the run is refused. `visible` gives the positions of the
+/// alignment that `carried` leaves, `owner` reads a position, and
+/// `location` names one in a refusal. Returns whether any moved.
+pub(super) fn relocate_kept_markers(
+    visible: &[usize],
+    owner: impl Fn(usize) -> AlignedOwner,
+    carried: &mut [Option<CarriedMarker>],
+    location: impl Fn(usize) -> String,
+) -> Result<bool> {
+    let owner = |index: usize| owner(visible[index]);
+    let mut relocated = false;
+    let mut barrier = 0;
+    while barrier < visible.len() {
+        if owner(barrier) != AlignedOwner::Marker {
+            barrier += 1;
+            continue;
+        }
+        // The side whose run before the marker has no paragraph before it.
+        let orphan = (0..2).find(|&side| {
+            let mut start = barrier;
+            let mut paragraphs = false;
+            while start > 0 {
+                match owner(start - 1) {
+                    AlignedOwner::Paragraph(Some(other)) if other == side => paragraphs = true,
+                    AlignedOwner::Block(Some(other)) if other == side => {}
+                    _ => break,
+                }
+                start -= 1;
+            }
+            paragraphs && !(start > 0 && matches!(owner(start - 1), AlignedOwner::Paragraph(_)))
+        });
+        let mut target = barrier + 1;
+        while target < visible.len() && owner(target) == AlignedOwner::Marker {
+            target += 1;
+        }
+        if let Some(side) = orphan {
+            if target == visible.len() || owner(target) != AlignedOwner::Paragraph(None) {
+                return Err(Error::Other(format!(
+                    "comparison cannot {} the paragraphs before the bookmark marker at {}: no paragraph before them can take their change, and no paragraph both versions hold follows the marker",
+                    if side == 0 { "delete" } else { "insert" },
+                    location(visible[barrier])
+                )));
+            }
+            for index in barrier..target {
+                carried[visible[index]] = Some(CarriedMarker {
+                    paragraph: visible[target],
+                    at_end: false,
+                    shared: true,
+                });
+            }
+            relocated = true;
+        }
+        barrier = target;
+    }
+    Ok(relocated)
 }

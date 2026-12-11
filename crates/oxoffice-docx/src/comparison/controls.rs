@@ -265,7 +265,7 @@ pub(super) fn compare_control_from_xml(
         // into the paragraph of that side beside it, and a marker both
         // versions hold ends the paragraphs before it for their marks as
         // the end of the content does (see `compare_body_impl`).
-        let carried_markers = carried_markers(
+        let mut carried_markers = carried_markers(
             aligned.len(),
             |position| {
                 let (side, content) = match aligned[position] {
@@ -282,11 +282,50 @@ pub(super) fn compare_control_from_xml(
                     },
                 ))
             },
+            &metadata.shared_bookmarks,
             |position| format!("{location}/content[{position}]"),
         )?;
-        let visible = (0..aligned.len())
-            .filter(|&position| carried_markers[position].is_none())
-            .collect::<Vec<_>>();
+        let visible_of = |carried: &[Option<CarriedMarker>]| {
+            (0..aligned.len())
+                .filter(|&position| carried[position].is_none())
+                .collect::<Vec<_>>()
+        };
+        let mut visible = visible_of(&carried_markers);
+        let one_sided_owner = |side: usize, content: &SdtContent| match content {
+            SdtContent::Paragraph(_) => AlignedOwner::Paragraph(Some(side)),
+            SdtContent::Table(_) | SdtContent::ContentControl(_) => AlignedOwner::Block(Some(side)),
+            _ => AlignedOwner::Other,
+        };
+        if relocate_kept_markers(
+            &visible,
+            |position| match aligned[position] {
+                (Some(left), Some(right)) => {
+                    match (original_content[left], edited_content[right]) {
+                        (SdtContent::RawXml(raw), SdtContent::RawXml(_))
+                            if raw_bookmark(raw).is_some() =>
+                        {
+                            AlignedOwner::Marker
+                        }
+                        (SdtContent::Paragraph(_), SdtContent::Paragraph(_)) => {
+                            AlignedOwner::Paragraph(None)
+                        }
+                        (
+                            SdtContent::Table(_) | SdtContent::ContentControl(_),
+                            SdtContent::Table(_) | SdtContent::ContentControl(_),
+                        ) => AlignedOwner::Block(None),
+                        _ => AlignedOwner::Other,
+                    }
+                }
+                (Some(left), None) => one_sided_owner(0, original_content[left]),
+                (None, Some(right)) => one_sided_owner(1, edited_content[right]),
+                (None, None) => AlignedOwner::Other,
+            },
+            &mut carried_markers,
+            |position| format!("{location}/content[{position}]"),
+        )? {
+            visible = visible_of(&carried_markers);
+        }
+        let (carried_markers, visible) = (carried_markers, visible);
         let visible_aligned = visible
             .iter()
             .map(|&position| aligned[position])
@@ -547,7 +586,7 @@ pub(super) fn compare_control_from_xml(
                 position,
                 |marker| {
                     let (side, content) = match aligned[marker] {
-                        (Some(left), None) => (0, original_content[left]),
+                        (Some(left), _) => (0, original_content[left]),
                         (None, Some(right)) => (1, edited_content[right]),
                         _ => return None,
                     };

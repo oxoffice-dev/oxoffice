@@ -547,3 +547,163 @@ fn a_toc_bookmark_starting_between_paragraphs_renamed_and_renumbered_is_no_chang
         assert_eq!(texts(&rejected(&mut doc)), texts(&original()));
     }
 }
+
+/// A one-cell table.
+fn one_cell_table(text: &str) -> String {
+    format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+    )
+}
+
+#[test]
+fn edits_before_a_body_level_bookmark_start_with_no_paragraph_before_them_are_tracked() {
+    // After a table, or at the start of the body, no paragraph before the
+    // edit can carry its change: the start goes at the start of the heading
+    // after it, which covers the same text.
+    let section_b = format!(
+        "{}{}",
+        body_marked_heading("Section B", 2),
+        plain_paragraph("Text of section B.")
+    );
+    let after_table = |edit: &str| {
+        format!(
+            "{}{}{edit}{section_b}",
+            plain_paragraph("First paragraph."),
+            one_cell_table("Cell")
+        )
+    };
+    let at_start = |edit: &str| format!("{edit}{section_b}");
+    for body in [&after_table as &dyn Fn(&str) -> String, &at_start] {
+        for edit in [
+            plain_paragraphs("Added", 1),
+            plain_paragraphs("Added", 2),
+            section_a(),
+        ] {
+            compare_both_ways(&body(""), &body(&edit));
+            compare_both_ways(&body(&edit), &body(""));
+        }
+    }
+    // The same at the start of a block control.
+    let control = |edit: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:tag w:val="t"/></w:sdtPr><w:sdtContent>{edit}{section_b}</w:sdtContent></w:sdt>{}"#,
+            plain_paragraph("After.")
+        )
+    };
+    compare_both_ways(&control(""), &control(&section_a()));
+    compare_both_ways(&control(&section_a()), &control(""));
+}
+
+#[test]
+fn adjacent_sections_deleted_or_inserted_with_their_body_level_bookmark_starts_are_tracked() {
+    let section = |name: &str, id: u32| {
+        format!(
+            "{}{}",
+            body_marked_heading(&format!("Section {name}"), id),
+            plain_paragraph(&format!("Text of section {name}."))
+        )
+    };
+    let body = |middle: &str| {
+        format!(
+            "{}{middle}{}",
+            plain_paragraph("First paragraph."),
+            section("C", 3)
+        )
+    };
+    let both = format!("{}{}", section("A", 1), section("B", 2));
+    compare_both_ways(&body(&both), &body(""));
+    compare_both_ways(&body(""), &body(&both));
+}
+
+#[test]
+fn edits_beside_a_body_level_bookmark_marker_that_nothing_can_hold_are_refused() {
+    // A section moved with its own (not generated) bookmark start: the moved
+    // heading cannot hold the start.
+    let named = |name: &str, text: &str| {
+        format!(
+            r#"<w:bookmarkStart w:id="9" w:name="{name}"/><w:p><w:r><w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="9"/></w:p>{}"#,
+            plain_paragraph("A long enough moved paragraph of text.")
+        )
+    };
+    let moved = named("intro", "Moved heading");
+    let rest = plain_paragraphs("Kept", 4);
+    let original = format!("{moved}{rest}");
+    let edited = format!("{rest}{moved}");
+    let error = doc_with_body(&original)
+        .compare(&doc_with_body(&edited), AUTHOR, DATE)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("other than a moved one"),
+        "{error}"
+    );
+    // Paragraphs inserted after a table and before a start both versions
+    // hold, with no paragraph after the start.
+    let body = |edit: &str| {
+        format!(
+            r#"{}{}{edit}<w:bookmarkStart w:id="2" w:name="_Toc2"/>{}{}"#,
+            plain_paragraph("First paragraph."),
+            one_cell_table("Cell"),
+            one_cell_table("Second"),
+            plain_paragraph("Last.")
+        )
+        .replacen(
+            "<w:t>Second</w:t>",
+            r#"<w:t>Second</w:t></w:r><w:bookmarkEnd w:id="2"/><w:r>"#,
+            1,
+        )
+    };
+    let error = doc_with_body(&body(""))
+        .compare(
+            &doc_with_body(&body(&plain_paragraphs("Added", 2))),
+            AUTHOR,
+            DATE,
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot insert the paragraphs before the bookmark marker at body/raw[2]"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_bookmark_starting_between_paragraphs_in_one_version_and_inside_the_heading_in_the_other_is_refused()
+ {
+    let inside = sections(&section_a(), "").replace(
+        r#"<w:bookmarkStart w:id="1" w:name="_Toc1"/><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:bookmarkStart w:id="1" w:name="_Toc1"/>"#,
+    );
+    let error = doc_with_body(&sections(&section_a(), ""))
+        .compare(&doc_with_body(&inside), AUTHOR, DATE)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains(
+            "cannot compare the bookmark start at body/raw[1]: the other version holds the same bookmark inside a paragraph"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_bookmark_start_between_paragraphs_replaced_by_another_is_refused() {
+    // A heading replaced with its own bookmark start, under another name:
+    // the two starts pair, and nothing tracks a bookmark.
+    let named = |name: &str, text: &str| {
+        sections(
+            &format!(
+                r#"<w:bookmarkStart w:id="1" w:name="{name}"/><w:p><w:r><w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#
+            ),
+            "",
+        )
+    };
+    let error = doc_with_body(&named("a", "Old heading"))
+        .compare(&doc_with_body(&named("x", "New heading")), AUTHOR, DATE)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains(
+            "cannot replace the bookmark marker between paragraphs at body/raw[1] with another one"
+        ),
+        "{error}"
+    );
+}
