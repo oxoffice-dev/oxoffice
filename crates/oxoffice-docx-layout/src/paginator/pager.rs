@@ -269,7 +269,7 @@ impl<'a> Pager<'a> {
     /// back part of the cursor.
     pub(super) fn space_before(&self, para: &ParagraphBlock) -> f64 {
         if self.cursor_y == 0.0 {
-            if self.pages.is_empty() && self.track_index == 0 && !self.has_content() {
+            if self.page_number == 1 && self.track_index == 0 && !self.has_content() {
                 if para.auto_space_before {
                     0.0
                 } else {
