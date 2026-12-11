@@ -359,8 +359,10 @@ jobs:
   # not in those shards: they render the corpus, once per test under
   # nextest, so they run together in one libtest process, in the `render`
   # leg (specs/2026-11-28-faster-pull-request-ci.md). The `system` leg of
-  # macOS and Windows builds only the crates that hold a `system` module:
-  # the build is most of it.
+  # macOS and Windows builds only the crates that hold a `system` module
+  # (scripts/system_crates.sh): the build is most of it. Fewer crates
+  # selected means other features of the third-party crates, so the cache of
+  # these platforms is filled with that selection (the Python job, below).
   # The render tests (specs/2026-11-21-render-fidelity.md) render the
   # corpus without its long files on Linux and skip it on macOS and
   # Windows (the render is the same bytes on every platform); the full
@@ -388,11 +390,13 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-      # The cache `main` saves (the Python job's first shard, below):
-      # downloaded crates and the third-party crates of both builds.
+      # The cache `main` saves (the Python job's filling leg, below):
+      # downloaded crates and the third-party crates of both builds. A key
+      # for Linux (the whole workspace), another for macOS and Windows (the
+      # crates of the system tests).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test
+          shared-key: ${{ runner.os == 'Linux' && 'test' || 'system' }}
           save-if: false
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
@@ -405,7 +409,8 @@ jobs:
         shell: bash
         env:
           OXOFFICE_RENDER: ${{ matrix.os == 'ubuntu-latest' && 'subset' || 'off' }}
-          SYSTEM_FLOOR: "59"
+          # 59 on macOS and 57 on Windows when it was written (two are for Unix only).
+          SYSTEM_FLOOR: "57"
           RENDER_FLOOR: "105"
         run: |
           set -euo pipefail
@@ -424,10 +429,7 @@ jobs:
           fi
           packages=(--workspace $PY_CRATES --exclude oxoffice-py-support)
           if [ "${{ matrix.label }}" = system ]; then
-            packages=()
-            for crate in $(grep -rlE '^[[:space:]]*mod system[[:space:]]*\{' crates --include='*.rs' | cut -d/ -f2 | sort -u); do
-              packages+=(-p "$crate")
-            done
+            packages=($(bash scripts/system_crates.sh))
             echo "crates with a system module: ${packages[*]}"
           fi
           select=(--cargo-profile scaling --locked "${packages[@]}" --lib --test '*')
@@ -466,16 +468,16 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-      # Only a run on main saves the cache (the first shard of each platform,
-      # on a key miss, and it compiles the Rust tests too, right after the
-      # wheel, so that the cache holds both builds); pull requests and the full
-      # checks restore it. Keeping both builds in one cache is what the one
-      # job of before did; full-checks.yml restores this key too.
+      # Only a run on main saves the cache (the filling leg of each platform:
+      # the first shard on Linux, the system leg on macOS and Windows; on a
+      # key miss, and it compiles the Rust tests too, right after the wheel,
+      # so that the cache holds both builds); pull requests and the full
+      # checks restore it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: cache
         with:
-          shared-key: test
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.fill }}
+          shared-key: ${{ runner.os == 'Linux' && 'test' || 'system' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && matrix.fill }}
           # Off: a cache is saved only once both builds succeeded (the step
           # after the compile turns it on for the rest of the job, so that a
           # failing test still saves it).
@@ -488,9 +490,14 @@ jobs:
           maturin build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
           python -m pip install dist/*.whl
       - name: Compile the Rust tests into the cache
-        if: ${{ github.ref == 'refs/heads/main' && matrix.fill && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && matrix.fill && steps.cache.outputs.cache-hit != 'true' }}
         shell: bash
-        run: cargo test --profile scaling --locked --workspace $PY_CRATES --exclude oxoffice-py-support --lib --test '*' --no-run
+        run: |
+          # What the Rust legs of this platform build on a commit: the whole workspace on Linux, the crates of the
+          # system tests on macOS and Windows.
+          packages=(--workspace $PY_CRATES --exclude oxoffice-py-support)
+          if [ "$RUNNER_OS" != Linux ]; then packages=($(bash scripts/system_crates.sh)); fi
+          cargo test --profile scaling --locked "${packages[@]}" --lib --test '*' --no-run
       # Both builds are in: the cache is worth saving whatever the tests say
       # (rust-cache's post step runs on success, or when this is 'true').
       - name: Save the cache even if a test fails
