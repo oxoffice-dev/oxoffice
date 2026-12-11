@@ -28,7 +28,7 @@ fn paragraph(children: &str) -> String {
 
 /// Accept or reject `id` on a fresh copy of `body`: the route the call
 /// takes (its in-place slots), its count and the texts after a reopen.
-fn resolve(body: &str, id: i32, accept: bool) -> (Option<Vec<usize>>, usize, Vec<String>) {
+fn resolve(body: &str, id: i64, accept: bool) -> (Option<Vec<usize>>, usize, Vec<String>) {
     let mut doc = doc_with_body(body);
     let slots = doc.revision_id_in_place_slots(id, accept);
     let count = if accept {

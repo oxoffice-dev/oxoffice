@@ -44,7 +44,7 @@ impl<'a> XmlTree<'a> {
             .iter()
             .filter_map(|element| element.revision.as_ref().map(|metadata| metadata.id))
             .collect::<HashSet<_>>();
-        let mark_id = |index: usize| -> Result<Option<i32>> {
+        let mark_id = |index: usize| -> Result<Option<i64>> {
             Ok(self
                 .word_attribute(index, "id")?
                 .and_then(|id| id.trim().parse().ok())

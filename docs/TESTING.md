@@ -15,7 +15,6 @@ push to main or a dispatch (both run the same jobs), `full` the full checks
 | `OXOFFICE_RENDER` | Which corpus files the render tests check against the baselines | `off`, `subset` (no `long-*` files), `full`; unset skips locally and fails under CI | PR, main: `subset` on Linux, `off` elsewhere; full: `full` |
 | `OXOFFICE_RENDER_UPDATE` | Rewrites the render baselines that moved, over the whole corpus | the reason of the update (required) | - |
 | `OXOFFICE_WORKFLOWS` | Workflow, writings and snapshot tests read every producer's copy, not one each | `full` | full only (PR and main run the sample) |
-| `OXOFFICE_SCALING` | Which timed calls the scaling tests run (needs a wheel without debug assertions) | `quick` (one set per area), `full` (every call); unset checks only that every call is timed | PR, main: `quick`; full: `full` on Linux, `quick` on Windows |
 | `OXOFFICE_SHARD` | Runs one shard of the Python tests (`conftest.py`) | `I/N` | PR, main: `N/4` per shard job |
 | `OXOFFICE_SNAPSHOTS_UPDATE` | Rewrites the CLI and deck snapshots a run reads; refused under CI; add `OXOFFICE_WORKFLOWS=full` to read them all | `1` | - |
 | `OXOFFICE_EXCEL_ANSWERS` | xlsx `rows_columns` test: reads the folder of Excel's answers | a folder | - |
@@ -25,36 +24,83 @@ push to main or a dispatch (both run the same jobs), `full` the full checks
 
 ## Scaling tests
 
-`crates/oxoffice-py/tests/test_{docx,pptx}_scaling.py` time every public
-mutating call in a document of N paragraphs and in one of 16N (a deck of N
-slides and one of 4N, or 16N for the calls that insert or move a slide
-before the others). `test_xlsx_scaling.py` times the reads of a workbook
-(bulk reads, the first read, single cells) and single-cell writes and style
-edits at N and 4N rows and cell styles: a read costs its cells, an edit its
-rows. The bodies of the Word documents carry the
-identifiers Word writes on every paragraph, run and row, so that each call
-takes the route a saved body takes. They need a build without debug assertions: debug builds
-check every edit against a copy of the whole document, so every call grows
-with it.
+`crates/oxoffice-py/tests/test_{docx,pptx}_scaling.py` count the bytes every
+public mutating call allocates in a document of N paragraphs and in one of 4N
+(a deck of N slides and one of 4N, or 16N for the calls that insert or move a
+slide before the others). `test_xlsx_scaling.py` counts the reads of a
+workbook (bulk reads, the first read, single cells) and single-cell writes and
+style edits at N and 4N rows and cell styles: a read costs its cells, an edit
+its rows. The bodies of the Word documents carry the identifiers Word writes
+on every paragraph, run and row, so that each call takes the route a saved
+body takes.
+
+The measure is the extension's own allocations (`scaling_bytes.py`), not a
+clock: exact, the same from one run to the next on one platform, whatever the
+load of the machine, so every call is checked on every commit (the Python
+shards of `ci.yml` run these files like the others, in parallel). The least of
+three calls on fresh targets counts, which removes the one-time read the first
+call of a freshly opened document pays. The bytes are the signal; the number of
+allocations is weaker (a copy of large buffers adds bytes, few allocations).
+
+The bound is a growth per unit added: `(large - small) / (units_large -
+units_small) <= SLOPE`, with `SLOPE = 256` bytes per added paragraph for the
+per-call docx tests (a call that edits its element allocates a few kilobytes
+whatever the body; one that copies the document allocates the document), a
+slope per row for the table setters, owner reads and long cells, per slide for
+pptx, and per row for the single-cell calls of xlsx. A read that is expected to
+grow with the document (a whole-document read, a bulk read of cells) keeps a
+linear bound: its bytes at the large size stay under a few times those at the
+small one, which a quadratic cost exceeds. Opening a document costs about 2
+seconds at 16N paragraphs and the counts are exact, so 4N is enough: at 4N and
+at 16N the same calls grow (the timed mode below uses 16N).
+
+The tests need a wheel with the counter and without debug assertions (debug
+builds check every edit against a copy of the whole document, so every call
+grows with it):
 
 ```bash
-maturin build --profile scaling -m crates/oxoffice-py/Cargo.toml -o dist
+maturin build --profile scaling -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
 pip install --force-reinstall dist/*.whl
-OXOFFICE_SCALING=quick pytest crates/oxoffice-py/tests   # the QUICK sets (ci.yml)
-OXOFFICE_SCALING=full pytest crates/oxoffice-py/tests    # every call (full-checks.yml)
+pytest crates/oxoffice-py/tests/test_docx_scaling.py -n 4
 ```
 
-Without `OXOFFICE_SCALING`, only the check that every mutating call is timed
-runs, and every timed docx call is made once, untimed, on a small document,
-which is then saved and opened again (by the class matrix of
-`test_docx_tracked_changes.py` for the calls it names, by
-`test_every_timed_call_runs_once` for the others): on a debug build that puts
-each of them under the whole-document cross-checks.
-A docx call of `GROWING` is a strict xfail tied to its issue: when a fix
-makes it flat, the XPASS fails the run until the call leaves the set. A call
-outside the band it is expected in (under 2.5 times, or 1.5 to 24 times for a
-docx call of `GROWING`) is measured again, so that a load spike on a runner
-neither fails a flat call nor reads as a fix.
+`alloc-counter` is a cargo feature of `oxoffice-py` (a counting global
+allocator and `oxoffice._oxoffice.allocated() -> (bytes, allocations)`): never
+a default feature, never in a release build, not in the `.pyi` stubs. A wheel
+built without it makes the scaling tests fail under `CI` and skip elsewhere,
+with the command above in the message; so does a debug build.
+
+A call known to grow (`GROWING` in the docx test, `GROWING_BANDS` in the pptx
+one) sits in a route (docx) or a band (pptx) of calls of nearly the same slope,
+each with a ceiling, about 1.5 times its largest slope. Its test ends in one of
+three ways: at most `SLOPE` (it has become flat: fail, remove it from the set),
+over the ceiling (it got worse: fail), in between (an expected failure). They
+are `pytest.fail` and `pytest.xfail`, not a marker, so that the ceiling is not
+swallowed. A call that grows faster than the body (over `LINEAR` times its bytes
+at the small size) fails. The four splice calls (a paragraph or a table put in
+the body) are held to `SPLICE_SLOPE = 64`. The first of the three calls, which
+the least hides, must stay under `LINEAR` times the first call at the small size
+(a first call that grows faster than the document fails). After the count, each
+docx call's small document is saved and opened again, so that a call that leaves
+a document that does not save fails here (the class matrix of
+`test_docx_tracked_changes.py` runs the calls in a session too).
+
+**What the count does not see.** A cost that grows in time and allocates nothing
+(a loop over every paragraph) passes the bytes. The timed mode covers it, for
+the release gate (`full-checks.yml`):
+
+```bash
+OXOFFICE_SCALING=timed pytest -n 0 crates/oxoffice-py/tests/test_{docx,pptx,xlsx}_scaling.py
+```
+
+It runs the same tests, which then also assert the clock criterion of the former
+timed tests (the least time at the large size under a ratio times the small one
+plus a floor: 2.5 and 5 ms, 1.25 and 0.5 ms for the splice calls, 2.5 and 0.3 ms
+for the table setters, 24 and 5 ms for the reads that follow the document), and
+the large docx document is 16N, not 4N. A clock needs a sequential run (`-n 0`)
+on a quiet runner: under load or xdist it fails calls that are fine. A call that
+fails on time and passes on bytes goes to `SLOW` of its file, with its measured
+ratio, an expected failure in the timed mode only.
 
 The formula evaluator has its own scaling check, chains of a million formulas
 calculated in both directions (`#[ignore]`d in the unit tests, which run a chain

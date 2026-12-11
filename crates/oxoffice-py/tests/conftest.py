@@ -1,13 +1,8 @@
 """Shared pytest wiring of the Python tests.
 
-The scaling tests (test_*_scaling.py) time every public mutating call at N and 16N (docx) or 4N (pptx, 16N for the
-calls that shift every slide), and the reads of a workbook at N and 4N rows (xlsx). They need a build without debug assertions (`maturin build --profile scaling` or
-`--release`): debug builds check every edit against a copy of the whole document, so every call grows with it.
-OXOFFICE_SCALING picks what runs:
-
-- unset: only the checks that every mutating call is timed, and each timed docx call made once, untimed
-- quick: also the calls of each module's QUICK set, for pull requests and main (ci.yml)
-- full: every call, in the full checks (full-checks.yml)
+The scaling tests (test_*_scaling.py) count the bytes every public mutating call allocates in a small and in a large
+document (scaling_bytes.py). They need a wheel built without debug assertions and with the `alloc-counter` feature:
+`maturin build --profile scaling --features alloc-counter`.
 
 OXOFFICE_SHARD=I/N runs the I-th of N shards of the tests (the CI of pull requests and main runs them on parallel
 runners, specs/2026-11-28-faster-pull-request-ci.md): each test goes to the shard its id's checksum picks, so the
@@ -18,33 +13,6 @@ import threading
 import zlib
 
 import pytest
-
-SCALING = os.environ.get("OXOFFICE_SCALING", "")
-TIMED_TESTS = (
-    "test_call_cost_does_not_grow_with_the_document",
-    "test_call_cost_does_not_grow_with_the_deck",
-    "test_read_cost_follows_the_cells_read",
-)
-
-
-def debug_build():
-    import oxoffice.docx._native as native
-
-    return native._debug_build
-
-
-def pytest_configure(config):
-    if SCALING not in ("", "quick", "full"):
-        raise pytest.UsageError(f"OXOFFICE_SCALING={SCALING!r}: use quick or full")
-    if SCALING and debug_build():
-        raise pytest.UsageError("OXOFFICE_SCALING needs a build without debug assertions: "
-                                "maturin build --profile scaling (or --release)")
-
-
-def selected(item):
-    if item.originalname not in TIMED_TESTS or SCALING == "full":
-        return True
-    return SCALING == "quick" and item.callspec.params["name"] in item.module.QUICK
 
 
 def shard():
@@ -65,7 +33,7 @@ def in_shard(item, wanted):
 
 def pytest_collection_modifyitems(config, items):
     wanted = shard()
-    kept = [item for item in items if selected(item) and in_shard(item, wanted)]
+    kept = [item for item in items if in_shard(item, wanted)]
     kept_ids = {id(item) for item in kept}
     config.hook.pytest_deselected(items=[item for item in items if id(item) not in kept_ids])
     items[:] = kept

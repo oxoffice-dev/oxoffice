@@ -168,7 +168,7 @@ fn a_paragraph_moved_to_the_end_after_a_moved_table_is_compared() {
 }
 
 /// The distinct revision ids of `doc`, in order.
-fn distinct_ids(doc: &Document) -> Vec<i32> {
+fn distinct_ids(doc: &Document) -> Vec<i64> {
     let mut seen = Vec::new();
     for id in ids(doc) {
         if !seen.contains(&id) {
@@ -222,7 +222,7 @@ fn named_moves(doc: &mut Document) -> usize {
 
 /// The body owners after resolving revision `id` alone, accepting it or
 /// rejecting it, as the text shows them: the other revisions stay tracked.
-fn resolved_alone(doc: &mut Document, id: i32, accept: bool) -> Vec<String> {
+fn resolved_alone(doc: &mut Document, id: i64, accept: bool) -> Vec<String> {
     let mut copy = reopen(doc);
     let resolved = if accept {
         copy.accept_revision_id(id)
@@ -332,7 +332,7 @@ fn paragraphs_moved_to_the_end_from_separate_places_keep_their_own_moves() {
 /// saved and reopened between the two.
 fn alone_then_rest(
     doc: &mut Document,
-    id: i32,
+    id: i64,
     accept: bool,
     rest_accepted: bool,
 ) -> Result<Vec<String>, String> {
@@ -360,7 +360,7 @@ struct TrailingMoves<'a> {
     name: &'a str,
     body: String,
     /// The destination ids of Alpha's move and Bravo's.
-    moves: [i32; 2],
+    moves: [i64; 2],
     /// Word's body owners for each row of `TRAILING_MOVE_ROWS`.
     word: [&'a [&'a str]; 8],
 }

@@ -52,7 +52,7 @@ struct Walk<'a, F> {
     written: F,
 }
 
-impl<F: Fn(i32) -> bool> Walk<'_, F> {
+impl<F: Fn(i64) -> bool> Walk<'_, F> {
     fn hides(&self, index: usize) -> bool {
         self.tree.elements[index]
             .revision
@@ -181,7 +181,7 @@ fn steps_of<'a>(
     tree: &'a XmlTree<'a>,
     xml: &'a [u8],
     hidden: &'a [RevisionKind],
-    written: impl Fn(i32) -> bool,
+    written: impl Fn(i64) -> bool,
 ) -> Result<Vec<Step>> {
     let mut steps = Vec::new();
     Walk {
@@ -323,7 +323,7 @@ pub(super) fn place_comment_marks(
     xml: &[u8],
     marks: &[TakenMark],
     hidden: &[RevisionKind],
-    written: impl Fn(i32) -> bool + Copy,
+    written: impl Fn(i64) -> bool + Copy,
 ) -> Result<Vec<u8>> {
     if marks.is_empty() {
         return Ok(xml.to_vec());

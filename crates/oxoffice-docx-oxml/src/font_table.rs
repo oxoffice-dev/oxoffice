@@ -125,6 +125,24 @@ impl FontRecord {
         }
     }
 
+    /// The `w:val` of the record's `w:panose1`, kept as written.
+    pub fn panose(&self) -> Option<String> {
+        self.raw_child_value(1)
+    }
+
+    /// The `w:val` of the record's `w:charset`, kept as written.
+    pub fn charset(&self) -> Option<String> {
+        self.raw_child_value(2)
+    }
+
+    /// The `w:val` of the child kept verbatim in `slot`.
+    fn raw_child_value(&self, slot: usize) -> Option<String> {
+        let (_, raw) = self.raw_children.iter().find(|(at, _)| *at == slot)?;
+        let text = std::str::from_utf8(raw).ok()?;
+        let after = &text[text.find("val=\"")? + 5..];
+        Some(after[..after.find('"')?].to_owned())
+    }
+
     /// Whether an attribute this record keeps, at any depth and in any
     /// namespace, has the value `value`. Its modelled faces' relationship ids
     /// are fields, not kept attributes.

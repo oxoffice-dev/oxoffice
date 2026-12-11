@@ -68,6 +68,22 @@ pub(super) fn publication_parents_at(
                 passed.push(index);
             }
         }
+        // The reader hands an element written `<w:p></w:p>` over as one empty
+        // event, as it does `<w:p/>`. A position between its two tags is
+        // inside that event, in the scope of the element itself.
+        if matches!(event, Event::Empty(_)) {
+            let after = reader.buffer_position() as usize;
+            if oxoffice_core::xml_element::element_span(&wrapped[before..after])
+                .is_ok_and(|span| !span.is_self_closing())
+            {
+                while let Some(&index) = pending.last()
+                    && opening.len() + positions[index] < after
+                {
+                    pending.pop();
+                    results[index] = Some(resolved_source_bindings(&reader));
+                }
+            }
+        }
         match event {
             Event::Start(_) => match resolved_source_bindings(&reader) {
                 Ok(bindings) => scopes.push(bindings),

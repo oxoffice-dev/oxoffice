@@ -304,6 +304,10 @@ pub struct ComparisonOptions {
     pub ignore_fields: bool,
     pub ignore_comments: bool,
     pub ignored_stories: Vec<ComparisonStoryKind>,
+    /// Compare each input that holds tracked changes in its accepted view, as
+    /// Word does, and report that in a diagnostic. Off, a change to a
+    /// paragraph that holds a tracked revision is refused.
+    pub accept_existing: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -312,7 +316,7 @@ struct FieldConversionWitness {
     instruction_changed: bool,
     form_changed: bool,
     input_complex: [bool; 2],
-    revision_ids: [i32; 2],
+    revision_ids: [i64; 2],
     generated_spans: [String; 2],
 }
 
@@ -323,7 +327,7 @@ struct FieldConversionWitness {
 #[derive(Clone, Debug)]
 struct WholeFieldWitness {
     source: FieldSourceOccurrence,
-    revision_id: i32,
+    revision_id: i64,
     generated_span: String,
 }
 
@@ -337,7 +341,7 @@ struct WholeFieldWitness {
 struct WholeHyperlinkWitness {
     owner: String,
     input_role: usize,
-    revision_id: i32,
+    revision_id: i64,
     generated_span: String,
     opening: HyperlinkOpening,
 }
@@ -401,7 +405,11 @@ struct Metadata<'a> {
 
 #[derive(Clone)]
 struct IdAllocator {
-    used: HashSet<i32>,
+    /// Every `w:id` the inputs hold, whatever its width: a producer may
+    /// write a revision id wider than 32 bits.
+    used: HashSet<i64>,
+    /// The next candidate. New ids stay in Word's 32-bit range, the smallest
+    /// unused one first, never one past a huge id the inputs hold.
     next: i32,
     /// Producer w bindings stay untouched. Newly written Word roots carry a
     /// local binding when that prefix has a different source meaning.
@@ -455,7 +463,7 @@ struct TextBoxMarkers {
 }
 
 impl IdAllocator {
-    fn new(used: HashSet<i32>) -> Self {
+    fn new(used: HashSet<i64>) -> Self {
         Self {
             used,
             next: 0,
@@ -493,21 +501,29 @@ impl IdAllocator {
         .map_err(utf8_error)
     }
 
-    fn allocate(&mut self) -> Result<i32> {
-        while self.used.contains(&self.next) {
+    /// The next unused id, always inside Word's 32-bit range.
+    fn allocate(&mut self) -> Result<i64> {
+        while self.used.contains(&i64::from(self.next)) {
             self.next = self
                 .next
                 .checked_add(1)
                 .ok_or_else(|| Error::Other("comparison revision ids are exhausted".to_owned()))?;
         }
-        let id = self.next;
+        let id = i64::from(self.next);
         self.used.insert(id);
         self.next = self.next.saturating_add(1);
         Ok(id)
     }
 
+    /// [`Self::allocate`] for the ids whose type is 32 bits wide (bookmark
+    /// ids and note custody pairs): it never goes past `i32::MAX`.
+    fn allocate_i32(&mut self) -> Result<i32> {
+        i32::try_from(self.allocate()?)
+            .map_err(|_| Error::Other("comparison ids are exhausted".to_owned()))
+    }
+
     fn allocate_note_token(&mut self) -> Result<i32> {
-        let id = self.allocate()?;
+        let id = self.allocate_i32()?;
         if id > 999_999_999 {
             return Err(Error::Other(
                 "comparison note custody token exceeds its nine-digit representation".into(),
@@ -527,7 +543,7 @@ impl IdAllocator {
         self.generated(Self::revision_with_id(kind, author, timestamp, inner, id))
     }
 
-    fn revision_with_id(kind: &str, author: &str, timestamp: &str, inner: &str, id: i32) -> String {
+    fn revision_with_id(kind: &str, author: &str, timestamp: &str, inner: &str, id: i64) -> String {
         let author = oxoffice_core::xml::escape_attribute_value(author);
         let timestamp = oxoffice_core::xml::escape_attribute_value(timestamp);
         format!(
@@ -540,7 +556,7 @@ impl IdAllocator {
         self.generated(Self::marker_with_id(kind, author, timestamp, id))
     }
 
-    fn marker_with_id(kind: &str, author: &str, timestamp: &str, id: i32) -> String {
+    fn marker_with_id(kind: &str, author: &str, timestamp: &str, id: i64) -> String {
         let author = oxoffice_core::xml::escape_attribute_value(author);
         let timestamp = oxoffice_core::xml::escape_attribute_value(timestamp);
         format!(r#"<w:{kind} w:id="{id}" w:author="{author}" w:date="{timestamp}"/>"#)
@@ -548,8 +564,8 @@ impl IdAllocator {
 }
 
 struct MovePairs {
-    original: Vec<Option<i32>>,
-    edited: Vec<Option<i32>>,
+    original: Vec<Option<i64>>,
+    edited: Vec<Option<i64>>,
 }
 
 impl Document {
@@ -597,6 +613,96 @@ impl Document {
     /// reconciled as for [`Document::compare`]. An ignored footnote or endnote
     /// story keeps this document's notes of that kind whole.
     pub fn compare_with_options(
+        &mut self,
+        edited: &Document,
+        author: &str,
+        timestamp: &str,
+        options: &ComparisonOptions,
+    ) -> Result<Vec<ComparisonDiagnostic>> {
+        if options.accept_existing {
+            return self.compare_accepted_views(edited, author, timestamp, options);
+        }
+        self.compare_with_options_inner(edited, author, timestamp, options)
+            .map_err(|error| self.hint_accept_existing(edited, error))
+    }
+
+    /// The comparison of the accepted views of both inputs, on copies: the
+    /// document changes only when the comparison holds.
+    fn compare_accepted_views(
+        &mut self,
+        edited: &Document,
+        author: &str,
+        timestamp: &str,
+        options: &ComparisonOptions,
+    ) -> Result<Vec<ComparisonDiagnostic>> {
+        let options = ComparisonOptions {
+            accept_existing: false,
+            ..options.clone()
+        };
+        let mut notes = Vec::new();
+        let mut original = self.clone_for_staging();
+        let mut accepted = |document: &mut Document, location: &str, whose: &str| {
+            let comments = document.comments().len();
+            let count = document.accept_all()?;
+            let dropped = comments.saturating_sub(document.comments().len());
+            if count > 0 {
+                let plural = |n: usize| if n == 1 { "" } else { "s" };
+                let mut message = format!(
+                    "accepted {count} existing tracked revision{} of the {whose} before comparing",
+                    plural(count)
+                );
+                if dropped > 0 {
+                    message.push_str(&format!(
+                        "; {dropped} comment{} of the deleted text dropped",
+                        plural(dropped)
+                    ));
+                }
+                notes.push(ComparisonDiagnostic {
+                    location: location.to_owned(),
+                    message,
+                });
+            }
+            Ok::<_, Error>(count)
+        };
+        accepted(&mut original, "original", "original")?;
+        let mut edited_copy = edited.clone_for_staging();
+        let edited_count = accepted(&mut edited_copy, "edited", "edited version")?;
+        let edited = if edited_count > 0 {
+            &edited_copy
+        } else {
+            edited
+        };
+        let mut diagnostics =
+            original.compare_with_options_inner(edited, author, timestamp, &options)?;
+        *self = original;
+        notes.append(&mut diagnostics);
+        Ok(notes)
+    }
+
+    /// A refusal that comes from a tracked revision of either input also
+    /// names the way out.
+    fn hint_accept_existing(&self, edited: &Document, error: Error) -> Error {
+        match error {
+            Error::Other(message)
+                if message.contains("tracked revision")
+                    && (self.holds_modeled_revisions() || edited.holds_modeled_revisions()) =>
+            {
+                Error::Other(format!(
+                    "{message}; --accept-existing (Python: accept_existing=True) compares the accepted view of their tracked changes"
+                ))
+            }
+            error => error,
+        }
+    }
+
+    fn holds_modeled_revisions(&self) -> bool {
+        !self.revisions().is_empty()
+            || self
+                .story_revisions()
+                .is_ok_and(|revisions| !revisions.is_empty())
+    }
+
+    fn compare_with_options_inner(
         &mut self,
         edited: &Document,
         author: &str,
@@ -1085,7 +1191,7 @@ impl Document {
         )?;
         tracked_xml =
             crate::document::close_content_fragment_namespaces(&tracked_xml, &generated_bindings)?;
-        let written = |id: i32| !input_ids.contains(&id);
+        let written = |id: i64| !input_ids.contains(&id);
         tracked_xml = deleted_text_box_contents(&tracked_xml, written, &mut metadata)?;
         // Moves in Word's shape, which Word reads as moves (F3).
         tracked_xml = move_pairs::name_moves(&tracked_xml, written, &mut metadata.ids)?;
@@ -1821,7 +1927,7 @@ struct TrailingState<'a> {
     single: bool,
     /// The moved paragraphs the emitted run paragraphs end with: their move
     /// id and the range of the output they fill.
-    block: Option<(i32, Range<usize>)>,
+    block: Option<(i64, Range<usize>)>,
 }
 
 /// A paragraph of the run of owners one side alone holds that ends the
@@ -1830,7 +1936,7 @@ struct TrailingRun<'a, 'l> {
     content: &'a BodyContent,
     paragraph: &'a CT_P,
     kind: &'static str,
-    move_id: Option<i32>,
+    move_id: Option<i64>,
     /// Whether it is replaced whole inside a complex field (see
     /// [`deleted_paragraph`]).
     carried: bool,
