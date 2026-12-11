@@ -11,7 +11,9 @@ use oxoffice_layout::{MediaId, Path};
 /// The whole image is placed so that the part left in shows exactly over the
 /// box, and the box clips what lies outside it. A crop that leaves nothing
 /// of the image (a side past the opposite one) is no crop: `None`, and the
-/// picture is drawn whole as before. A negative side pads the picture.
+/// picture is drawn whole as before, as is one with every side at zero (what
+/// Google writes for a picture it did not crop). A negative side pads the
+/// picture.
 pub(super) fn cropped_picture(
     crop: &SourceRect,
     width: f64,
@@ -19,6 +21,9 @@ pub(super) fn cropped_picture(
     media_id: MediaId,
     media: &MediaRegistry,
 ) -> Option<GroupElement> {
+    if *crop == SourceRect::default() {
+        return None;
+    }
     let side = |value: i32| f64::from(value) / 100_000.0;
     let (left, top, right, bottom) = (
         side(crop.left),
