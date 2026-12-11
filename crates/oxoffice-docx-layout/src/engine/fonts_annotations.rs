@@ -168,25 +168,18 @@ fn word_font_for_slot(
     theme: Option<&oxoffice_docx_oxml::theme::Theme>,
     slot: WordFontSlot,
 ) -> Option<String> {
-    // Explicit font name takes priority over the theme attribute beside it.
-    //
-    // Word prefers the theme attribute when a producer presents both for one
-    // slot, so this is a deliberate divergence, pre-declared under rule 5 of
-    // .claude/skills/differential-testing.md. A document authored through this
-    // facade never presents both for one slot, because setting either form
-    // clears the other, so the divergence is reachable only on a producer
-    // document the caller never edited. Leaving those bytes as written is what
-    // the no-op save contract requires.
     let explicit = match slot {
         WordFontSlot::Ascii => &rpr.font_ascii,
         WordFontSlot::HighAnsi => &rpr.font_hansi,
         WordFontSlot::EastAsia => &rpr.font_east_asia,
         WordFontSlot::ComplexScript => &rpr.font_cs,
     };
-    if explicit.is_some() {
-        return explicit.clone();
-    }
-
+    // The theme attribute beside an explicit name wins, as in Word (ECMA-376
+    // 17.3.2.26: a theme attribute overrides the name attribute of the same
+    // slot). A layer that names either form has replaced the other form
+    // inherited from a lower layer (`CT_RPr::merge_from`), so what is left
+    // here is one layer's own pair.
+    //
     // Each slot reads its own theme attribute. Reading `w:asciiTheme` for
     // every slot made `w:eastAsiaTheme` and `w:cstheme` inert and collapsed
     // majorEastAsia, minorEastAsia, majorBidi and minorBidi onto whatever the
@@ -197,26 +190,28 @@ fn word_font_for_slot(
         WordFontSlot::EastAsia => &rpr.font_east_asia_theme,
         WordFontSlot::ComplexScript => &rpr.font_cs_theme,
     }
-    .as_deref()?;
-    let theme = theme?;
-    match theme_ref {
-        // These four name the theme's `a:latin` typeface, which is the one
-        // `oxoffice_docx_oxml::theme::Theme` carries.
-        "majorAscii" | "majorHAnsi" => theme.major_font.as_deref(),
-        "minorAscii" | "minorHAnsi" => theme.minor_font.as_deref(),
-        // majorEastAsia, minorEastAsia, majorBidi and minorBidi name the
-        // theme's `a:ea` and `a:cs` typefaces. `Theme` models neither, so
-        // there is no entry to read and the answer here is None, which falls
-        // through to the run's own `w:ascii` family. Word behaves the same
-        // way, since `a:cs` is empty in every stock Office theme.
-        //
-        // Declining *here* is what stops a Latin face, which usually cannot
-        // draw the text, outranking the family the author named.
-        // `resolve_font_family` answers with that face only after both slots
-        // have declined, where there is nothing else left to answer with.
-        _ => None,
-    }
-    .map(str::to_owned)
+    .as_deref();
+    let themed = theme.zip(theme_ref).and_then(|(theme, theme_ref)| {
+        match theme_ref {
+            // These four name the theme's `a:latin` typeface, which is the one
+            // `oxoffice_docx_oxml::theme::Theme` carries.
+            "majorAscii" | "majorHAnsi" => theme.major_font.as_deref(),
+            "minorAscii" | "minorHAnsi" => theme.minor_font.as_deref(),
+            // majorEastAsia, minorEastAsia, majorBidi and minorBidi name the
+            // theme's `a:ea` and `a:cs` typefaces. `Theme` models neither, so
+            // there is no entry to read and the answer here is None, which
+            // falls through to the slot's own family. Word behaves the same
+            // way, since `a:cs` is empty in every stock Office theme.
+            //
+            // Declining *here* is what stops a Latin face, which usually
+            // cannot draw the text, outranking the family the author named.
+            // `resolve_font_family` answers with that face only after both
+            // slots have declined, where there is nothing else left.
+            _ => None,
+        }
+        .map(str::to_owned)
+    });
+    themed.or_else(|| explicit.clone())
 }
 
 /// Resolve a font family from already effective, cascaded run properties.
@@ -225,7 +220,7 @@ fn word_font_for_slot(
 /// properties before calling this function. It resolves font slots and theme
 /// references only and does not perform that cascade itself.
 ///
-/// Five steps, in order. The slot's explicit family, the slot's theme font,
+/// Five steps, in order. The slot's theme font, the slot's explicit family,
 /// then the same two for the `w:ascii` slot, then the Latin typeface for a
 /// non-Latin theme reference as a last resort, then None so the default
 /// applies.
@@ -1336,5 +1331,143 @@ pub(super) fn word_language_slot(character: char) -> Option<WordLanguageSlot> {
             Some(WordLanguageSlot::Direct)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxoffice_docx_oxml::properties::CT_RPr;
+    use oxoffice_docx_oxml::theme::Theme;
+
+    fn rpr(ascii: Option<&str>, ascii_theme: Option<&str>) -> CT_RPr {
+        CT_RPr {
+            font_ascii: ascii.map(str::to_owned),
+            font_ascii_theme: ascii_theme.map(str::to_owned),
+            ..CT_RPr::default()
+        }
+    }
+
+    #[test]
+    fn a_theme_font_beats_a_family_named_by_the_style_or_beside_it() {
+        let theme = Theme {
+            major_font: Some("Calibri Light".to_owned()),
+            minor_font: Some("Calibri".to_owned()),
+            ..Theme::default()
+        };
+        let style = rpr(Some("Times New Roman"), None);
+        let run = rpr(None, Some("minorHAnsi"));
+        // (style layer, run layer, family Word draws)
+        let cases = [
+            (&style, &run, "Calibri"),
+            // A run that names a family replaces the theme font of its style.
+            (
+                &rpr(None, Some("minorHAnsi")),
+                &rpr(Some("Arial"), None),
+                "Arial",
+            ),
+            // Both on one layer: the theme attribute wins.
+            (
+                &rpr(None, None),
+                &rpr(Some("Arial"), Some("majorHAnsi")),
+                "Calibri Light",
+            ),
+            // A reference the theme cannot answer leaves the family.
+            (
+                &rpr(None, None),
+                &rpr(Some("Arial"), Some("minorBidi")),
+                "Arial",
+            ),
+        ];
+        for (style, run, expected) in cases {
+            let mut effective = style.clone();
+            effective.merge_from(run);
+            assert_eq!(
+                resolve_font_family(&effective, Some(&theme), WordFontSlot::Ascii).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn a_layer_replaces_only_the_font_slots_it_names() {
+        let theme = Theme {
+            major_font: Some("Calibri Light".to_owned()),
+            minor_font: Some("Calibri".to_owned()),
+            ..Theme::default()
+        };
+        let style = CT_RPr {
+            font_ascii: Some("Times New Roman".to_owned()),
+            font_hansi: Some("Arial".to_owned()),
+            font_east_asia: Some("MS Mincho".to_owned()),
+            font_cs: Some("Arial".to_owned()),
+            ..CT_RPr::default()
+        };
+        // Each layer names one slot by theme: the three others keep the style's.
+        let layers = [
+            (
+                CT_RPr {
+                    font_ascii_theme: Some("minorHAnsi".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Calibri", "Arial", "MS Mincho", "Arial"],
+            ),
+            (
+                CT_RPr {
+                    font_hansi_theme: Some("majorHAnsi".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Times New Roman", "Calibri Light", "MS Mincho", "Arial"],
+            ),
+            (
+                CT_RPr {
+                    font_east_asia: Some("Yu Gothic".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Times New Roman", "Arial", "Yu Gothic", "Arial"],
+            ),
+            (
+                CT_RPr {
+                    font_cs: Some("Tahoma".to_owned()),
+                    ..CT_RPr::default()
+                },
+                [
+                    WordFontSlot::Ascii,
+                    WordFontSlot::HighAnsi,
+                    WordFontSlot::EastAsia,
+                    WordFontSlot::ComplexScript,
+                ],
+                ["Times New Roman", "Arial", "MS Mincho", "Tahoma"],
+            ),
+        ];
+        for (layer, slots, expected) in layers {
+            let mut effective = style.clone();
+            effective.merge_from(&layer);
+            for (slot, expected) in slots.into_iter().zip(expected) {
+                assert_eq!(
+                    resolve_font_family(&effective, Some(&theme), slot).as_deref(),
+                    Some(expected),
+                    "{layer:?}"
+                );
+            }
+        }
     }
 }
