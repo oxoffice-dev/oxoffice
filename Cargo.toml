@@ -204,30 +204,6 @@ overflow-checks = false
 [profile.scaling.package."*"]
 opt-level = 1
 
-# The wheel the Python tests run: the `scaling` profile, with the four crates
-# every call spends its time in (the XML model, the package, the shared
-# types, the number formats) optimised like a dependency. They hold more than
-# half of the time of the Python tests, which run about a third faster for
-# about twenty seconds more build. The Rust tests gain nothing from it and
-# keep `scaling` (specs/2026-12-11-one-suite-under-five-minutes.md).
-[profile.test-wheel]
-inherits = "scaling"
-
-[profile.test-wheel.package."*"]
-opt-level = 1
-
-[profile.test-wheel.package.oxoffice-docx-oxml]
-opt-level = 1
-
-[profile.test-wheel.package.oxoffice-core]
-opt-level = 1
-
-[profile.test-wheel.package.oxoffice-opc]
-opt-level = 1
-
-[profile.test-wheel.package.oxoffice-numfmt]
-opt-level = 1
-
 # zune-jpeg 0.5.16-rc3 (raw iMCU-row decoding, used to decode a JPEG over 64
 # megapixels strip by strip), vendored unchanged except that its version reads
 # 0.5.16: resvg asks for `^0.5.9`, which a pre-release never satisfies, and two

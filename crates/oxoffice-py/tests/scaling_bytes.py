@@ -8,7 +8,7 @@ The counter is the cargo feature `alloc-counter` of oxoffice-py: a counting glob
 `oxoffice._oxoffice.allocated() -> (bytes, allocations)`. It is built for these tests only (never a default feature,
 never in a release, not in the stubs):
 
-    maturin build --profile test-wheel -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
+    maturin build --profile scaling -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
 
 The scaling tests need a build without debug assertions too: a debug build checks every edit against a copy of the whole
 document, so every call grows with it.
@@ -26,7 +26,7 @@ import pytest
 
 CALLS = 3  # fresh targets a call is counted on in each document, the least counting (the first call of a freshly opened
 # document pays a one-time read)
-BUILD = "maturin build --profile test-wheel -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist"
+BUILD = "maturin build --profile scaling -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist"
 MODE = os.environ.get("OXOFFICE_SCALING", "")
 if MODE not in ("", "timed"):
     raise pytest.UsageError(f"OXOFFICE_SCALING={MODE!r}: use timed, or leave it unset")

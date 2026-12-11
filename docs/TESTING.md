@@ -59,7 +59,7 @@ builds check every edit against a copy of the whole document, so every call
 grows with it):
 
 ```bash
-maturin build --profile test-wheel -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
+maturin build --profile scaling -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
 pip install --force-reinstall dist/*.whl
 pytest crates/oxoffice-py/tests/test_docx_scaling.py -n 4
 ```
