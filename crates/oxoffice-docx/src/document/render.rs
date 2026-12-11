@@ -1552,6 +1552,26 @@ impl Document {
                     {
                         // The unbound authoritative projection remains renderable.
                     }
+                    // The header draws its first image watermark from the
+                    // `w:pict` a run also projects as a picture.
+                    if let oxoffice_docx_layout::WordStory::Header { relationship_id } = identity
+                        && headers.get(relationship_id).is_some_and(|header| {
+                            matches!(
+                                header.watermarks().first(),
+                                Some(oxoffice_docx_oxml::header_footer::VmlWatermark::Image { .. })
+                            )
+                        })
+                    {
+                        'first: for content in &mut body.content {
+                            if let BodyContent::Paragraph(paragraph) = content {
+                                for run in &mut paragraph.runs {
+                                    if run.drop_first_vml_drawing() {
+                                        break 'first;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     prepare_semantic_body_projection(&mut body.content)?;
                     story_bodies.insert(identity.clone(), body);
                 }
