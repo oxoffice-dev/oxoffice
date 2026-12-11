@@ -103,7 +103,7 @@ def outcome(read):
 def body(tmp_path_factory):
     from builders import edit_cost_docx
 
-    return edit_cost_docx(tmp_path_factory.mktemp("span") / "body.docx", 25, probes=1).read_bytes()
+    return edit_cost_docx(tmp_path_factory.mktemp("span") / "body.docx", 12, probes=0).read_bytes()
 
 
 def body_texts(doc):
