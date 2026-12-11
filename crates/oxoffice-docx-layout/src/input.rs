@@ -245,6 +245,12 @@ pub struct LayoutInput {
     /// Word add one paragraph's space after to the next one's space before.
     /// Word otherwise keeps only the larger of the two.
     pub do_not_use_html_paragraph_auto_spacing: bool,
+    /// Whether `w:compat/w:splitPgBreakAndParaMark` is on, which takes the
+    /// mark of a paragraph that ends in a page break to the next page. Word
+    /// otherwise keeps it on the page of the break, whatever the
+    /// compatibility mode, so a paragraph that holds only the break leaves no
+    /// empty line at the top of the next page.
+    pub split_page_break_and_paragraph_mark: bool,
     /// Document-wide OfficeMath defaults from the settings part.
     pub math_properties: Option<MathProperties>,
     /// Document-wide note policies from the settings part, footnotes then endnotes.

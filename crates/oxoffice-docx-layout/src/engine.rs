@@ -462,6 +462,7 @@ struct ReusableEngineContext {
     even_and_odd_headers: bool,
     gutter_at_top: bool,
     do_not_use_html_paragraph_auto_spacing: bool,
+    split_page_break_and_paragraph_mark: bool,
     default_tab_stop: Option<oxoffice_docx_oxml::units::Twips>,
     clamp_tabs_past_margin: bool,
     legacy_table_positioning: bool,
@@ -522,6 +523,7 @@ impl ReusableEngineContext {
             even_and_odd_headers: input.even_and_odd_headers,
             gutter_at_top: input.gutter_at_top,
             do_not_use_html_paragraph_auto_spacing: input.do_not_use_html_paragraph_auto_spacing,
+            split_page_break_and_paragraph_mark: input.split_page_break_and_paragraph_mark,
             default_tab_stop: input.default_tab_stop,
             clamp_tabs_past_margin: input.clamp_tabs_past_margin,
             legacy_table_positioning: input.legacy_table_positioning,
@@ -621,6 +623,7 @@ impl ReusableEngineContext {
             && self.gutter_at_top == input.gutter_at_top
             && self.do_not_use_html_paragraph_auto_spacing
                 == input.do_not_use_html_paragraph_auto_spacing
+            && self.split_page_break_and_paragraph_mark == input.split_page_break_and_paragraph_mark
             && self.default_tab_stop == input.default_tab_stop
             && self.clamp_tabs_past_margin == input.clamp_tabs_past_margin
             && self.legacy_table_positioning == input.legacy_table_positioning
