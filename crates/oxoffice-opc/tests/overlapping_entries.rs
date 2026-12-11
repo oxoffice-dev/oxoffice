@@ -8,13 +8,15 @@ use oxoffice_opc::{OpcError, OpcPackage, PackageReadLimits};
 
 const TYPES: &[u8] = br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bin" ContentType="application/octet-stream"/></Types>"#;
 
-/// A package of the types part and two stored entries, `a.bin` and `b.bin`.
+/// A package of the types part and three stored entries, `c.bin` (small),
+/// `a.bin` and `b.bin`.
 fn package_bytes() -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options =
         zip::write::SimpleFileOptions::DEFAULT.compression_method(zip::CompressionMethod::Stored);
     for (name, data) in [
         ("[Content_Types].xml", TYPES),
+        ("c.bin", &[3_u8; 10][..]),
         ("a.bin", &[1_u8; 200][..]),
         ("b.bin", &[2_u8; 200][..]),
     ] {
@@ -53,20 +55,55 @@ fn entries_that_overlap_are_refused_before_inflating() {
     assert!(error.to_string().contains("ZIP entries overlap"), "{error}");
 }
 
+/// The package with the bytes of `c.bin`, the first entry a reader inflates
+/// after the types part, damaged: reading it fails its checksum.
+fn with_c_damaged(mut bytes: Vec<u8>) -> Vec<u8> {
+    let at = bytes
+        .windows(10)
+        .position(|window| window == [3_u8; 10])
+        .unwrap();
+    bytes[at] = 4;
+    bytes
+}
+
+/// A refusal that comes from the central directory is reached before `c.bin`
+/// is read: were the entries inflated first, the damaged one would fail with
+/// a checksum error instead.
+fn refused_with(limits: PackageReadLimits) -> OpcError {
+    OpcPackage::from_reader_with_limits(Cursor::new(with_c_damaged(package_bytes())), limits)
+        .expect_err("the declared sizes pass a limit")
+}
+
 #[test]
 fn declared_sizes_over_the_total_limit_are_refused_before_inflating() {
-    let limits = PackageReadLimits {
+    let error = refused_with(PackageReadLimits {
         max_total_uncompressed_bytes: 300,
         ..PackageReadLimits::UNBOUNDED
-    };
-    let error = OpcPackage::from_reader_with_limits(Cursor::new(package_bytes()), limits)
-        .expect_err("the declared sizes pass the limit");
+    });
     assert!(
         matches!(
             error,
             OpcError::PackageLimitExceeded {
                 kind: "total uncompressed size",
                 limit: 300
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_declared_part_size_over_the_limit_is_refused_before_inflating() {
+    let error = refused_with(PackageReadLimits {
+        max_part_uncompressed_bytes: 190,
+        ..PackageReadLimits::UNBOUNDED
+    });
+    assert!(
+        matches!(
+            error,
+            OpcError::PackageLimitExceeded {
+                kind: "part size",
+                limit: 190
             }
         ),
         "{error}"
