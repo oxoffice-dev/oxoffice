@@ -216,7 +216,8 @@ impl WasmDocument {
             .iter()
             .map(|revision| {
                 let item = js_sys::Object::new();
-                set(&item, "id", revision.id());
+                // A JavaScript number holds a whole id exactly up to 2^53, as the ids producers write are.
+                set(&item, "id", revision.id() as f64);
                 set(&item, "author", revision.author());
                 // The name the command line and Python give the kind: `insertion`, `deletion`, `move_from`... `cell_deletion`.
                 set(&item, "kind", revision.kind().name());

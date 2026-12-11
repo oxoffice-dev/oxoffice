@@ -2880,6 +2880,12 @@ impl PyDocument {
     /// revisions take ids that no compared story of either document uses. Any other change to such a paragraph, table
     /// or content control raises ``DocxError`` with its location, and the document is left unchanged. Section
     /// properties holding revisions must also stay unchanged in both inputs. Changing them raises ``DocxError``.
+    /// The error names ``accept_existing=True``: Word's "compare as if tracked changes were accepted". With it, each
+    /// of this document and ``edited`` that holds tracked changes is compared in its accepted view, so the redline
+    /// holds only the new revisions, and the result says it with one ``ComparisonDiagnostic`` per such document
+    /// (location ``original`` or ``edited``: ``accepted N existing tracked revisions of the original before
+    /// comparing``, plus ``; N comments of the deleted text dropped`` when accepting a deletion removed comments). Neither input is changed by the acceptance, and a refused comparison leaves this document as it
+    /// was. Without tracked changes in either, it does nothing.
     ///
     /// Bookmark ids, which Word renumbers on every save, and the ``_Toc`` names a rebuilt table of contents gives its
     /// heading bookmarks are no change: a body bookmark both documents hold keeps this document's id, a heading
@@ -2913,6 +2919,7 @@ impl PyDocument {
         ignore_whitespace = false,
         ignore_fields = false,
         ignore_comments = false,
+        accept_existing = false,
         ignored_stories = None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -2927,6 +2934,7 @@ impl PyDocument {
         ignore_whitespace: bool,
         ignore_fields: bool,
         ignore_comments: bool,
+        accept_existing: bool,
         ignored_stories: Option<Vec<String>>,
     ) -> PyResult<Bound<'py, PyTuple>> {
         self.inner
@@ -2941,6 +2949,7 @@ impl PyDocument {
                     ignore_whitespace,
                     ignore_fields,
                     ignore_comments,
+                    accept_existing,
                     ignored_stories: ignored_stories
                         .iter()
                         .flatten()
@@ -5948,7 +5957,7 @@ impl PyDocument {
     /// Accept the one revision whose id is ``id`` (see ``Document.revisions``) and return the number accepted; an
     /// unknown id is not an error and returns 0. Every handle stays valid, those of the paragraph that held the
     /// revision included, which read the accepted text.
-    fn accept_revision_id(&mut self, py: Python<'_>, id: i32) -> PyResult<usize> {
+    fn accept_revision_id(&mut self, py: Python<'_>, id: i64) -> PyResult<usize> {
         const OPERATION: &str = "Document.accept_revision_id";
         if let Some(count) = self.revision_id_in_place(py, id, true, OPERATION)? {
             return Ok(count);
@@ -5961,7 +5970,7 @@ impl PyDocument {
     /// Reject the revision whose id is ``id`` (see ``Document.revisions``); returns the number of revisions rejected,
     /// ``0`` when no revision has that id. Every handle stays valid, those of the paragraph that held the revision
     /// included, which read the rejected text.
-    fn reject_revision_id(&mut self, py: Python<'_>, id: i32) -> PyResult<usize> {
+    fn reject_revision_id(&mut self, py: Python<'_>, id: i64) -> PyResult<usize> {
         const OPERATION: &str = "Document.reject_revision_id";
         if let Some(count) = self.revision_id_in_place(py, id, false, OPERATION)? {
             return Ok(count);

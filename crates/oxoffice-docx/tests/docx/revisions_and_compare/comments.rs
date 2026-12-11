@@ -165,6 +165,31 @@ fn a_comment_whose_mark_an_accepted_deletion_holds_goes_with_it() {
 }
 
 #[test]
+fn accept_existing_says_how_many_comments_the_accepted_deletions_took() {
+    // The deletion holds the comment's end: accepting it removes the comment.
+    let mut original = comment_ending_inside_a_revision("del");
+    assert_eq!(original.comments().len(), 1);
+    let edited = doc_with_body(
+        r#"<w:p><w:r><w:t xml:space="preserve">Kept </w:t></w:r><w:r><w:t xml:space="preserve"> tail amended</w:t></w:r></w:p>"#,
+    );
+    let options = ComparisonOptions {
+        accept_existing: true,
+        ..Default::default()
+    };
+    let notes = original
+        .compare_with_options(&edited, AUTHOR, DATE, &options)
+        .unwrap();
+    let said: Vec<_> = notes.iter().map(|note| note.message.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "accepted 2 existing tracked revisions of the original before comparing; 1 comment of the deleted text dropped"
+        ]
+    );
+    assert!(original.comments().is_empty());
+}
+
+#[test]
 fn a_comment_whose_mark_a_rejected_insertion_holds_goes_with_it() {
     // W9: the reference run alone is enough, the range start left aside.
     let mut doc = comment_ending_inside_a_revision("ins");

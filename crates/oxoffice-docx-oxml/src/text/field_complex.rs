@@ -1134,7 +1134,8 @@ pub(crate) fn inline_field_paragraph_from_facts(
                         || is_word_element(name.as_ref(), b"commentRangeEnd", &scope)
                     {
                         let Some(id) = optional_word_attribute(&root, b"id", &scope)
-                            .and_then(|value| value.parse().ok())
+                            .map(|value| crate::shared::whole_number(&root, "w:id", &value))
+                            .transpose()?
                         else {
                             paragraph.extra_xml.push((at, raw));
                             if let Some(maps) = &mut source_maps {

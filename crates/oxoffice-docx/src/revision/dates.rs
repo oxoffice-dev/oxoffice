@@ -184,8 +184,8 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 /// range marks of a move, which Word writes with `w:date` alone (W7).
 pub(crate) fn dated_in_utc(
     xml: &[u8],
-    ids: &HashSet<i32>,
-) -> Result<(Option<Vec<u8>>, HashSet<i32>)> {
+    ids: &HashSet<i64>,
+) -> Result<(Option<Vec<u8>>, HashSet<i64>)> {
     let tree = XmlTree::parse(xml)?;
     let (mut inserts, mut held) = (Vec::new(), HashSet::new());
     for element in &tree.elements {

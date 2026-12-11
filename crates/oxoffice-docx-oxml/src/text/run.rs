@@ -297,9 +297,10 @@ impl RunChildPlan {
                     .unwrap_or_default(),
             )),
             A::FootnoteReference | A::EndnoteReference => {
-                let id = optional_word_attribute(start, b"id", prefixes)
-                    .and_then(|value| value.parse::<i32>().ok())
-                    .unwrap_or(0);
+                let id = match optional_word_attribute(start, b"id", prefixes) {
+                    Some(value) => crate::shared::whole_number::<i32>(start, "w:id", &value)?,
+                    None => 0,
+                };
                 let custom_mark = optional_word_attribute(start, b"customMarkFollows", prefixes)
                     .filter(|value| crate::shared::ST_OnOff::parse(value) == Some(true))
                     .map(|_| String::new());
