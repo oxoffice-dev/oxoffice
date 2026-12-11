@@ -317,9 +317,10 @@ impl NotePart {
         Ok(self.retained_records()?.len().saturating_sub(specials))
     }
 
-    /// This part without its producer identities (see [`producer_identity`]).
-    /// Word writes new rsids and paragraph ids into the separators on every
-    /// save, so the shells of two saves compare alike without them.
+    /// This part without its producer identities (see [`producer_identity`])
+    /// and without the formatting of its separators. Word writes new rsids
+    /// and paragraph ids into the separators on every save, so the shells of
+    /// two saves compare alike without them.
     fn without_producer_identities(&self) -> Result<Self> {
         let tree = crate::revision::XmlTree::parse(self.xml.as_bytes())?;
         let mut edits = Vec::new();
@@ -365,37 +366,32 @@ impl NotePart {
                 edits.push((node.start..node.open_end, opening));
             }
         }
-        // A producer's font hint on a paragraph mark is how it chose a face
-        // for the mark itself, which the separator paragraphs hold no text
-        // under: a mark whose only property is that hint holds none.
-        for (index, node) in tree.elements.iter().enumerate() {
-            let in_paragraph_properties = node.word
-                && node.local == "rPr"
-                && node.parent.is_some_and(|parent| {
-                    tree.elements[parent].word && tree.elements[parent].local == "pPr"
-                });
-            if !in_paragraph_properties {
-                continue;
-            }
-            let children = tree
-                .elements
-                .iter()
-                .filter(|child| child.parent == Some(index))
-                .collect::<Vec<_>>();
-            let only_hints = !children.is_empty()
-                && children.iter().all(|child| {
-                    child.word
-                        && child.local == "rFonts"
-                        && child.empty
-                        && self.xml[child.start..child.open_end]
-                            .split_whitespace()
-                            .skip(1)
-                            .all(|attribute| attribute.starts_with("w:hint=") || attribute == "/>")
-                });
-            if only_hints {
-                edits.push((node.start..node.end, String::new()));
+        // A separator, continuation separator or continuation notice is
+        // compared by its kind and its content: the formatting a producer
+        // gives its paragraphs and runs (font hints, language, proofing
+        // marks, sizes, none at all or an empty element) draws the same line.
+        let special = |owner: &NoteOwner| {
+            matches!(
+                owner.kind,
+                RawNoteType::Separator
+                    | RawNoteType::ContinuationSeparator
+                    | RawNoteType::ContinuationNotice
+            )
+        };
+        let mut dropped: Vec<Range<usize>> = Vec::new();
+        for node in &tree.elements {
+            if node.word
+                && matches!(node.local.as_str(), "pPr" | "rPr")
+                && self
+                    .owners
+                    .iter()
+                    .any(|owner| special(owner) && owner.inner.contains(&node.start))
+                && dropped.last().is_none_or(|last| node.start >= last.end)
+            {
+                dropped.push(node.start..node.end);
             }
         }
+        edits.extend(dropped.into_iter().map(|range| (range, String::new())));
         drop(tree);
         edits.sort_by_key(|(range, _)| range.start);
         let mut xml = self.xml.clone();

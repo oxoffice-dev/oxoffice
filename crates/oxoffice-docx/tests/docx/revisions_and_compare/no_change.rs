@@ -120,6 +120,37 @@ fn a_header_and_footer_reached_through_other_relationship_ids_are_no_change() {
     assert_eq!(texts(&accepted(&mut doc)), ["Body."]);
 }
 
+#[test]
+fn a_header_relationship_no_section_refers_to_is_ignored() {
+    // Word can leave the relationship of a header it no longer uses behind,
+    // here to a part the package lacks.
+    let with_orphan = |body: &str| {
+        let mut doc = doc_with_story_ids(body, ["rId10", "rId11"]);
+        let mut package =
+            oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(doc.to_bytes().unwrap()))
+                .unwrap();
+        package
+            .get_or_create_part_rels("/word/document.xml")
+            .items
+            .push(oxoffice_opc::Relationship {
+                id: "rId30".to_owned(),
+                rel_type:
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
+                        .to_owned(),
+                target: "header9.xml".to_owned(),
+                target_mode: None,
+            });
+        let mut out = std::io::Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        Document::from_bytes(&out.into_inner()).unwrap()
+    };
+    resolves_both_ways(
+        || doc_with_story_ids("Body text.", ["rId10", "rId11"]),
+        || with_orphan("Body changed."),
+        "orphan header relationship",
+    );
+}
+
 // ---- Comparing editors' files ----
 // A comparison of the corpus report costs seconds in a debug build, so these
 // tests compare once and read the redline back through its resolved copy.
@@ -513,9 +544,12 @@ fn proofing_marks_written_on_one_side_only_are_no_change() {
 #[test]
 fn note_separators_written_again_by_word_are_no_change() {
     // Word gives the separator paragraphs of the notes part new revision and
-    // paragraph ids on every save, and some writers a font hint on their
-    // paragraph mark: an edit elsewhere still compares.
-    let separators = |body: &str, written_again: bool, mark_hint: bool| {
+    // paragraph ids on every save, and writers format their paragraphs and
+    // runs another way (a font hint or a language on the mark, none at all):
+    // an edit elsewhere still compares. What the separator holds is still
+    // seen.
+    const SPACING: &str = r#"<w:pPr><w:spacing w:after="0"/></w:pPr>"#;
+    let separators = |body: &str, written_again: bool, paragraph: &str, run: &str| {
         let mut doc = doc_with_notes(&[(body, Some("A note."))]);
         with_part_edited(&mut doc, "word/footnotes.xml", |xml| {
             let xml = xml.replacen(
@@ -527,34 +561,54 @@ fn note_separators_written_again_by_word_are_no_change() {
                 .into_iter()
                 .fold(xml, |xml, kind| {
                     let owner = xml.find(&format!(r#"w:type="{kind}""#)).expect(kind);
-                    let paragraph = owner + xml[owner..].find("<w:p").unwrap() + "<w:p".len();
+                    let paragraph_at = owner + xml[owner..].find("<w:p").unwrap() + "<w:p".len();
                     let identities = if written_again {
                         r#" w14:paraId="4C94623E" w:rsidR="00CC2905""#
                     } else {
                         ""
                     };
-                    let hint = if mark_hint {
-                        r#"<w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr>"#
-                    } else {
-                        ""
-                    };
-                    let (head, tail) = xml[paragraph..].split_once('>').unwrap();
+                    let (head, tail) = xml[paragraph_at..].split_once('>').unwrap();
+                    let tail =
+                        tail.replacen(&format!("<w:{kind}/>"), &format!("{run}<w:{kind}/>"), 1);
                     format!(
-                        r#"{}{identities}{head}><w:pPr><w:spacing w:after="0"/>{hint}</w:pPr>{tail}"#,
-                        &xml[..paragraph]
+                        "{}{identities}{head}>{paragraph}{tail}",
+                        &xml[..paragraph_at]
                     )
                 })
         })
     };
-    for mark_hint in [false, true] {
-        let original = || separators("Body text.", false, false);
-        let edited = || separators("Body changed.", true, mark_hint);
+    let original = || separators("Body text.", false, SPACING, "");
+    for (case, paragraph, run) in [
+        ("identities only", SPACING, ""),
+        (
+            "font hint on the mark",
+            r#"<w:pPr><w:spacing w:after="0"/><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr></w:pPr>"#,
+            "",
+        ),
+        (
+            "language and size on the mark",
+            r#"<w:pPr><w:spacing w:after="0"/><w:rPr><w:lang w:val="fr-FR"/><w:sz w:val="40"/></w:rPr></w:pPr>"#,
+            "",
+        ),
+        ("no paragraph properties", "", ""),
+        ("empty paragraph properties", "<w:pPr/>", ""),
+        (
+            "run properties",
+            SPACING,
+            r#"<w:rPr><w:noProof/><w:rFonts w:hint="eastAsia"/></w:rPr>"#,
+        ),
+    ] {
+        let edited = || separators("Body changed.", true, paragraph, run);
         assert!(
             part_xml(&mut edited(), "footnotes.xml").contains("00CC2905"),
             "the separators are written again"
         );
-        resolves_both_ways(original, edited, &format!("separators, hint {mark_hint}"));
+        resolves_both_ways(original, edited, case);
     }
+    // A separator that holds text is not the same separator.
+    let text = || separators("Body changed.", true, SPACING, r#"<w:t>Note:</w:t>"#);
+    let refused = original().compare(&text(), AUTHOR, DATE).unwrap_err();
+    assert!(refused.to_string().contains("shell changed"), "{refused}");
 }
 
 #[test]

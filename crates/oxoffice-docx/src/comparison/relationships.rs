@@ -150,6 +150,13 @@ fn remap_equivalent_owner_relationships(
             let parts = chart_parts.remove(&right.id).unwrap_or_default();
             reserve_comparison_chart_parts(original, edited, parts, reserved_media, charts)?;
             unmatched_charts.push((right.clone(), source_part));
+        } else if (right.rel_type == rel_types::HEADER || right.rel_type == rel_types::FOOTER)
+            && crate::document::relationship_is_internal(right)
+        {
+            // A header or footer that no original relationship names stays
+            // with the edited package, where the section that refers to it
+            // is refused; one no section refers to is no content at all.
+            continue;
         } else if right.rel_type == rel_types::HYPERLINK
             || !crate::document::relationship_is_internal(right)
         {
