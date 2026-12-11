@@ -94,6 +94,7 @@ impl PyDocument {
 
     /// Open the document at ``path``, a filesystem path or a seekable binary stream read from its start (use
     /// ``Document.from_bytes`` for bytes). ``PackageError`` when the file is missing or is not a valid package.
+    /// A Strict Open XML document is read as the Transitional one it twins, and a save writes Transitional.
     /// Static method.
     #[staticmethod]
     fn open(path: &Bound<'_, PyAny>, py: Python<'_>) -> PyResult<Self> {
@@ -101,7 +102,8 @@ impl PyDocument {
     }
 
     /// Static method: opens a document from the bytes of a .docx or .dotx file. Raises ``PackageError`` when the
-    /// bytes are not a valid package.
+    /// bytes are not a valid package. A Strict Open XML document is read as the Transitional one it twins, and a
+    /// save writes Transitional.
     #[staticmethod]
     fn from_bytes(bytes: &[u8], py: Python<'_>) -> PyResult<Self> {
         oxoffice_docx::Document::from_bytes(bytes)

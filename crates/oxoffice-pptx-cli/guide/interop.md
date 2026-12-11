@@ -17,6 +17,11 @@ and tell the user the rest in one line. Only what was seen in Google Slides is l
 - **Soft edges, glow, artistic effects** of pictures and shapes: dropped. Reflection and outer shadow are kept.
 - **EMF and WMF pictures** are shown (simple ones were tried): nothing to replace.
 
+## Strict Open XML
+
+A deck saved by PowerPoint as Strict Open XML (purl.oclc.org/ooxml namespaces) is read as the Transitional deck it twins. The save writes
+Transitional, so the file no longer says Strict (PowerPoint opens it all the same): keep the original when Strict matters.
+
 ## PowerPoint for Mac
 
 It drops embedded fonts when it saves a deck: embed the fonts last (`oxoffice pptx font embed`, `prs.embed_font`), after its last save.

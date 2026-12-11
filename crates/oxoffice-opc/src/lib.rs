@@ -23,6 +23,7 @@ pub mod properties;
 pub mod relationship;
 #[cfg(feature = "digital-signatures")]
 mod signature;
+pub mod strict;
 
 pub use compound::{CompoundFile, compound_file};
 pub use content_types::{ContentType, ContentTypes};

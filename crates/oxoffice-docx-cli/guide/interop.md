@@ -12,6 +12,7 @@ the next one must still open what you save. What matters when you edit with oxof
 | content controls `w:sdt` with `w:tag goog_rdk_N` around runs or paragraphs | Google Docs | read, replaced and commented on like the text around them (`Comment.anchor_text` reads through them, and a moved comment leaves no empty wrapper behind); a redline ignores a control that differs only by `w:id` or `w:tag` |
 | the table of contents in a `w:sdt` with `w:docPartObj` | Word, Google Docs | one body block: `find_content_indices(heading)` skips its entries; a redline adds or removes it whole, and Word resolves it cleanly |
 | field instruction packed in one run (begin, instruction, separate), PAGE / NUMPAGES without a cached result | Google Docs | oxoffice reads and refreshes them, and a redline after refreshing them compares |
+| Strict Open XML (Save As, Strict Open XML Document, namespaces under purl.oclc.org/ooxml) | Word | read as the Transitional document it twins; the save writes Transitional, so the file no longer says Strict (Word opens it all the same), keep the original when Strict matters |
 | a default namespace on the root of each part | Google Docs | harmless for reading and most edits |
 | measurements with a floating-point tail (`w:gridCol w:w="2210.0000000000005"`, `w:ind w:hanging="226.99999999999977"`, `w:trHeight`, `w:pgMar`) | Google Docs | oxoffice reads each as the nearest integer |
 | an empty `word/comments.xml` | Google Docs | kept byte for byte by a save |

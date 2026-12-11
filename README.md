@@ -160,6 +160,7 @@ grows.
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
+| Strict Open XML | ✅ | ✅ | — | a document or deck saved by Word or PowerPoint as Strict Open XML (`purl.oclc.org` namespaces) is read as the Transitional one it twins, as a workbook is; a save writes Transitional, which Office opens |
 | Text, runs, find and replace | ✅ | ✅ | ✅ | counted replacements that keep formatting and refuse text they cannot reach; non-breaking hyphens and positional tabs read, counted and replaced |
 | Styles | ✅ | ✅ | ✅ | |
 | Lists and numbering | ✅ | ✅ | ✅ | |
@@ -184,6 +185,7 @@ grows.
 
 | Family | Read | Edit | Create | Notes |
 | --- | :---: | :---: | :---: | --- |
+| Strict Open XML | ✅ | ✅ | — | a deck saved by Word or PowerPoint as Strict Open XML (`purl.oclc.org` namespaces) is read as the Transitional one it twins, as a workbook is; a save writes Transitional, which Office opens |
 | Slides | ✅ | ✅ | ✅ | add, duplicate, import, move, hide and remove, sections following each slide; after a slide edit the save refreshes the slide counts and drops the title lists and word counts it does not recount; the package thumbnail, which pictures the first slide, is dropped after any edit that can change the first slide (a slide, the slide order or size, a layout, a master, a theme, a chart, a picture or any other part) and kept byte for byte after a save without such an edit (notes and document properties included) |
 | Shapes and groups | ✅ | ✅ | ✅ | every shape walked, groups included; align, distribute, z-order, glued connectors |
 | Text | ✅ | ✅ | ✅ | replacements that keep run formatting, bullets and numbering |
@@ -381,8 +383,8 @@ Each workstream gets a spec in `specs/` before work starts; nothing there is a p
 
 From the rdocx roadmap we leave out, unless a real need shows up: the
 watermark and shadow qualification work, SmartArt and VML authoring, web
-extensions and task panes, executable attachments, strict-conformance
-qualification and the external benchmark campaign. On the spreadsheet
+extensions and task panes, executable attachments and the external benchmark
+campaign. On the spreadsheet
 side, unless a real need shows up too: adding charts, pictures and pivot
 tables to a workbook (those it holds are kept), the Data Model, Power
 Query, Office Scripts, running or writing macros, and the `.xls`, `.xlsb`
