@@ -19,7 +19,8 @@ from builders import edit_cost_docx
 
 STALE = "stale"
 EDITED = 3  # a body paragraph of six runs, Word's identifiers on each
-HOLDER = 25  # the empty paragraph that holds the first section's properties
+BODY = 12  # body paragraphs of the shared document: a table follows the tenth
+HOLDER = BODY  # the empty paragraph that holds the first section's properties
 
 
 def outcome(read):
@@ -37,7 +38,7 @@ def debug_build():
 
 @pytest.fixture(scope="module")
 def body(tmp_path_factory):
-    path = edit_cost_docx(tmp_path_factory.mktemp("xml-in-place") / "body.docx", 25, probes=1)
+    path = edit_cost_docx(tmp_path_factory.mktemp("xml-in-place") / "body.docx", BODY, probes=1)
     return path.read_bytes()
 
 

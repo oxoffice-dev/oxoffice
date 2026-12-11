@@ -52,6 +52,7 @@ use oxoffice_layout::{
 };
 
 mod drawings;
+mod vml_shapes;
 pub(crate) use drawings::{paragraph_anchors, paragraph_inline_boxes};
 mod field_format;
 mod fonts_annotations;

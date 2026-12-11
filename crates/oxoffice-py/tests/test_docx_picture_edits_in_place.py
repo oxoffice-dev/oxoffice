@@ -23,7 +23,7 @@ from test_docx_paragraph_edits_in_place import EDITED, STALE, debug_build, outco
 
 @pytest.fixture(scope="module")
 def body(tmp_path_factory):
-    path = edit_cost_docx(tmp_path_factory.mktemp("pictures") / "body.docx", 25, picture_side=20, probes=1)
+    path = edit_cost_docx(tmp_path_factory.mktemp("pictures") / "body.docx", 12, picture_side=20, probes=1)
     return path.read_bytes()
 
 

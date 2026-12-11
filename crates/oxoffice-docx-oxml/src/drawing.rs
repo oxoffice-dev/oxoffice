@@ -473,6 +473,9 @@ pub struct CT_Anchor {
     pub source_namespace_bindings: Vec<(String, String)>,
     /// Shape content, when the anchor holds a `wps:wsp` rather than a picture.
     pub shape: Option<CT_Shape>,
+    /// The shapes of a VML `w:pict` that is no lone picture: layout only,
+    /// never written. The `w:pict` stays in its run.
+    pub vml: Option<Box<crate::vml_shapes::VmlShapes>>,
 }
 
 /// The `a:graphicData` URI of one Word shape (`wps:wsp`).
@@ -1056,6 +1059,7 @@ impl CT_Anchor {
             raw_xml: None,
             source_namespace_bindings: Vec::new(),
             shape: None,
+            vml: None,
         }
     }
 
@@ -1354,6 +1358,7 @@ impl CT_Anchor {
             raw_xml: None, // Will be set by CT_Drawing::from_xml
             source_namespace_bindings: Vec::new(),
             shape,
+            vml: None,
         })
     }
 
@@ -1528,6 +1533,9 @@ pub struct CT_Inline {
     /// Shape content, when the drawing holds a `wps:wsp` rather than a
     /// picture: a text box placed in line with text.
     pub shape: Option<CT_Shape>,
+    /// The shapes of a VML `w:pict` that is no lone picture: layout only,
+    /// never written. The `w:pict` stays in its run.
+    pub vml: Option<Box<crate::vml_shapes::VmlShapes>>,
 }
 
 impl CT_Inline {
@@ -1548,6 +1556,7 @@ impl CT_Inline {
             raw_xml: None,
             doc_pr_id_unallocated: false,
             shape: None,
+            vml: None,
         }
     }
 
@@ -1569,6 +1578,7 @@ impl CT_Inline {
             raw_xml: None,
             doc_pr_id_unallocated: false,
             shape: None,
+            vml: None,
         }
     }
 
@@ -1737,6 +1747,7 @@ impl CT_Inline {
             raw_xml: None, // Will be set by CT_Drawing::from_xml
             doc_pr_id_unallocated: false,
             shape: shape.filter(|_| word_shape_graphic),
+            vml: None,
         })
     }
 

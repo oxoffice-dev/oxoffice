@@ -14,7 +14,7 @@ from test_docx_comment_edits import before, body_range, debug_build, handles_tak
 @pytest.fixture(scope="module")
 def saved(tmp_path_factory):
     """The edit-cost document with a footnote on paragraph 2 and an endnote on paragraph 4."""
-    path = edit_cost_docx(tmp_path_factory.mktemp("removals") / "plain.docx", 12)
+    path = edit_cost_docx(tmp_path_factory.mktemp("removals") / "plain.docx", 12, probes=1)
     doc = oxdocx.Document.open(path)
     doc.add_footnote(doc.paragraphs[2], "other footnote")
     doc.add_endnote(doc.paragraphs[4], "other endnote")
