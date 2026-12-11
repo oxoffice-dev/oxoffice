@@ -1,27 +1,25 @@
-"""docx: every public mutating call of oxoffice.docx should cost about the same in a document of N paragraphs and in
-one of 16N: an edit touches its element and, for a picture or a note, its own part. A call of GROWING, empty today,
-does not yet: each is a strict xfail, so a fix shows as an XPASS to remove from the set, and one that
-grows faster than the body still fails. `test_every_mutating_call_is_timed` keeps the list complete as the API grows;
-the reads whose cost grew with the body are timed the same way (READS_TIMED).
+"""docx: every public mutating call of oxoffice.docx should allocate about the same bytes in a document of N paragraphs
+and in one of LARGE * N: an edit touches its element and, for a picture or a note, its own part. The measure is the
+bytes the extension allocates (scaling_bytes.py): exact, the same from one run to the next, so every call is checked on
+every commit. The growth per paragraph the large document has more is held to SLOPE bytes. A call of GROWING does not
+yet: each is a strict xfail, so a fix shows as an XPASS to remove from the set, and one that grows faster than the body
+still fails. `test_every_mutating_call_is_counted` keeps the list complete as the API grows; the reads whose cost grew
+with the body are counted the same way (READS_TIMED).
 
 Each paragraph of the two documents holds 6 runs with the run properties Google Docs writes on every run; every 10th
 paragraph also holds a picture and is followed by a 2x2 table, and the documents have two sections, the first with a
-header. The targets at the end are the same in both, so from N to 16N the body's blocks and tables grow about 8 times,
-its runs and its XML about 13 times, the bytes of the package about 16 times. Every paragraph, run and table row of the
-body carries the identifiers Word writes when it saves, so that each call takes the route a saved body takes. Making a
-target costs about as much as a timed call, so the documents end with targets made in advance
-(builders.edit_cost_docx), and each timed call opens its documents again, so that no call sees the targets another one
-changed. `test_every_timed_call_runs_once` makes the timed calls that test_docx_tracked_changes does not run once on a
-small document, untimed (that file runs every other one, in its session when Word records no revision for it and
-without one for the others, then saves and reopens): on a debug build each edit then also runs the whole-document
-cross-checks."""
+header. The targets at the end are the same in both, so from N to LARGE * N the body's blocks, runs and XML grow about
+4 times. Every paragraph, run and table row of the body carries the identifiers Word writes when it saves, so that each
+call takes the route a saved body takes. Making a target costs about as much as a counted call, so the documents end
+with targets made in advance (builders.edit_cost_docx), and each counted call opens its documents again, so that no
+call sees the targets another one changed. After the count, the small document is saved and opened again, so that a call
+that leaves a document that does not save fails here and not at a user's save (test_docx_tracked_changes runs the
+calls too, in its session when Word records a revision for them)."""
 import ast
 import datetime
 import io
 import itertools
-import os
 import re
-import time
 from pathlib import Path
 
 import docx
@@ -32,24 +30,19 @@ from oxoffice.docx import (WD_ALIGN_PARAGRAPH, WD_CELL_VERTICAL_ALIGNMENT, WD_RO
                    XL_CHART_TYPE, CategoryChartData, Inches, Pt, RGBColor)
 
 from builders import edit_cost_docx, noise_png, redline_docx
+from scaling_bytes import CALLS, least_bytes, slope
 
 N = 25
-# The large document has LARGE times the paragraphs of the small one, so that a cost linear in the body rises well over
-# FLOOR_MS even when a fixed part dominates it at N.
-LARGE = 16
-CALLS = 3  # fresh targets a call is timed on in each document, the fastest counting; over 50 ms, two are enough
-# A cost independent of the document measures about 1 time, one that grows with it 2 to 16 times. Between the two
-# bounds, the result stays: a call of GROWING counts as fixed under FIXED times, any other one as grown over RATIO
-# times, so that the noise of a loaded machine does not turn a call near 2 times into an XPASS or a failure.
-RATIO, FIXED, FLOOR_MS = 2.5, 1.5, 5
-# A call of GROWING may cost a time linear in the body, about 8 to 16 times from N to 16N; it fails over LINEAR times,
-# which a cost that grows faster exceeds (a quadratic one about 70 times in blocks, 170 times in runs).
-LINEAR = 24
-# A call outside the band it is expected in is measured again, up to REMEASURE times, the fastest of every measure
-# counting at each size: a load spike on a shared CI runner rarely comes back, a cost that grows with the document does
-# every time. Any call is expected under RATIO times, a call of GROWING between FIXED and LINEAR times, so that a spike
-# can neither fail a flat call nor read as the fix of a growing one (an XPASS of its strict xfail).
-REMEASURE = 2
+# The large document has LARGE times the paragraphs of the small one. Counts are exact, so a document of 4N is enough:
+# the calls that grow are the same at 4N and at 16N (classified both ways, see TESTING.md).
+LARGE = 4
+# A call allocates at most SLOPE bytes more for each paragraph the large document has more. On main, 286 of the 317
+# calls cost at most 256 bytes for each added paragraph (91 of them nothing or less), the others copy the document or
+# a part of it (GROWING).
+SLOPE = 256
+# A call of GROWING may cost bytes linear in the body, about LARGE times as many at LARGE * N; it fails over LINEAR
+# times, which a cost that grows faster exceeds (a quadratic one about LARGE * LARGE times).
+LINEAR = 2 * LARGE
 STAMP = "2026-10-01T12:00:00Z"
 LICENSE = oxdocx.FontEmbeddingLicense(authorized=True, identity="CC0-1.0: Aileron")
 FONT = ImageFont.load_default(12).font_bytes
@@ -900,32 +893,11 @@ def mutating_surface():
     return surface - READS - RAISES
 
 
-def costs_ms(paths, setup):
-    """The fastest of CALLS calls on fresh targets in each of the documents opened from `paths`, or of two calls once
-    each one takes over 50 ms. The documents take turns, so that a change of the machine's load hits all of them."""
-    readies = [setup(oxdocx.Document.open(path)) for path in paths]
-    best = [float("inf")] * len(paths)
-    for k in range(CALLS):
-        for i, ready in enumerate(readies):
-            action = ready(k)
-            start = time.perf_counter()
-            action()
-            best[i] = min(best[i], time.perf_counter() - start)
-        if k and min(best) > 0.05:
-            break
-    return [b * 1000 for b in best]
-
-
-def measured(documents, name, expected):
-    """The costs of `name` at N and LARGE * N, measured again up to REMEASURE times while expected(small, large) is
-    false, the fastest of every measure counting at each size."""
-    small, large = costs_ms(documents, (TIMED | READS_TIMED)[name])
-    for _ in range(REMEASURE):
-        if expected(small, large):
-            break
-        again = costs_ms(documents, (TIMED | READS_TIMED)[name])
-        small, large = min(small, again[0]), min(large, again[1])
-    return small, large
+def counted(paths, setup, calls=CALLS):
+    """The least bytes of `calls` calls on fresh targets in each of the documents opened from `paths`, and the small
+    document: the documents take turns."""
+    docs = [oxdocx.Document.open(path) for path in paths]
+    return least_bytes([setup(doc) for doc in docs], calls), docs[0]
 
 
 @pytest.fixture(scope="module")
@@ -935,51 +907,59 @@ def documents(tmp_path_factory):
             edit_cost_docx(folder / "large.docx", LARGE * N, picture_side=100, header_fields=True, boxed_tables=True))
 
 
-# Calls whose cost grows with the body, measured on a build without debug assertions: over FIXED, none over LINEAR.
-# Empty since body tables are edited in their own block; a call enters it with an issue, and leaves it when a fix
-# makes it flat, which the strict xfail reports as an XPASS.
-GROWING = set()
-# A tracked call costs what its untracked call does, so it grows only where that one does.
-GROWING |= {f"{name} (tracked)" for name in GROWING if f"{name} (tracked)" in TIMED}
-GROWS = "cost grows with the body"
-
-# A body splice costs its own block (oxoffice-dev/oxoffice#466): these calls are held to SPLICE_RATIO times plus
-# SPLICE_FLOOR_MS, a band the cost of indexing every owner again fails, on top of the fixed cost of reading a
-# table too (on macOS before: insert_paragraph 3.1 ms at 16N against 0.6 ms at N, insert_table 6.8 against 4.1).
-SPLICES = {"Document.add_paragraph", "Document.insert_paragraph", "Document.insert_table",
-           "Paragraph.insert_paragraph_before"}
-SPLICE_RATIO, SPLICE_FLOOR_MS = 1.25, 0.5
-
-# ci.yml times these on every pull request and push to main: the edits #6 names, and one call of each area.
-QUICK = {
-    "Run.text", "Run.bold", "Paragraph.text", "Paragraph.add_run", "ParagraphFormat.alignment", "Table.add_row",
-    "Cell.text", "Document.add_paragraph", "Document.add_heading", "Document.add_table", "Document.remove_content",
-    "Document.insert_paragraph", "Document.insert_table",
-    "Document.add_footnote", "Document.add_comment", "Document.add_picture", "Document.replace_image",
-    "SectionHandle.page_width",
-    "CoreProperties.title", "Settings.track_revisions", "Paragraph.text (tracked)",
+# Calls whose bytes grow with the body, measured on a build without debug assertions: over SLOPE, none over LINEAR. A
+# call enters it with an issue, and leaves it when a fix makes it flat, which the strict xfail reports as an XPASS. The
+# calls of one route have the same slope to the byte, so they are grouped by it (bytes for each paragraph added, from
+# 25 to 100 paragraphs, 2026-12-11); the same calls are over the bound at 400 paragraphs.
+GROWING_ROUTES = {
+    # Notes, comments, bookmarks and links: a few hundred bytes a paragraph, 306 removing a note or a comment, 347 to
+    # 616 to adding a bookmark, a link, a note, a comment or a reply (cause not traced: the library is left as it is).
+    "a few hundred bytes a paragraph": {
+        "Document.remove_comment", "Document.remove_endnote", "Document.remove_footnote", "FootnoteEndnote.delete",
+        "Document.add_bookmark", "Paragraph.add_internal_hyperlink", "Document.add_heading_hyperlink",
+        "FootnoteEndnote.add_paragraph", "Document.fill_form (legacy header field)",
+        "Document.reset_form (legacy header field)", "Document.add_comment", "Document.add_endnote",
+        "Document.reply_to", "Document.add_footnote", "FootnoteEndnote.add_table",
+    },
+    # Adds to a header, a footer or a note (2.1 to 5.1 KB a paragraph under a tracked session or in a header or footer,
+    # and the text watermark, which is a header's content).
+    "header, footer and tracked note adds": {
+        "FootnoteEndnote.add_table (tracked)", "HeaderFooter.add_paragraph", "HeaderFooter.add_table",
+        "SectionHandle.set_text_watermark", "FootnoteEndnote.add_paragraph (tracked)",
+        "HeaderFooter.add_paragraph (tracked)", "HeaderFooter.add_table (tracked)",
+    },
+    # A fragment or a document brought in: 4.2 KB a paragraph.
+    "brings in a fragment": {"Document.import_fragment", "Document.insert_document"},
+    # The style setters copy the document: 24.5 KB a paragraph, about the document's size, whatever
+    # the style edited (the default font and paragraph format are edited as the default style).
+    "copies the document": {
+        "Table.style", "Document.add_style", "Document.default_font_name", "Document.default_font_size",
+        "Document.set_default_paragraph_format", "Document.set_default_style", "Document.set_style",
+    },
 }
+GROWING = set().union(*GROWING_ROUTES.values())
+GROWS = "cost grows with the body"
 
 
 @pytest.mark.parametrize("name", [pytest.param(name, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
                                                                            reason=GROWS))
                                   if name in GROWING else name for name in TIMED | READS_TIMED])
 def test_call_cost_does_not_grow_with_the_document(documents, name):
-    if name in GROWING:
-        small, large = measured(documents, name, lambda s, l: FIXED * s + FLOOR_MS <= l < LINEAR * s + FLOOR_MS)
-        message = f"{name}: {large:.1f} ms at {LARGE * N} paragraphs, {small:.1f} ms at {N}"
-        if large >= LINEAR * small + FLOOR_MS:
-            pytest.fail(f"grows faster than the body: {message}")
-        assert large < FIXED * small + FLOOR_MS, message
-        return
-    ratio, floor = (SPLICE_RATIO, SPLICE_FLOOR_MS) if name in SPLICES else (RATIO, FLOOR_MS)
-    small, large = measured(documents, name, lambda s, l: l < ratio * s + floor)
-    assert large < ratio * small + floor, f"{name}: {large:.1f} ms at {LARGE * N} paragraphs, {small:.1f} ms at {N}"
+    (small, large), doc = counted(documents, (TIMED | READS_TIMED)[name])
+    # The call leaves a document that saves and opens again.
+    oxdocx.Document.from_bytes(doc.to_bytes())
+    per_paragraph = slope(small, large, N, LARGE * N)
+    message = (f"{name}: {large} bytes at {LARGE * N} paragraphs, {small} at {N}: {per_paragraph:.0f} for each "
+               f"paragraph added, over {SLOPE}")
+    if name in GROWING and large >= LINEAR * small:
+        pytest.fail(f"grows faster than the body: {message}")
+    assert per_paragraph <= SLOPE, message
 
 
-# Reads of every story by design: their cost grows with the document, but no faster. Timed only with OXOFFICE_SCALING,
-# which needs a build without debug assertions, on documents of 10N and 40N paragraphs: at N and 4N, the fixed tail of
-# probes keeps the body from growing much more than twice, which a quadratic cost would pass under LINEAR.
+# Reads of every story by design: their bytes grow with the document, but no faster. Documents of 10N and 40N
+# paragraphs: at N and 4N, the fixed tail of probes keeps the body from growing much more than twice, which a quadratic
+# cost would pass under LINEAR. Measured (2026-12-11): 3.4 to 3.8 times the bytes at 4 times the paragraphs, 3.8 and 4.0
+# for the redline reads below (a quadratic read: 16 times).
 WHOLE_DOCUMENT_READS = {
     "Document.story_paragraphs": lambda doc: lambda k: lambda: doc.story_paragraphs,
     "Document.count_text": lambda doc: lambda k: lambda: doc.count_text("alpha"),
@@ -995,21 +975,13 @@ def large_documents(tmp_path_factory):
 
 @pytest.mark.parametrize("name", sorted(WHOLE_DOCUMENT_READS))
 def test_whole_document_read_grows_no_faster_than_the_document(large_documents, name):
-    if not os.environ.get("OXOFFICE_SCALING"):
-        pytest.skip("timed with OXOFFICE_SCALING only")
-    small, large = costs_ms(large_documents, WHOLE_DOCUMENT_READS[name])
-    for _ in range(REMEASURE):
-        if large < LINEAR * small + FLOOR_MS:
-            break
-        again = costs_ms(large_documents, WHOLE_DOCUMENT_READS[name])
-        small, large = min(small, again[0]), min(large, again[1])
-    assert large < LINEAR * small + FLOOR_MS, (
-        f"{name}: {large:.1f} ms at {40 * N} paragraphs, {small:.1f} ms at {10 * N}")
+    (small, large), _ = counted(large_documents, WHOLE_DOCUMENT_READS[name])
+    assert large < LINEAR * small, f"{name}: {large} bytes at {40 * N} paragraphs, {small} at {10 * N}"
 
 
 # Opening and reading a heavy redline, as Word writes one: every paragraph holds a tracked insertion, a deletion, a
 # bookmark and a complex field, so a read that costs each field its whole story grows with the square of the body.
-# Timed with OXOFFICE_SCALING only, at REDLINE paragraphs and LARGE times as many, the fastest of CALLS reads counting.
+# REDLINE paragraphs and LARGE times as many, the least of CALLS reads counting.
 REDLINE = 40
 REDLINE_READS = {
     "Document.open": lambda path: lambda: oxdocx.Document.open(path),
@@ -1025,35 +997,18 @@ def redline_documents(tmp_path_factory):
 
 @pytest.mark.parametrize("name", sorted(REDLINE_READS))
 def test_redline_read_grows_no_faster_than_the_document(redline_documents, name):
-    if not os.environ.get("OXOFFICE_SCALING"):
-        pytest.skip("timed with OXOFFICE_SCALING only")
-
-    def costs_ms():
-        reads = [REDLINE_READS[name](path) for path in redline_documents]
-        best = [float("inf")] * len(reads)
-        for _ in range(CALLS):
-            for i, read in enumerate(reads):
-                start = time.perf_counter()
-                read()
-                best[i] = min(best[i], time.perf_counter() - start)
-        return [b * 1000 for b in best]
-
-    small, large = costs_ms()
-    for _ in range(REMEASURE):
-        if large < LINEAR * small + FLOOR_MS:
-            break
-        again = costs_ms()
-        small, large = min(small, again[0]), min(large, again[1])
-    assert large < LINEAR * small + FLOOR_MS, (
-        f"{name}: {large:.1f} ms at {LARGE * REDLINE} paragraphs, {small:.1f} ms at {REDLINE}")
+    reads = [REDLINE_READS[name](path) for path in redline_documents]
+    small, large = least_bytes([lambda k, read=read: read for read in reads])
+    assert large < LINEAR * small, f"{name}: {large} bytes at {LARGE * REDLINE} paragraphs, {small} at {REDLINE}"
 
 
 # Row and cell setters edit their row or cell, so their cost does not grow with the table, nor do the property edits of
 # a cell paragraph or run; nor does a cell text edit right after a row setter or one of those property edits in the
-# same table, which keeps the local cell route, nor, under a session, the tracked changes they write. Timed with OXOFFICE_SCALING only, on a
-# body table of TABLE_ROWS rows and one of LARGE_TABLE times as many: the setters cost well under FLOOR_MS, so the floor
-# here is TABLE_FLOOR_MS, and the fastest of TABLE_CALLS calls counts.
-TABLE_ROWS, LARGE_TABLE, TABLE_CALLS, TABLE_FLOOR_MS = 4, 64, 10, 0.3
+# same table, which keeps the local cell route, nor, under a session, the tracked changes they write. On a body table of
+# TABLE_ROWS rows and one of LARGE_TABLE times as many, the least of TABLE_CALLS calls counting: each row added costs at
+# most TABLE_SLOPE bytes. Measured (2026-12-11): 0 bytes for each row added for the setters and owner reads, 0 to 32 for
+# the property edits of the middle paragraph of a long cell.
+TABLE_ROWS, LARGE_TABLE, TABLE_CALLS, TABLE_SLOPE = 4, 64, 10, 64
 
 
 def text_after_row_height(table, k):
@@ -1070,7 +1025,7 @@ def text_after(edit):
     return make
 
 
-# The property edits of a cell paragraph or run: the object edited, reached from the paragraph untimed, the attribute
+# The property edits of a cell paragraph or run: the object edited, reached from the paragraph uncounted, the attribute
 # and its value for k.
 CELL_PARAGRAPH_EDITS = {
     "Font.size": (lambda paragraph: paragraph.runs[0].font, "size", lambda k: Pt(8 + k)),
@@ -1117,38 +1072,26 @@ def table_documents(tmp_path_factory):
     return paths
 
 
-def table_costs_ms(paths, name, calls=TABLE_SETTERS, pick=lambda doc: doc.tables[0]):
+def table_bytes(paths, name, calls=TABLE_SETTERS, pick=lambda doc: doc.tables[0]):
     call = calls[name]
     docs = [oxdocx.Document.open(path) for path in paths]
     for doc in docs if name.endswith("(tracked)") else ():
         doc.track_changes("Reviewer", timestamp=STAMP)
     tables = [pick(doc) for doc in docs]
-    best = [float("inf")] * len(paths)
-    for k in range(TABLE_CALLS):
-        for i, table in enumerate(tables):
-            action = call(table, k)
-            start = time.perf_counter()
-            action()
-            best[i] = min(best[i], time.perf_counter() - start)
-    return [b * 1000 for b in best]
+    return least_bytes([lambda k, table=table: call(table, k) for table in tables], TABLE_CALLS)
 
 
 @pytest.mark.parametrize("name", sorted(TABLE_SETTERS))
 def test_row_and_cell_setters_cost_does_not_grow_with_the_table(table_documents, name):
-    if not os.environ.get("OXOFFICE_SCALING"):
-        pytest.skip("timed with OXOFFICE_SCALING only")
-    small, large = table_costs_ms(table_documents, name)
-    for _ in range(REMEASURE):
-        if large < RATIO * small + TABLE_FLOOR_MS:
-            break
-        again = table_costs_ms(table_documents, name)
-        small, large = min(small, again[0]), min(large, again[1])
-    assert large < RATIO * small + TABLE_FLOOR_MS, (
-        f"{name}: {large:.2f} ms at {LARGE_TABLE * TABLE_ROWS} rows, {small:.2f} ms at {TABLE_ROWS}")
+    small, large = table_bytes(table_documents, name)
+    per_row = slope(small, large, TABLE_ROWS, LARGE_TABLE * TABLE_ROWS)
+    assert per_row <= TABLE_SLOPE, (
+        f"{name}: {large} bytes at {LARGE_TABLE * TABLE_ROWS} rows, {small} at {TABLE_ROWS}: {per_row:.0f} for each "
+        f"row added, over {TABLE_SLOPE}")
 
 
 # An edit of one paragraph of a cell costs that paragraph, so neither does its cost grow with the paragraphs of the cell:
-# timed like the setters above, on a body table whose first cell holds CELL_PARAGRAPHS paragraphs and on one whose cell
+# counted like the setters above, on a body table whose first cell holds CELL_PARAGRAPHS paragraphs and on one whose cell
 # holds LARGE_TABLE times as many, the edit landing on the paragraph in the middle; then a cell text edit of the other
 # cell right after one, which keeps the local cell route.
 CELL_PARAGRAPHS = 4
@@ -1204,20 +1147,15 @@ def long_cell_documents(tmp_path_factory):
 
 @pytest.mark.parametrize("name", sorted(LONG_CELL_SETTERS))
 def test_cell_paragraph_edits_cost_does_not_grow_with_the_cell(long_cell_documents, name):
-    if not os.environ.get("OXOFFICE_SCALING"):
-        pytest.skip("timed with OXOFFICE_SCALING only")
-    small, large = table_costs_ms(long_cell_documents, name, LONG_CELL_SETTERS)
-    for _ in range(REMEASURE):
-        if large < RATIO * small + TABLE_FLOOR_MS:
-            break
-        again = table_costs_ms(long_cell_documents, name, LONG_CELL_SETTERS)
-        small, large = min(small, again[0]), min(large, again[1])
-    assert large < RATIO * small + TABLE_FLOOR_MS, (
-        f"{name}: {large:.2f} ms at {LARGE_TABLE * CELL_PARAGRAPHS} paragraphs, {small:.2f} ms at {CELL_PARAGRAPHS}")
+    small, large = table_bytes(long_cell_documents, name, LONG_CELL_SETTERS)
+    per_paragraph = slope(small, large, CELL_PARAGRAPHS, LARGE_TABLE * CELL_PARAGRAPHS)
+    assert per_paragraph <= TABLE_SLOPE, (
+        f"{name}: {large} bytes at {LARGE_TABLE * CELL_PARAGRAPHS} paragraphs, {small} at {CELL_PARAGRAPHS}: "
+        f"{per_paragraph:.0f} for each paragraph added, over {TABLE_SLOPE}")
 
 
 def owner_read(target, attr):
-    """A getter of the object `target` reaches from the document, reached untimed."""
+    """A getter of the object `target` reaches from the document, reached uncounted."""
     def make(doc, k):
         obj = target(doc)
         return lambda: getattr(obj, attr)
@@ -1229,7 +1167,7 @@ def header_paragraph(doc):
 
 
 # The getters of a paragraph in the body, in a cell or in a header find their owner without listing the document's
-# stories, and a header's story is read alone, so their cost does not grow with the table either. Timed like the
+# stories, and a header's story is read alone, so their cost does not grow with the table either. Counted like the
 # setters above.
 OWNER_READS = {
     "Paragraph.paragraph_format in the body": owner_read(lambda d: d.paragraphs[3], "paragraph_format"),
@@ -1242,44 +1180,15 @@ OWNER_READS = {
 
 @pytest.mark.parametrize("name", sorted(OWNER_READS))
 def test_owner_reads_cost_does_not_grow_with_the_table(table_documents, name):
-    if not os.environ.get("OXOFFICE_SCALING"):
-        pytest.skip("timed with OXOFFICE_SCALING only")
-    small, large = table_costs_ms(table_documents, name, OWNER_READS, pick=lambda doc: doc)
-    for _ in range(REMEASURE):
-        if large < RATIO * small + TABLE_FLOOR_MS:
-            break
-        again = table_costs_ms(table_documents, name, OWNER_READS, pick=lambda doc: doc)
-        small, large = min(small, again[0]), min(large, again[1])
-    assert large < RATIO * small + TABLE_FLOOR_MS, (
-        f"{name}: {large:.2f} ms at {LARGE_TABLE * TABLE_ROWS} rows, {small:.2f} ms at {TABLE_ROWS}")
+    small, large = table_bytes(table_documents, name, OWNER_READS, pick=lambda doc: doc)
+    per_row = slope(small, large, TABLE_ROWS, LARGE_TABLE * TABLE_ROWS)
+    assert per_row <= TABLE_SLOPE, (
+        f"{name}: {large} bytes at {LARGE_TABLE * TABLE_ROWS} rows, {small} at {TABLE_ROWS}: {per_row:.0f} for each "
+        f"row added, over {TABLE_SLOPE}")
 
 
-def test_every_mutating_call_is_timed():
+def test_every_mutating_call_is_counted():
     assert sorted(GROWING - set(TIMED) - set(READS_TIMED)) == []
-    assert sorted(QUICK - set(TIMED)) == []
-    assert sorted(SPLICES - set(TIMED) | SPLICES & GROWING) == []
     timed = {name.split(" (")[0] for name in TIMED}
     assert sorted(mutating_surface() - timed - set(WHOLE_DOCUMENT)) == []
     assert sorted((timed | set(WHOLE_DOCUMENT)) - mutating_surface()) == []
-
-
-@pytest.fixture(scope="module")
-def saved_document(tmp_path_factory):
-    return edit_cost_docx(tmp_path_factory.mktemp("once") / "saved.docx", 10, picture_side=8, probes=2,
-                          header_fields=True)
-
-
-# The calls test_docx_tracked_changes does not run (the matrix there runs every other call, in its session or
-# without one, then saves and reopens the document): the tracked variants, the session's own calls and the one that
-# needs a certificate.
-RUN_ONCE_HERE = sorted(n for n in TIMED if " (" in n or n in ("Document.sign", "Document.track_changes",
-                                                              "TrackedChanges.stop"))
-
-
-@pytest.mark.parametrize("name", RUN_ONCE_HERE)
-def test_every_timed_call_runs_once(saved_document, name):
-    """The call, then a save of the document and an opening of the bytes saved, so that an edit that leaves the
-    document unsavable fails here and not at a user's save."""
-    doc = oxdocx.Document.open(saved_document)
-    TIMED[name](doc)(0)()
-    oxdocx.Document.from_bytes(doc.to_bytes())

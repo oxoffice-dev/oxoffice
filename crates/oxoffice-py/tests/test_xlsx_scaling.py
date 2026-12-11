@@ -1,28 +1,30 @@
-"""xlsx: a read costs the cells it reads, an edit the rows it writes. A bulk read (cells, values, CSV, Markdown) or a render to PDF of a
-sheet of 4N rows, each with an array formula and its own cell style, takes about 4 times what it takes at N rows, not
-16; so does the first read of a workbook of 4N cell styles, and a read of one row of 4W cells; and N single-cell reads,
-writes (spilling formulas among them) or style edits take about the same time whatever the size of the sheet (measured on a build without debug
-assertions, 2026-11-28).
+"""xlsx: a read costs the cells it reads, an edit the rows it writes. The measure is the bytes the extension allocates
+(scaling_bytes.py): exact, the same from one run to the next. A bulk read (cells, values, CSV, Markdown) or a render to
+PDF of a sheet of 4N rows, each with an array formula and its own cell style, allocates about 4 times what it does at N
+rows, not 16; so does the first read of a workbook of 4N cell styles, and a read of one row of 4W cells; and N
+single-cell reads, writes (spilling formulas among them) or style edits allocate about the same whatever the size of the
+sheet.
 
 The workbooks are written here: a tall sheet (N rows: a number, an array formula over its own cell, a number in one of
 N cell styles, each following its own named style) and a wide one (one row of W numbers)."""
 import datetime
 import io
-import time
 import zipfile
 
 import pytest
 
 import oxoffice.xlsx as oxlsx
 
+from scaling_bytes import least_bytes, slope
+
 N = 2000
 W = 4000
-CALLS = 3  # the fastest of CALLS calls counts; over 50 ms, two are enough
 # A read that follows the cells measures about 4 times at 4N, one that grows faster 16 times: it fails over LINEAR
-# times. A read whose cells do not grow measures about once: it fails over RATIO times. FLOOR_MS absorbs the noise of
-# reads of a few milliseconds.
-LINEAR, RATIO, FLOOR_MS = 8, 2.5, 5
-REMEASURE = 2
+# times. A read whose cells do not grow allocates about the same: each row (or cell, in the wide row) the large
+# workbook has more costs it at most SLOPE bytes.
+# Measured (2026-12-11, Linux): the 7 reads that follow their cells allocate 3.98 to 4.08 times as many bytes at 4 times the
+# size, the 6 that do not allocate the same to the byte.
+LINEAR, SLOPE = 8, 16
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
@@ -138,52 +140,28 @@ TIMED = {
     ),
 }
 WIDE = {"Worksheet.cells, one wide row"}
-# ci.yml times these on every pull request and push to main.
-QUICK = {
-    "Worksheet.cells",
-    "Workbook.to_pdf",
-    "Workbook.from_bytes + first cell",
-    "Worksheet.cell x N",
-    "Worksheet.cells, one wide row",
-    "Worksheet.set_value x N",
-    "Worksheet.set_value date x N",
-}
 
 
 @pytest.fixture(scope="module")
-def books():
-    return {False: (Book(tall(N)), Book(tall(4 * N))), True: (Book(wide(W)), Book(wide(4 * W)))}
+def workbooks():
+    return {False: (tall(N), tall(4 * N)), True: (wide(W), wide(4 * W))}
 
 
-def costs_ms(pair, read):
-    best = [float("inf")] * len(pair)
-    for k in range(CALLS):
-        for i, book in enumerate(pair):
-            start = time.perf_counter()
-            read(book)
-            best[i] = min(best[i], time.perf_counter() - start)
-        if k and min(best) > 0.05:
-            break
-    return [b * 1000 for b in best]
+@pytest.fixture
+def books(workbooks):
+    """Each test opens the workbooks again: a read counted after the writes of another test would differ with the
+    order of the tests."""
+    return {wide_row: tuple(Book(data) for data in pair) for wide_row, pair in workbooks.items()}
 
 
 @pytest.mark.parametrize("name", list(TIMED))
 def test_read_cost_follows_the_cells_read(books, name):
     read, grows = TIMED[name]
-    bound = LINEAR if grows else RATIO
-    small, large = costs_ms(books[name in WIDE], read)
-    for _ in range(REMEASURE):
-        if large < bound * small + FLOOR_MS:
-            break
-        again = costs_ms(books[name in WIDE], read)
-        small, large = min(small, again[0]), min(large, again[1])
-    assert large < bound * small + FLOOR_MS, f"{name}: {large:.1f} ms at 4 times the size, {small:.1f} ms"
-
-
-def test_every_timed_call_runs_once():
-    """Each timed read on small workbooks, untimed: what runs without OXOFFICE_SCALING."""
-    small = {False: Book(tall(20)), True: Book(wide(20))}
-    for name, (read, _) in TIMED.items():
-        if not name.endswith(" x N"):
-            read(small[name in WIDE])
-    assert sorted(QUICK - set(TIMED)) == []
+    wide_row = name in WIDE
+    small, large = least_bytes([lambda k, book=book: (lambda: read(book)) for book in books[wide_row]])
+    message = f"{name}: {large} bytes at 4 times the size, {small}"
+    if grows:
+        assert large < LINEAR * small, message
+        return
+    added = 4 * (W if wide_row else N) - (W if wide_row else N)
+    assert slope(small, large, 0, added) <= SLOPE, f"{message}: over {SLOPE} for each row added"
