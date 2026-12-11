@@ -247,9 +247,7 @@ def test_every_call_behaves_as_its_class(saved_bytes, name):
     the document back; an untracked one writes none; a refused one raises DocxError and changes nothing."""
     doc = oxdocx.Document.from_bytes(saved_bytes)
     call = ready(doc, name)
-    # What the untracked class compares is the session's result with the plain call's: nothing reads the document as
-    # it was.
-    before = None if kind(name) == "untracked" else doc.to_bytes()
+    before = doc.to_bytes()
     with doc.track_changes(AUTHOR, timestamp=STAMP) as session:
         if kind(name) == "refused":
             with pytest.raises(oxdocx.DocxError, match="not recorded as a tracked change yet"):
