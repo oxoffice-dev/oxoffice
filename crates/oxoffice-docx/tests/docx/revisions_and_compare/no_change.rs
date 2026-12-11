@@ -461,10 +461,10 @@ fn proofing_marks_written_on_one_side_only_are_no_change() {
 #[test]
 fn note_separators_written_again_by_word_are_no_change() {
     // Word gives the separator paragraphs of the notes part new revision and
-    // paragraph ids on every save: an edit elsewhere still compares.
-    let original = || doc_with_notes(&[("Body text.", Some("A note."))]);
-    let edited = || {
-        let mut doc = doc_with_notes(&[("Body changed.", Some("A note."))]);
+    // paragraph ids on every save, and some writers a font hint on their
+    // paragraph mark: an edit elsewhere still compares.
+    let separators = |body: &str, written_again: bool, mark_hint: bool| {
+        let mut doc = doc_with_notes(&[(body, Some("A note."))]);
         with_part_edited(&mut doc, "word/footnotes.xml", |xml| {
             let xml = xml.replacen(
                 "<w:footnotes ",
@@ -476,19 +476,33 @@ fn note_separators_written_again_by_word_are_no_change() {
                 .fold(xml, |xml, kind| {
                     let owner = xml.find(&format!(r#"w:type="{kind}""#)).expect(kind);
                     let paragraph = owner + xml[owner..].find("<w:p").unwrap() + "<w:p".len();
+                    let identities = if written_again {
+                        r#" w14:paraId="4C94623E" w:rsidR="00CC2905""#
+                    } else {
+                        ""
+                    };
+                    let hint = if mark_hint {
+                        r#"<w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr>"#
+                    } else {
+                        ""
+                    };
+                    let (head, tail) = xml[paragraph..].split_once('>').unwrap();
                     format!(
-                        r#"{} w14:paraId="4C94623E" w:rsidR="00CC2905"{}"#,
-                        &xml[..paragraph],
-                        &xml[paragraph..]
+                        r#"{}{identities}{head}><w:pPr><w:spacing w:after="0"/>{hint}</w:pPr>{tail}"#,
+                        &xml[..paragraph]
                     )
                 })
         })
     };
-    assert!(
-        part_xml(&mut edited(), "footnotes.xml").contains("00CC2905"),
-        "the separators are written again"
-    );
-    resolves_both_ways(original, edited, "separators written again");
+    for mark_hint in [false, true] {
+        let original = || separators("Body text.", false, false);
+        let edited = || separators("Body changed.", true, mark_hint);
+        assert!(
+            part_xml(&mut edited(), "footnotes.xml").contains("00CC2905"),
+            "the separators are written again"
+        );
+        resolves_both_ways(original, edited, &format!("separators, hint {mark_hint}"));
+    }
 }
 
 #[test]
