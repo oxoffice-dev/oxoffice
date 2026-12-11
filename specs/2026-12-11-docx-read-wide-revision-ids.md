@@ -20,7 +20,7 @@ parsed the id as `i32`, the reader then left the whole `w:ins` out: `docx text` 
 - **New ids stay in Word's range**: the smallest unused positive `i32`, never one past a huge id the file holds.
   The identifier registry and the comparison allocator hold every id, whatever its width, as occupied.
 - **No reader drops an element over a value it cannot parse.** A revision id, a note or note reference id, a
-  comment mark id, a bookmark id or a `numPr` value that is no whole number in range is refused when the file is
+  comment mark id or a bookmark id that is no whole number in range is refused when the file is
   read, with a message that names the element and the value (`<w:ins> w:id="abc" is not a whole number in range`).
   It is never read as `0`, never left out with the text it holds.
 
