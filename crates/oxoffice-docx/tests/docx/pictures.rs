@@ -3458,6 +3458,11 @@ fn a_cropped_picture_is_drawn_larger_than_its_box_whichever_way_the_crop_is_writ
             [72, 687, 100, 33],
         ),
         ("a DrawingML crop of nothing", drawing(r#"l="0""#), whole),
+        (
+            "sides that leave nothing",
+            drawing(r#"l="60000" r="40000""#),
+            whole,
+        ),
     ];
     for (name, body, expected) in rows {
         let rects = drawn(&doc_with_picture_body(&body));
@@ -3529,6 +3534,31 @@ fn a_cropped_picture_is_clipped_to_its_box_whichever_way_the_crop_is_written() {
         assert!(page(x + 50, y + 25) < 215, "{name}: in the box");
         assert!(page(x - 15, y + 25) > 240, "{name}: image left of the box");
         assert!(page(x + 50, y - 15) > 240, "{name}: image above the box");
+    }
+
+    // Crop, rotation and opacity on a floating picture: turned half a way
+    // round about the centre of its box, the box still clips, so the image
+    // shows neither left of nor above the box (where the crop put it) nor
+    // right of or below it (where the rotation sends it).
+    let floating_turned = concat!(
+        r#"<w:p {ns}><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">"#,
+        r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH>"#,
+        r#"<wp:positionV relativeFrom="page"><wp:posOffset>2540000</wp:posOffset></wp:positionV><wp:extent cx="1270000" cy="635000"/><wp:wrapNone/>"#,
+        r#"<wp:docPr id="9" name="Picture 9"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+        r#"<pic:blipFill><a:blip r:embed="{rid}"><a:alphaModFix amt="50000"/></a:blip><a:srcRect l="25000" t="50000"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+        r#"<pic:spPr><a:xfrm rot="10800000"><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+        r#"</pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+    );
+    let turned = pixels(&doc_with_picture_body(floating_turned));
+    assert!(turned(150, 225) < 215, "in the box");
+    for (name, x, y) in [
+        ("left", 85, 225),
+        ("above", 150, 185),
+        ("right", 215, 225),
+        ("below", 150, 265),
+    ] {
+        assert!(turned(x, y) > 240, "image {name} of the box");
     }
 
     // A negative side makes room: 25 % of blank on the left of a 100 pt box
