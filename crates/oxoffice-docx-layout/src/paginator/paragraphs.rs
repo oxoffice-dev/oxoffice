@@ -396,6 +396,15 @@ fn render_para_split(
                 })
         });
 
+    // Word 2013 and later keep the mark of a paragraph that ends in a page
+    // break on the page of the break: nothing of the paragraph is drawn on
+    // the next page, which starts with the next block, as if that block had
+    // `pageBreakBefore`.
+    if ends_with_run_page_break && !pager.geometry.split_page_break_and_paragraph_mark {
+        pager.trailing_run_page_break_before = Some(block_idx + 1);
+        return;
+    }
+
     // Split again where the remaining lines are still too tall, or at a page
     // break among them, whichever comes first.
     let overflow_split = (remaining_height > pager.available_height_for(remaining_lines))

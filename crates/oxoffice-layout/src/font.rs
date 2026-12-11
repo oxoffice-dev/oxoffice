@@ -965,6 +965,9 @@ pub struct FontManager {
     explicit_aliases: Vec<(String, String)>,
     /// Lowercased requested family mapped to the caller-declared target.
     explicit_alias_map: HashMap<String, String>,
+    /// The class a document's font table gives its fonts, lowercased family
+    /// to class, for choosing the face of a font that is not installed.
+    font_classes: HashMap<String, FontClass>,
     /// Bounded exact-key shaping results.
     shaping_memo: Mutex<ShapingMemo>,
     /// Exact resolution events for one cache-candidate paragraph.
@@ -1154,6 +1157,7 @@ impl FontManager {
             caller_families: HashMap::new(),
             explicit_aliases: Vec::new(),
             explicit_alias_map: HashMap::new(),
+            font_classes: HashMap::new(),
             shaping_memo: Mutex::new(ShapingMemo::new()),
             paragraph_font_trace: None,
             layout_fonts: Vec::new(),
@@ -1569,6 +1573,29 @@ impl FontManager {
             .map(|(requested, target)| (requested.to_lowercase(), target.clone()))
             .collect();
         self.explicit_aliases = aliases;
+        self.cache.clear();
+        self.coverage_fallbacks.clear();
+        self.coverage_misses.clear();
+        true
+    }
+
+    /// Tell the manager the class the document's font table gives each of its
+    /// fonts. A font that is not installed and has no known equivalent falls
+    /// back to the bundled face of its class (serif, sans or fixed pitch)
+    /// instead of the one default face.
+    ///
+    /// An unchanged slice is a no-op; a changed one invalidates name
+    /// resolution only, as [`Self::set_caller_aliases`] does.
+    pub fn set_font_classes(&mut self, classes: &[(String, FontClass)]) -> bool {
+        let classes: HashMap<String, FontClass> = classes
+            .iter()
+            .take(4096)
+            .map(|(name, class)| (name.to_lowercase(), *class))
+            .collect();
+        if self.font_classes == classes {
+            return false;
+        }
+        self.font_classes = classes;
         self.cache.clear();
         self.coverage_fallbacks.clear();
         self.coverage_misses.clear();
@@ -2915,6 +2942,17 @@ impl FontManager {
         // Map common Word font names to metric-compatible alternatives, then
         // try generic fallbacks.
         let mut fallbacks: Vec<&str> = map_font_name(family_name).to_vec();
+        // No known equivalent: the class the font table gives the font, then
+        // the generic fallbacks below.
+        if fallbacks.is_empty()
+            && let Some(class) = self.font_classes.get(&requested_key)
+        {
+            for face in class.faces() {
+                if !fallbacks.contains(face) {
+                    fallbacks.push(face);
+                }
+            }
+        }
         for generic in &[
             "Carlito",
             "Arial",
@@ -4366,6 +4404,79 @@ fn cache_file_font_bytes(
     Some(bytes)
 }
 
+/// The class of a font as `word/fontTable.xml` gives it, for choosing the
+/// face that stands in for a font that is not installed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum FontClass {
+    /// Serifs (`w:family` roman, or a serif PANOSE style).
+    Serif,
+    /// No serifs (`w:family` swiss, or a sans PANOSE style).
+    Sans,
+    /// Fixed pitch (`w:pitch` fixed, or a monospaced PANOSE proportion).
+    Mono,
+}
+
+impl FontClass {
+    /// The class a font table record gives a font, `None` when it gives none
+    /// that decides (family `auto`, `script`, `decorative` and no PANOSE).
+    ///
+    /// `family` is `w:family`, `pitch` is `w:pitch`, `panose` the 20 hex digits
+    /// of `w:panose1` (anything else is no PANOSE), `charset` the hex byte of
+    /// `w:charset`. A symbol font (charset 02) and an East Asian one (80, 81,
+    /// 86, 88: their Latin glyphs are half-width, which no bundled face
+    /// matches) get no class. Fixed pitch decides first: a monospaced font is
+    /// replaced by a monospaced one whatever its serifs. Then the family, then
+    /// the PANOSE serif style (digit 2: 2 to 10 serifs, 11 to 15 none) of a
+    /// Latin text face (digit 1 is 2).
+    pub fn from_font_table(
+        family: Option<&str>,
+        pitch: Option<&str>,
+        panose: Option<&str>,
+        charset: Option<&str>,
+    ) -> Option<Self> {
+        if charset.is_some_and(|value| {
+            ["02", "80", "81", "86", "88"]
+                .iter()
+                .any(|symbol_or_east_asian| value.eq_ignore_ascii_case(symbol_or_east_asian))
+        }) {
+            return None;
+        }
+        let panose_digits: Vec<u8> = panose
+            .filter(|value| value.len() == 20 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(|value| {
+                value
+                    .as_bytes()
+                    .chunks(2)
+                    .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let latin_text = panose_digits.first() == Some(&2);
+        if pitch == Some("fixed") || (latin_text && panose_digits.get(3) == Some(&9)) {
+            return Some(Self::Mono);
+        }
+        match family {
+            Some("roman") => return Some(Self::Serif),
+            Some("swiss") => return Some(Self::Sans),
+            _ => {}
+        }
+        match (latin_text, panose_digits.get(1)) {
+            (true, Some(2..=10)) => Some(Self::Serif),
+            (true, Some(11..=15)) => Some(Self::Sans),
+            _ => None,
+        }
+    }
+
+    /// The bundled faces that stand in for the class, best first.
+    fn faces(self) -> &'static [&'static str] {
+        match self {
+            Self::Serif => &["Liberation Serif"],
+            Self::Sans => &["Liberation Sans"],
+            Self::Mono => &["Liberation Mono"],
+        }
+    }
+}
+
 /// Map common Word font names to metric-compatible alternatives.
 /// Returns a list of candidate names to try (including the original).
 ///
@@ -4381,6 +4492,17 @@ fn map_font_name(name: &str) -> &[&str] {
         "Arial" => &["Arial", "Liberation Sans", "Helvetica"],
         "Times New Roman" => &["Times New Roman", "Liberation Serif", "Times"],
         "Courier New" => &["Courier New", "Liberation Mono", "Courier"],
+        // The other families that measure as a bundled face: Helvetica and
+        // Arial Unicode MS as Arial, Times as Times New Roman, and the 0.6 em
+        // fixed-pitch faces as Courier New. Arial Narrow only has its own
+        // Narrow clone: Liberation Sans is 22 % wider, Carlito 12 %, and the
+        // old fallback is the closer one.
+        "Helvetica" | "Arial Unicode MS" => &["Helvetica", "Liberation Sans"],
+        "Arial Narrow" | "Helvetica Narrow" => &["Arial Narrow", "Liberation Sans Narrow"],
+        "Times" => &["Times", "Liberation Serif"],
+        "Courier" | "Lucida Console" | "Andale Mono" | "Monaco" | "Menlo" => {
+            &["Courier", "Liberation Mono"]
+        }
         "Consolas" => &["Consolas", "Liberation Mono", "DejaVu Sans Mono"],
         "Segoe UI" => &["Segoe UI", "Selawik", "Carlito", "Liberation Sans"],
         "Tahoma" => &["Tahoma", "Liberation Sans", "Helvetica"],

@@ -137,12 +137,8 @@ SECTION_FIELDS = ("orientation", "page_width", "page_height", "margin_top", "mar
                   "footer_distance", "different_first_page", "break_type")
 
 
-def view(data, resolve=None, xml=False):
-    """The text of every story paragraph of the document saved as `data`, its revisions resolved by `resolve`; with
-    `xml`, the XML of every body paragraph too, which shows their formatting."""
-    doc = oxdocx.Document.from_bytes(data)
-    if resolve:
-        getattr(doc, resolve)()
+def read_view(doc, xml=False):
+    """What `view` reads of an opened document, its revisions resolved or not."""
     # The redline writes every text it rewrites with xml:space="preserve", which changes nothing it reads, and
     # Run.style_id's recipe names a new style for each document it makes ready. A save that dated a revision in UTC
     # declares w16du on the root, which every paragraph's XML then names.
@@ -160,6 +156,28 @@ def view(data, resolve=None, xml=False):
                             main)
     # Every story's paragraphs by their text and style; the XML is read for the body, which the recipes format.
     return [(p.kind, p.text, p.style) for p in doc.story_paragraphs] + marks
+
+
+def view(data, resolve=None, xml=False):
+    """The text of every story paragraph of the document saved as `data`, its revisions resolved by `resolve`; with
+    `xml`, the XML of every body paragraph too, which shows their formatting."""
+    doc = oxdocx.Document.from_bytes(data)
+    if resolve:
+        getattr(doc, resolve)()
+    return read_view(doc, xml)
+
+
+# What a package saved before a call reads as, kept for the packages that come again: most calls leave the document
+# as the fixture was saved, so that every case but a few asks for the same views of the same bytes. A worker keeps
+# them, bytes and views alike, for the length of the run.
+VIEWS = {}
+
+
+def view_once(data, resolve=None, xml=False):
+    key = (data, resolve, xml)
+    if key not in VIEWS:
+        VIEWS[key] = view(data, resolve, xml)
+    return VIEWS[key]
 
 
 NAMES = re.compile(rb"(probe_|Probe style |Probestyle|Probe |Replaced|Added)\d+")
@@ -195,10 +213,16 @@ def saved(tmp_path_factory):
     return edit_cost_docx(tmp_path_factory.mktemp("tracked") / "saved.docx", 10, picture_side=8, probes=2)
 
 
+@pytest.fixture(scope="module")
+def saved_bytes(saved):
+    """The saved fixture, read once for the worker: each case opens it from memory, twice."""
+    return Path(saved).read_bytes()
+
+
 def test_the_class_table_names_calls_there_are():
     assert sorted((TRACKED | UNTRACKED | set(NOT_RUN) | set(WHOLE)) - CALLS) == []
-    # what the class matrix does not run, the scaling file runs once
-    assert sorted(set(scaling.TIMED) - (CALLS - set(WHOLE)) - set(scaling.RUN_ONCE_HERE)) == []
+    # what the class matrix does not run (the tracked variants, the session's own calls, the one that needs a
+    # certificate), the scaling file runs, saves and reopens: it counts every call of scaling.TIMED
     assert sorted(set(scaling.WHOLE_DOCUMENT) - set(WHOLE) - set(NOT_RUN)) == []
 
 
@@ -218,10 +242,10 @@ for _name in sorted(CALLS):
 
 
 @pytest.mark.parametrize("name", sorted(CALLS - set(NOT_RUN)))
-def test_every_call_behaves_as_its_class(saved, name):
+def test_every_call_behaves_as_its_class(saved_bytes, name):
     """A tracked call writes revisions whose acceptance gives the untracked call's result and whose rejection gives
     the document back; an untracked one writes none; a refused one raises DocxError and changes nothing."""
-    doc = oxdocx.Document.open(saved)
+    doc = oxdocx.Document.from_bytes(saved_bytes)
     call = ready(doc, name)
     before = doc.to_bytes()
     with doc.track_changes(AUTHOR, timestamp=STAMP) as session:
@@ -239,23 +263,28 @@ def test_every_call_behaves_as_its_class(saved, name):
         oxdocx.Document.from_bytes(doc.to_bytes())
         return
     # Without a session the call runs, and the document it leaves saves and opens again.
-    twin = oxdocx.Document.open(saved)
+    twin = oxdocx.Document.from_bytes(saved_bytes)
     ready(twin, name)()
     twin_bytes = twin.to_bytes()
-    oxdocx.Document.from_bytes(twin_bytes)
+    reopened_twin = oxdocx.Document.from_bytes(twin_bytes)
     if kind(name) == "untracked":
         # Word records no revision for it: the session runs it as a plain call does.
         assert session.revision_ids == () and parts(after) == parts(twin_bytes)
         return
     xml = kind(name) == "formatting"
-    # A call that sets what the document already holds writes nothing.
-    assert session.revision_ids or view(after, None, xml) == view(before, None, xml)
+    # A call that sets what the document already holds writes nothing. The document the session saved is opened once
+    # for its plain view and its acceptance, the views of the package before it come once for all the cases.
+    resolved = name in RESOLVED
+    reopened = oxdocx.Document.from_bytes(after) if resolved or not session.revision_ids else None
+    assert session.revision_ids or read_view(reopened, xml) == view_once(before, None, xml)
     # A grid change has an id alone, as Word writes it.
     authors = {r.author for r in doc.revisions if r.id in session.revision_ids and r.kind != "table_grid_change"}
     assert authors <= {AUTHOR}
-    if name in RESOLVED:
-        assert view(after, "accept_all", xml) == view(twin_bytes, "accept_all", xml)
-        assert view(after, "reject_all", xml) == view(before, "reject_all", xml)
+    if resolved:
+        reopened.accept_all()
+        reopened_twin.accept_all()
+        assert read_view(reopened, xml) == read_view(reopened_twin, xml)
+        assert view(after, "reject_all", xml) == view_once(before, "reject_all", xml)
 
 
 def test_a_session_runs_until_it_stops():
@@ -770,3 +799,18 @@ def test_every_table_and_numbering_change_reads_with_its_kind(tmp_path):
     assert [r.kind for r in doc.revisions] == [
         "table_grid_change", "table_property_exception_change", "row_property_change", "cell_property_change",
         "cell_insertion", "cell_deletion", "numbering_change"]
+
+
+def test_compare_of_a_reviewed_original_names_accept_existing_and_reports_what_it_accepted():
+    def made(text):
+        doc = oxdocx.Document()
+        doc.add_paragraph(text)
+        return oxdocx.Document.from_bytes(doc.to_bytes())
+
+    reviewed = made("Kept clause.")
+    reviewed.compare(made("Kept clause amended."), "Other", STAMP, granularity="word")
+    edited = made("Kept clause amended twice.")
+    with pytest.raises(oxdocx.DocxError, match="accept_existing=True"):
+        oxdocx.Document.from_bytes(reviewed.to_bytes()).compare(edited, AUTHOR, STAMP, granularity="word")
+    notes = reviewed.compare(edited, AUTHOR, STAMP, granularity="word", accept_existing=True)
+    assert [(n.location, n.message.split(" ")[0]) for n in notes] == [("original", "accepted")]

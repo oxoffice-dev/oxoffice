@@ -2,7 +2,7 @@ name: CI
 
 # One set of jobs, the same on every pull request (drafts and stacked ones
 # included), on every push to main and on a dispatch: lint, the Rust and
-# the Python tests, and the timings.
+# the Python tests (the scaling tests among them, counting bytes).
 # - Pull request: Linux runs the whole Rust and Python suites, each split
 #   into shards on parallel runners; macOS and Windows run a smoke each
 #   (a build of the wheel, the Rust tests of the code that touches the
@@ -10,7 +10,7 @@ name: CI
 # - Push to main and dispatch: the whole suites, sharded the same way, on
 #   Linux, macOS and Windows. No schedule: the full sets (debug
 #   assertions, the whole render corpus, every producer's copy in the
-#   workflow walks, every scaling call) run on demand in full-checks.yml.
+#   workflow walks) run on demand in full-checks.yml.
 # See specs/2026-11-28-faster-pull-request-ci.md and
 # specs/2026-11-22-one-ci-for-pull-requests-and-main.md.
 # The tests build without debug assertions (the `scaling` profile): with
@@ -52,7 +52,7 @@ env:
 # included), so that a stall (a download that crawls, a test that never
 # ends) fails well before the default six hours: 60 minutes for the Rust and
 # Python tests (a macOS shard on main once took 31 building its wheel cold),
-# 30 for lint, the timings and the JavaScript builds, 10 for the check of the
+# 30 for lint and the JavaScript builds, 10 for the check of the
 # package and the page, 5 for the plan
 # (specs/2026-12-01-rust-cache-key-and-job-timeouts.md).
 jobs:
@@ -424,7 +424,8 @@ jobs:
         shell: bash
         run: |
           python -m pip install --require-hashes -r .github/requirements/ci.txt
-          maturin build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml -o dist
+          # --features alloc-counter: the scaling tests count the bytes the calls allocate (docs/TESTING.md).
+          maturin build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
           python -m pip install dist/*.whl
       - name: Compile the Rust tests into the cache
         if: ${{ github.ref == 'refs/heads/main' && matrix.fill && steps.cache.outputs.cache-hit != 'true' }}
@@ -455,44 +456,9 @@ jobs:
         run: |
           tests=crates/oxoffice-py/tests
           if [ -n "$OXOFFICE_SHARD" ]; then
-            python -m pytest "$tests" -q -n auto
+            python -m pytest "$tests" -q -n auto --durations=25
           else
             python -m pytest -q -n auto "$tests/test_save.py" "$tests/test_package_errors.py" "$tests/test_limitations.py" \
               "$tests/test_missing_glyphs.py" "$tests/test_xlsx_workbook.py" "$tests/test_non_xml_characters.py" \
               "$tests/test_core_property_dates.py"
           fi
-
-  # The QUICK scaling sets time one call of each area, the edits of #6
-  # among them, at N and 16N (docx) or 4N (pptx), and the reads of a
-  # workbook at N and 4N rows (xlsx): a call made linear, a read made
-  # quadratic, fails.
-  # Every call is timed in the full checks. The untimed run-once test is left to the
-  # test jobs. Sequential: the timings need a quiet runner.
-  timings:
-    name: Timings (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: ./.github/actions/pinned-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: timings
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the wheel without debug assertions
-        run: |
-          python -m pip install --require-hashes -r .github/requirements/ci.txt
-          maturin build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml -o dist
-          python -m pip install dist/*.whl
-      - name: Scaling tests
-        env:
-          OXOFFICE_SCALING: quick
-        run: |
-          python -m pytest crates/oxoffice-py/tests/test_docx_scaling.py crates/oxoffice-py/tests/test_pptx_scaling.py \
-            crates/oxoffice-py/tests/test_xlsx_scaling.py -q -rxX -k "not test_every_timed_call_runs_once"

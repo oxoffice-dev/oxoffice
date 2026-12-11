@@ -1627,7 +1627,11 @@ impl CT_R {
                         // as an `mc:AlternateContent` drawing is.
                         let vml_picture = (!legacy_horizontal_rule
                             && (is_word_pict || is_word_object))
-                            .then(|| crate::vml_picture::parse_vml_picture(&raw, &prefixes))
+                            .then(|| {
+                                crate::vml_picture::parse_vml_picture(&raw, &prefixes).or_else(
+                                    || crate::vml_shapes::parse_vml_shapes(&raw, &prefixes),
+                                )
+                            })
                             .flatten();
                         let has_vml_picture = vml_picture.is_some();
                         alt_drawings.extend(vml_picture);

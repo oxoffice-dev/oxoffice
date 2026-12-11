@@ -3351,3 +3351,60 @@ fn a_long_run_of_spaces_lays_out_in_linear_time() {
     assert!(!pdf.is_empty());
     assert!(elapsed.as_secs() < 20, "{elapsed:?} for 160 000 spaces");
 }
+
+// A font that is not installed is drawn by the bundled face that has its
+// metrics when there is one (Helvetica, Courier), and else by the face of the
+// class the font table gives it: serif for `w:family` roman, sans for swiss,
+// fixed pitch for `w:pitch` fixed. Arial Narrow has no bundled clone and no
+// wider face is closer than the old fallback.
+#[test]
+fn a_missing_font_falls_back_to_a_face_of_its_class() {
+    use oxoffice_docx::FontDefinition;
+    // (font, its font table record, the face that draws it, its name in the note)
+    let cases = [
+        ("Helvetica", None, "LiberationSans", "Liberation Sans"),
+        ("Arial Narrow", None, "Carlito", "Carlito"),
+        ("Courier", None, "LiberationMono", "Liberation Mono"),
+        (
+            "Bookman Old Style",
+            Some(FontDefinition::new("Bookman Old Style").with_family("roman")),
+            "LiberationSerif",
+            "Liberation Serif",
+        ),
+        (
+            "Gill Sans MT",
+            Some(FontDefinition::new("Gill Sans MT").with_family("swiss")),
+            "LiberationSans",
+            "Liberation Sans",
+        ),
+        (
+            "Fixedsys Excelsior",
+            Some(FontDefinition::new("Fixedsys Excelsior").with_pitch("fixed")),
+            "LiberationMono",
+            "Liberation Mono",
+        ),
+        ("Nowhere Sans", None, "Carlito", "Carlito"),
+    ];
+    for (font, record, face, name) in cases {
+        let mut doc = Document::new();
+        if let Some(record) = record {
+            doc.set_font(record).unwrap();
+        }
+        doc.add_paragraph("Text").add_run(" more").font(font);
+        let doc = reopen(&mut doc);
+        let (bytes, diagnostics) = doc
+            .to_pdf_with_diagnostics(&[], RenderOptions::default())
+            .unwrap();
+        let fonts: Vec<String> = Pdf::read(&bytes)
+            .embedded_fonts()
+            .into_iter()
+            .map(|f| f.0)
+            .collect();
+        assert!(fonts.iter().any(|f| f == face), "{font}: {fonts:?}");
+        let note = format!("Font '{font}' substituted: selected '{name}'");
+        assert!(
+            diagnostics.iter().any(|d| d.message.starts_with(&note)),
+            "{font}: {diagnostics:?}"
+        );
+    }
+}

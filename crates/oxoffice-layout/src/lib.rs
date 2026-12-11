@@ -14,8 +14,9 @@ pub mod transform;
 
 pub use error::{LayoutError, Result};
 pub use font::{
-    FontContribution, FontContributionScope, FontFile, FontManager, FontMetrics, FontTraceEvent,
-    GlyphCluster, MultilingualTextSegment, ShapedText, SystemFonts, TextDirection, TextScript,
+    FontClass, FontContribution, FontContributionScope, FontFile, FontManager, FontMetrics,
+    FontTraceEvent, GlyphCluster, MultilingualTextSegment, ShapedText, SystemFonts, TextDirection,
+    TextScript,
 };
 pub use glyph_coverage::{draws_a_glyph, glyph_coverage_diagnostics, missing_glyph_diagnostics};
 pub use line::{

@@ -1,7 +1,7 @@
 {
   "file": "authored/render-text.xlsx",
-  "reason": "Arabic and Hebrew text is drawn in visual order with joined letters (shared bidi shaping path), right-to-left sheets are mirrored",
-  "resources": "91c33c6457c1e964337bc2e3cabc4935057a14cf5db8cf741874ebe61ee19d6b",
+  "reason": "a font that is not installed is drawn by the metric clone or the face of its font table class: Helvetica, Courier and Times map to the Liberation faces",
+  "resources": "b56836532f9ab5ab8a5b9541eb5e72a7a9be352fe7f60293970da880c77ac984",
   "outline_and_tags": "d4c06a16bffe09aa6eb8218d5d837fabc569071dab9fcaf5db545b4a6624f7c1",
   "catalog": "0a263cb3208612613319204293e2d84a3431d4d2e09c0fffc4e9c2aa96ff870b",
   "pages": [
@@ -10,7 +10,7 @@
     {"page": 3, "pixels": "82f104a920310177f71ea578519b624533e773c3f145d6cac35e9eadd64646aa", "content": "ff9c8e2090cbdcf3b1c7550a401227908272326cb888c0421c76658948f642f8", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 4, "pixels": "2e63ca7004dae5526e942096cac83eab6db85d01dc7b8c5c43b4bc23d647e794", "content": "b141ea3af84edf3a5de0783f31edbf44a274906d49f3bda1ffeb9810127163ef", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 5, "pixels": "00975fc45ce42a412277dbb29b48e151787442eae2b5c77ef78a43132612d3d6", "content": "4c65fb289d2c141d36c8076fbb86a4c103056612580591373874c81eb5f29bd6", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
-    {"page": 6, "pixels": "67b75b12809da9915a92ba1d32696d5611ccec6de6709a7a131dada8f993d588", "content": "abcc74bb6d5a03451a8e7b0ca7d7023bcaa07c4887ec02f9dae3872da964e653", "annotations": "6b0b93f5cd3e37022854366f5010226b98f3f589f8ba22b804722bd6259712e5", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
+    {"page": 6, "pixels": "67b75b12809da9915a92ba1d32696d5611ccec6de6709a7a131dada8f993d588", "content": "e179ea32c1207371b306d074036fb5fca655d72bdf306c67f31fcee7169a2899", "annotations": "6b0b93f5cd3e37022854366f5010226b98f3f589f8ba22b804722bd6259712e5", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 7, "pixels": "022ec3ae3ecb8cc6ca7de19cf48098482b0816fb8b737b56c5b6877d7c681e70", "content": "966d6a80b99054cdbaebe0e5f5e4f5bd583dbf03f2de59b7fe955fa3d4baddd3", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"},
     {"page": 8, "pixels": "73387aa5e9d0fe25a791b7835d91c2cb133817c43eb80af9d6ab9f0e1fb4cd8f", "content": "7355ac057629c58262ba980b7496b5134ebdc73e43c9e97d671f84a2ae1f8039", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5c784fbc532a77192e550b47d689ccac25043fc44c310e063c56fd6589ce34e6"}
   ]
