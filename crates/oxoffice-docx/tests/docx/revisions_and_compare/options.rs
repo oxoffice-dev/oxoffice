@@ -181,3 +181,121 @@ fn rtl_and_cjk_text_compare_by_character() {
     assert_eq!(texts(&accepted(&mut doc)), edited);
     assert_eq!(texts(&rejected(&mut doc)), original);
 }
+
+#[test]
+fn accept_existing_compares_the_accepted_view_of_each_input_and_says_so() {
+    let ins = |text: &str| {
+        format!(
+            r#"<w:ins w:id="1" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:t>{text}</w:t></w:r></w:ins>"#
+        )
+    };
+    let del = |text: &str| {
+        format!(
+            r#"<w:del w:id="2" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:r><w:delText>{text}</w:delText></w:r></w:del>"#
+        )
+    };
+    let body = |held: &str| {
+        doc_with_body(&format!(
+            r#"<w:p><w:r><w:t>Term.</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Kept </w:t></w:r>{held}</w:p>"#
+        ))
+    };
+    let plain = |text: &str| format!(r#"<w:r><w:t>{text}</w:t></w:r>"#);
+    // A text moved to the end of the paragraph, and a run made bold.
+    let moved = |text: &str| {
+        let who = r#"w:author="Earlier" w:date="2026-01-01T00:00:00Z""#;
+        format!(
+            concat!(
+                r#"<w:moveFromRangeStart w:id="10" w:name="m" {0}/><w:moveFrom w:id="11" {0}><w:r><w:delText>later </w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="10"/>"#,
+                r#"<w:r><w:t xml:space="preserve">{1}</w:t></w:r>"#,
+                r#"<w:moveToRangeStart w:id="12" w:name="m" {0}/><w:moveTo w:id="13" {0}><w:r><w:t>later</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="12"/>"#,
+            ),
+            who, text
+        )
+    };
+    let bold = |text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:b/><w:rPrChange w:id="20" w:author="Earlier" w:date="2026-01-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr><w:t>{text}</w:t></w:r>"#
+        )
+    };
+    // original, edited, notes, accepted redline, rejected redline.
+    type Row<'a> = (String, String, &'a [&'a str], &'a [&'a str], &'a [&'a str]);
+    let rows: [Row; 6] = [
+        (
+            ins("clause.") + &del("old."),
+            plain("clause amended."),
+            &["accepted 2 existing tracked revisions of the original before comparing"],
+            &["Term.", "Kept clause amended."],
+            &["Term.", "Kept clause."],
+        ),
+        (
+            plain("clause."),
+            ins("clause amended.") + &del("extra."),
+            &["accepted 2 existing tracked revisions of the edited version before comparing"],
+            &["Term.", "Kept clause amended."],
+            &["Term.", "Kept clause."],
+        ),
+        (
+            ins("clause."),
+            ins("clause amended."),
+            &[
+                "accepted 1 existing tracked revision of the original before comparing",
+                "accepted 1 existing tracked revision of the edited version before comparing",
+            ],
+            &["Term.", "Kept clause amended."],
+            &["Term.", "Kept clause."],
+        ),
+        (
+            moved("clause. "),
+            plain("clause. later amended."),
+            &["accepted 2 existing tracked revisions of the original before comparing"],
+            &["Term.", "Kept clause. later amended."],
+            &["Term.", "Kept clause. later"],
+        ),
+        (
+            bold("clause."),
+            plain("clause amended."),
+            &["accepted 1 existing tracked revision of the original before comparing"],
+            &["Term.", "Kept clause amended."],
+            &["Term.", "Kept clause."],
+        ),
+        (
+            plain("clause."),
+            plain("clause amended."),
+            &[],
+            &["Term.", "Kept clause amended."],
+            &["Term.", "Kept clause."],
+        ),
+    ];
+    for (index, (from, to, notes, accepts, rejects)) in rows.into_iter().enumerate() {
+        let mut edited = body(&to);
+        let edited_before = edited.to_bytes().unwrap();
+        // Held, the change is refused and the refusal names the option; when
+        // neither input holds a revision, there is nothing to refuse.
+        let mut refused = body(&from);
+        let refused_before = refused.to_bytes().unwrap();
+        let result = refused.compare(&edited, AUTHOR, DATE);
+        if notes.is_empty() {
+            result.unwrap();
+        } else {
+            let message = result.unwrap_err().to_string();
+            assert!(
+                message.contains("accept_existing=True"),
+                "row {index}: {message}"
+            );
+            assert_eq!(refused.to_bytes().unwrap(), refused_before, "row {index}");
+        }
+        let mut doc = body(&from);
+        let options = ComparisonOptions {
+            accept_existing: true,
+            ..Default::default()
+        };
+        let diagnostics = doc
+            .compare_with_options(&edited, AUTHOR, DATE, &options)
+            .unwrap_or_else(|error| panic!("row {index}: {error}"));
+        let said: Vec<_> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(said, notes, "row {index}");
+        assert_eq!(edited.to_bytes().unwrap(), edited_before, "row {index}");
+        assert_eq!(texts(&accepted(&mut doc)), accepts, "row {index} accepted");
+        assert_eq!(texts(&rejected(&mut doc)), rejects, "row {index} rejected");
+    }
+}

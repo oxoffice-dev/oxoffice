@@ -1131,3 +1131,45 @@ fn the_theme_font_language_survives_a_save_and_can_be_removed() {
             .contains("themeFontLang")
     );
 }
+
+// What a font table record gives a font that is not installed, from raw
+// records: PANOSE alone, and the charsets that get no class.
+#[test]
+fn a_missing_font_takes_the_face_of_the_class_its_raw_record_gives() {
+    // (record children, the face in the PDF or None for the old Carlito)
+    let cases = [
+        (
+            r#"<w:panose1 w:val="02050604050505020204"/>"#,
+            "LiberationSerif",
+        ),
+        (
+            r#"<w:panose1 w:val="02050604050505020204"/><w:charset w:val="00"/>"#,
+            "LiberationSerif",
+        ),
+        // Symbol and East Asian charsets keep the old fallback.
+        (
+            r#"<w:charset w:val="02"/><w:family w:val="roman"/>"#,
+            "Carlito",
+        ),
+        (
+            r#"<w:charset w:val="80"/><w:family w:val="modern"/><w:pitch w:val="fixed"/>"#,
+            "Carlito",
+        ),
+    ];
+    for (children, face) in cases {
+        let record = format!(r#"<w:font w:name="Bookman Old Style">{children}</w:font>"#);
+        let mut doc = doc_with_font_table(&record, &[]);
+        doc.add_paragraph("Text")
+            .add_run(" more")
+            .font("Bookman Old Style");
+        let pdf = doc.to_pdf_deterministic().unwrap();
+        let drawn = |name: &str| pdf.windows(name.len()).any(|w| w == name.as_bytes());
+        assert!(drawn(face), "{children}");
+        if face == "Carlito" {
+            assert!(
+                !drawn("LiberationSerif") && !drawn("LiberationMono"),
+                "{children}"
+            );
+        }
+    }
+}

@@ -216,7 +216,7 @@ impl WrittenVisitor for StyleSearch<'_> {
 /// whether a hit came from a raw fragment.
 struct ReferenceSearch<'a> {
     elements: &'a [&'a [u8]],
-    raw_id: &'a dyn Fn(i32) -> bool,
+    raw_id: &'a dyn Fn(i64) -> bool,
     typed_run: &'a dyn Fn(&RunContent) -> bool,
     comment_ranges: bool,
     /// How many references the typed owners hold.
@@ -231,7 +231,7 @@ impl WrittenVisitor for ReferenceSearch<'_> {
         }
         let raw_id = self.raw_id;
         if raw_attribute_values(xml, self.elements, b"id", &mut |value| {
-            value.trim().parse::<i32>().is_ok_and(raw_id)
+            value.trim().parse::<i64>().is_ok_and(raw_id)
         }) {
             self.raw_hit = true;
         }
@@ -246,7 +246,7 @@ impl WrittenVisitor for ReferenceSearch<'_> {
                     .filter(|marker| {
                         let (CommentRangeMarker::Start { id, .. }
                         | CommentRangeMarker::End { id, .. }) = marker;
-                        (self.raw_id)(*id)
+                        (self.raw_id)(i64::from(*id))
                     })
                     .count();
         }
@@ -480,7 +480,7 @@ impl Document {
             other => panic!("{other:?} is not a note kind"),
         };
         let elements = [element];
-        let raw_id = move |value: i32| value == id;
+        let raw_id = move |value: i64| value == i64::from(id);
         let typed_run = move |content: &RunContent| match content {
             RunContent::FootnoteRef { id: value, .. } => footnote && *value == id,
             RunContent::EndnoteRef { id: value, .. } => !footnote && *value == id,
@@ -520,7 +520,7 @@ impl Document {
         &self,
         ids: &HashSet<i32>,
     ) -> Vec<(SlotHit, usize)> {
-        let raw_id = |value: i32| ids.contains(&value);
+        let raw_id = |value: i64| i32::try_from(value).is_ok_and(|value| ids.contains(&value));
         let typed_run = |content: &RunContent| matches!(content, RunContent::CommentReference { id, .. } if ids.contains(id));
         let hits = search_slots(self, &mut |block| {
             let mut search = ReferenceSearch {
@@ -577,8 +577,8 @@ impl Document {
     /// insertion, a deletion, a move, a property change). Every revision is
     /// written from bytes the model keeps, so each hit is raw.
     #[doc(hidden)]
-    pub fn body_slots_with_revision_id(&self, id: i32) -> Vec<SlotHit> {
-        let raw_id = move |value: i32| value == id;
+    pub fn body_slots_with_revision_id(&self, id: i64) -> Vec<SlotHit> {
+        let raw_id = move |value: i64| value == id;
         let typed_run = |_: &RunContent| false;
         let hits = search_slots(self, &mut |block| {
             let mut search = ReferenceSearch {
@@ -600,8 +600,8 @@ impl Document {
     /// Whether what the main part writes outside its body's blocks (the
     /// background, the body's final section properties) holds a revision
     /// element of id `id`.
-    pub(crate) fn main_part_frame_has_revision_id(&self, id: i32) -> bool {
-        let raw_id = move |value: i32| value == id;
+    pub(crate) fn main_part_frame_has_revision_id(&self, id: i64) -> bool {
+        let raw_id = move |value: i64| value == id;
         let typed_run = |_: &RunContent| false;
         let mut search = ReferenceSearch {
             elements: REVISION_ELEMENTS,
@@ -633,7 +633,7 @@ impl Document {
     /// comments, the footnotes or the endnotes) holds an element of `elements`
     /// with `id` attribute equal to `id`, read from its bytes: `None` when
     /// such a part is missing. A part costs its own length, not the body's.
-    pub(crate) fn story_parts_hold_element_id(&self, elements: &[&[u8]], id: i32) -> Option<bool> {
+    pub(crate) fn story_parts_hold_element_id(&self, elements: &[&[u8]], id: i64) -> Option<bool> {
         let Some(relationships) = self.package.get_part_rels(&self.doc_part_name) else {
             return Some(false);
         };
@@ -653,7 +653,7 @@ impl Document {
                 OpcPackage::resolve_rel_target(&self.doc_part_name, &relationship.target);
             let bytes = self.package.get_part(&part_name)?;
             if raw_attribute_values(bytes, elements, b"id", &mut |value| {
-                value.trim().parse::<i32>() == Ok(id)
+                value.trim().parse::<i64>() == Ok(id)
             }) {
                 return Some(true);
             }
@@ -664,7 +664,7 @@ impl Document {
     /// Whether a story part besides the main part holds a comment range or
     /// reference mark for comment `id`.
     pub(crate) fn story_parts_hold_comment_id(&self, id: i32) -> Option<bool> {
-        self.story_parts_hold_element_id(COMMENT_ELEMENTS, id)
+        self.story_parts_hold_element_id(COMMENT_ELEMENTS, i64::from(id))
     }
 
     /// Debug proof of a slot query: the blocks of the serialized main part
@@ -678,13 +678,13 @@ impl Document {
         &self,
         hits: &[(SlotHit, usize)],
         elements: &[&[u8]],
-        accepted: &dyn Fn(i32) -> bool,
+        accepted: &dyn Fn(i64) -> bool,
     ) {
         let Ok((xml, _content, children)) = self.document.to_xml_with_body_spans() else {
             return;
         };
         let offsets = word_attribute_offsets(&xml, elements, b"id", &|value| {
-            value.trim().parse::<i32>().is_ok_and(accepted)
+            value.trim().parse::<i64>().is_ok_and(accepted)
         })
         .expect("the serialized main part reads");
         let mut serialized = Vec::<(usize, usize)>::new();

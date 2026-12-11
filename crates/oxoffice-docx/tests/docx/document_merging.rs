@@ -170,7 +170,7 @@ fn control_list(doc: &Document) -> Vec<(Option<i32>, Option<String>, String)> {
 }
 
 /// The revisions of every story as (id, author, text).
-fn revision_list(doc: &Document) -> Vec<(i32, String, String)> {
+fn revision_list(doc: &Document) -> Vec<(i64, String, String)> {
     doc.story_revisions()
         .expect("revisions are listed")
         .iter()

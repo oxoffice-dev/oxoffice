@@ -31,6 +31,7 @@ pub mod table;
 pub mod text;
 pub mod theme;
 mod vml_picture;
+pub mod vml_shapes;
 pub mod web_settings;
 
 pub use error::{OxmlError, Result};

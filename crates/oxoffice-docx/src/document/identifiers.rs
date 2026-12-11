@@ -16,7 +16,7 @@ pub(super) enum IdentifierDefinition {
     /// The `w:id` of a `w:permStart`.
     Permission(i32),
     /// The `w:id` of a tracked change or a move range mark.
-    Revision(i32),
+    Revision(i64),
 }
 
 /// What an in-place edit added to the identifier registry and the package
@@ -56,7 +56,7 @@ enum Reservation {
     },
     ContentControlId(i32),
     PermissionId(i32),
-    RevisionId(i32),
+    RevisionId(i64),
     /// The override stored under `stored`, and the case variants it
     /// replaced with their content types.
     PackageOverride {
@@ -764,7 +764,9 @@ impl Document {
                 }
                 Reservation::RevisionId(id) => {
                     identifiers.revision_ids.remove(&id);
-                    identifiers.floors.release(id);
+                    if let Ok(id) = i32::try_from(id) {
+                        identifiers.floors.release(id);
+                    }
                 }
                 Reservation::PackageOverride { stored, replaced } => {
                     let overrides = &mut self.package.content_types.overrides;
@@ -1335,7 +1337,7 @@ impl DocumentIdentifiers {
                     Ok(value) => IdentifierDefinition::Permission(value),
                     Err(_) => return Ok(None),
                 },
-                IdentifierXmlCategory::Revision => match value.parse::<i32>() {
+                IdentifierXmlCategory::Revision => match value.trim().parse::<i64>() {
                     Ok(value) => IdentifierDefinition::Revision(value),
                     Err(_) => return Ok(None),
                 },
@@ -1441,12 +1443,14 @@ impl DocumentIdentifiers {
     /// sequence.
     pub(crate) fn reserve_bookmark_id(&mut self) -> Result<i32> {
         let id = (self.floors.bookmark()..=i32::MAX)
-            .find(|id| !self.bookmark_ids.contains(id) && !self.revision_ids.contains(id))
+            .find(|id| {
+                !self.bookmark_ids.contains(id) && !self.revision_ids.contains(&i64::from(*id))
+            })
             .ok_or_else(|| Error::Other("bookmark id range is exhausted".to_owned()))?;
         debug_assert_eq!(
             Some(id),
-            (0..=i32::MAX)
-                .find(|id| !self.bookmark_ids.contains(id) && !self.revision_ids.contains(id))
+            (0..=i32::MAX).find(|id| !self.bookmark_ids.contains(id)
+                && !self.revision_ids.contains(&i64::from(*id)))
         );
         self.floors.bookmark.store(id, Ordering::Relaxed);
         self.bookmark_ids.insert(id);
@@ -1456,7 +1460,7 @@ impl DocumentIdentifiers {
 
     pub(crate) fn reserve_preferred_bookmark_id(&mut self, preferred: i32) -> Result<i32> {
         if preferred >= 0
-            && !self.revision_ids.contains(&preferred)
+            && !self.revision_ids.contains(&i64::from(preferred))
             && self.bookmark_ids.insert(preferred)
         {
             self.record(|| Reservation::BookmarkId(preferred));
@@ -1491,7 +1495,7 @@ impl DocumentIdentifiers {
             .map_or(Some(0), |top| top.checked_add(1))
             .ok_or_else(|| Error::Other("comment id range is exhausted".to_owned()))?
             .max(0);
-        while self.revision_ids.contains(&id) || self.comment_ids.contains(&id) {
+        while self.revision_ids.contains(&i64::from(id)) || self.comment_ids.contains(&id) {
             id = id
                 .checked_add(1)
                 .ok_or_else(|| Error::Other("comment id range is exhausted".to_owned()))?;
@@ -1576,24 +1580,31 @@ impl DocumentIdentifiers {
     /// comment or bookmark of any story holds, not held yet. Word numbers
     /// the three kinds in one sequence; no id of a new revision repeats one
     /// of them.
-    pub(crate) fn free_revision_ids(&self, count: usize) -> Result<Vec<i32>> {
+    pub(crate) fn free_revision_ids(&self, count: usize) -> Result<Vec<i64>> {
         let free = |id: &i32| {
-            !self.revision_ids.contains(id)
+            !self.revision_ids.contains(&i64::from(*id))
                 && !self.comment_ids.contains(id)
                 && !self.bookmark_ids.contains(id)
         };
+        // New ids stay inside Word's 32-bit range, the smallest free ones,
+        // whatever wide ids the file holds.
         let ids = (self.floors.revision()..=i32::MAX)
             .filter(free)
             .take(count)
+            .map(i64::from)
             .collect::<Vec<_>>();
         if ids.len() < count {
             return Err(Error::Other("revision id range is exhausted".to_owned()));
         }
         debug_assert_eq!(
             ids,
-            (0..=i32::MAX).filter(free).take(count).collect::<Vec<_>>()
+            (0..=i32::MAX)
+                .filter(free)
+                .take(count)
+                .map(i64::from)
+                .collect::<Vec<_>>()
         );
-        if let Some(&first) = ids.first() {
+        if let Some(&first) = ids.first().and_then(|&id| i32::try_from(id).ok()).as_ref() {
             self.floors.revision.store(first, Ordering::Relaxed);
         }
         Ok(ids)
@@ -1601,7 +1612,7 @@ impl DocumentIdentifiers {
 
     /// Hold `ids`, which [`Self::free_revision_ids`] gave, once the
     /// revisions that take them are written.
-    pub(crate) fn hold_revision_ids(&mut self, ids: &[i32]) {
+    pub(crate) fn hold_revision_ids(&mut self, ids: &[i64]) {
         for &id in ids {
             if self.revision_ids.insert(id) {
                 self.record(|| Reservation::RevisionId(id));
@@ -2430,22 +2441,64 @@ mod tests {
         doc.to_bytes().expect("document saves cleanly");
     }
 
+    /// A new revision takes the smallest id no change holds: a wide id, a
+    /// padded one and a move range mark all count as taken, and nothing
+    /// takes the id one past the largest.
+    #[test]
+    fn a_new_revision_id_skips_every_id_the_file_holds_whatever_its_form() {
+        let ins = |id: &str| {
+            format!(r#"<w:ins w:id="{id}" w:author="A"><w:r><w:t>i</w:t></w:r></w:ins>"#)
+        };
+        let rows = [
+            (
+                "a wide id and zero",
+                vec![ins("1778776725727"), ins("0")],
+                1,
+            ),
+            ("a wide id alone", vec![ins("1778776725727")], 0),
+            (
+                "a move range mark",
+                vec![
+                    ins("0"),
+                    r#"<w:moveFromRangeStart w:id="1" w:name="m"/>"#.to_owned(),
+                ],
+                2,
+            ),
+            ("a padded id", vec![ins("0"), ins(" 1 ")], 2),
+        ];
+        for (case, changes, expected) in rows {
+            let mut doc = Document::new();
+            doc.add_paragraph("cover");
+            let header = format!(
+                r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p>{}</w:p></w:hdr>"#,
+                changes.concat()
+            );
+            doc.set_raw_header_with_images(header.into_bytes(), &[], HdrFtrType::Default);
+            assert_eq!(
+                doc.identifiers.free_revision_ids(1).unwrap(),
+                vec![expected],
+                "{case}"
+            );
+        }
+    }
+
     #[test]
     fn the_id_floors_advance_over_a_loop_and_fall_back_on_an_undo() {
         let mut doc = document();
         let ids = &mut doc.identifiers;
         let (bookmarks, revisions) = (50, 30);
         ids.bookmark_ids.extend(0..bookmarks);
-        ids.revision_ids.extend(bookmarks..bookmarks + revisions);
+        ids.revision_ids
+            .extend((bookmarks..bookmarks + revisions).map(i64::from));
         let held = bookmarks + revisions;
         // A loop of tracked edits: each takes the smallest free id, and the
         // search never restarts below the ids the loop holds.
         for k in 0..20 {
             assert_eq!(
                 ids.free_revision_ids(2).unwrap(),
-                vec![held + 2 * k, held + 2 * k + 1]
+                vec![i64::from(held + 2 * k), i64::from(held + 2 * k + 1)]
             );
-            ids.hold_revision_ids(&[held + 2 * k, held + 2 * k + 1]);
+            ids.hold_revision_ids(&[i64::from(held + 2 * k), i64::from(held + 2 * k + 1)]);
             assert_eq!(ids.floors.revision(), held + 2 * k);
         }
         assert_eq!(ids.reserve_bookmark_id().unwrap(), held + 40);

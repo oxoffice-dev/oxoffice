@@ -27,7 +27,6 @@ pub(super) fn comment_comparison_record(
         id: record
             .get("id")
             .and_then(serde_json::Value::as_i64)
-            .and_then(|id| i32::try_from(id).ok())
             .ok_or_else(|| Error::Other("invalid comment revision id".to_owned()))?,
         author: record
             .get("author")
@@ -68,7 +67,7 @@ pub(crate) fn modeled_revision_count(source: &[u8]) -> Result<usize> {
 /// The modeled revision elements of one part in document order: the byte
 /// range of each element and its `w:id`. These are the elements that
 /// [`modeled_revision_count`] counts.
-pub(crate) fn modeled_revision_spans(source: &[u8]) -> Result<Vec<(Range<usize>, i32)>> {
+pub(crate) fn modeled_revision_spans(source: &[u8]) -> Result<Vec<(Range<usize>, i64)>> {
     let mut tree = XmlTree::parse(source)?;
     tree.qualify_note_revisions()?;
     Ok(tree
@@ -437,7 +436,14 @@ pub(super) fn revision_metadata(
             .map_err(xml_error)?
             .into_owned();
         match local {
-            "id" => id = value.parse().ok(),
+            "id" => {
+                id = Some(value.trim().parse::<i64>().map_err(|_| {
+                    Error::Other(format!(
+                        "<{}> w:id=\"{value}\" is not a whole number in range",
+                        std::str::from_utf8(start.name().as_ref()).unwrap_or("revision")
+                    ))
+                })?);
+            }
             "author" => author = Some(value),
             "date" => timestamp = Some(value),
             _ => {}

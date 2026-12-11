@@ -144,6 +144,21 @@ What the first measures say, before any pull request merges:
   output page already runs once, and their time is that of the commands.
   One case per block was tried (390 cases for 18): the same CPU, and locks
   between workers to share the files. They gain from the test wheel only.
+- The test wheel with four crates optimised (decision 8) is not taken. On
+  CI the four Python shards spend 770 s in their tests and about 80 s each
+  building the wheel. Tests 1.5 times faster save about 65 s a shard; the
+  four crates at `opt-level` 1 cost 78 CPU seconds more to build, 35 to 60 s
+  of a runner's time (estimated from the local build, not run on CI). A gain
+  of 5 to 30 s a shard does not pay for a second profile and a second copy
+  of the dependencies in the cache; one more shard gives more.
+- The count stands where the clock stood, with two changes from decision 3:
+  the documents are N and 4 N (the calls class the same at 16 N, measured on
+  all 317), and the clock stays in a timed mode of the same tests
+  (`OXOFFICE_SCALING=timed`), run by the release gate: a review planted a
+  loop that allocates nothing in `Run.add_break`, which the count passes and
+  the timed mode fails (176 ms against 25 ms). PowerPoint has 160 of its 250
+  calls growing with the deck (3 to 41 KB a slide), which the 5 ms floor of
+  the clock hid; they are named, in four bands with a ceiling each.
 - The system tests derived from coverage around the system and math calls:
   49 Rust tests, 29 s on Linux, against 365 tests and 149 s for the smoke
   set of today, which runs 59 % of the lines of the system files.
