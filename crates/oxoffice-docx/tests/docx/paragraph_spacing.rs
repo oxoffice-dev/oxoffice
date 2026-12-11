@@ -737,17 +737,56 @@ fn a_compound_border_is_drawn_as_its_bands_wherever_borders_go() {
             .iter()
             .any(|l| close(l.0.1, 841.9 - 29.04) && close(l.2, 1.44))
     );
-    // A paragraph and a table edge take the same bands.
+    // The sides of the frame: the thick bands outside on the left and on the
+    // right as well.
+    let right_edge = 595.3;
+    let upright = |x: f64, width: f64| {
+        red.iter()
+            .any(|l| l.0.0 == l.1.0 && close(l.0.0, x) && close(l.2, width))
+    };
+    assert!(upright(25.44, 2.88) && upright(29.04, 1.44));
+    assert!(upright(right_edge - 25.44, 2.88) && upright(right_edge - 29.04, 1.44));
+    // A paragraph and a table edge take the same bands: the thick one first,
+    // the thin one 3.6 pt below its centre.
     for rgb in [(0.0, 1.0, 0.0), (0.0, 0.0, 1.0)] {
-        let lines = lines_of_colour(&doc, rgb);
-        let mut widths = lines.iter().map(|line| line.2).collect::<Vec<_>>();
-        widths.sort_by(f64::total_cmp);
-        assert_eq!(widths.len(), 2, "{rgb:?}: {lines:?}");
+        let mut lines = lines_of_colour(&doc, rgb);
+        lines.sort_by(|a, b| b.2.total_cmp(&a.2));
+        assert_eq!(lines.len(), 2, "{rgb:?}: {lines:?}");
+        let (thick, thin) = (lines[0], lines[1]);
         assert!(
-            close(widths[0], 1.44) && close(widths[1], 2.88),
+            close(thick.2, 2.88) && close(thin.2, 1.44),
             "{rgb:?}: {lines:?}"
         );
+        assert!(close(thin.0.1 - thick.0.1, 3.6), "{rgb:?}: {lines:?}");
     }
+    // The table's bands sit above its first line of text.
+    let cell = baselines(&doc, &["Cell"])[0];
+    let blue = lines_of_colour(&doc, (0.0, 0.0, 1.0));
+    assert!(
+        blue.iter().all(|l| l.0.1 + l.2 / 2.0 < cell - 5.0),
+        "{blue:?} {cell}"
+    );
+    // The row below a table's top edge starts after all its bands: 5.76 pt for
+    // this edge where a single one of the same size takes 3.
+    let cell_baseline = |val: &str| {
+        let doc = doc_with_body(&format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblBorders>{}</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+                r#"<w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"#,
+            ),
+            border("top", val, "0000FF"),
+        ));
+        baselines(&doc, &["Cell"])[0]
+    };
+    assert!(
+        close(
+            cell_baseline("thinThickMediumGap") - cell_baseline("single"),
+            2.76
+        ),
+        "{} {}",
+        cell_baseline("thinThickMediumGap"),
+        cell_baseline("single")
+    );
     // A double edge of a cell is its two lines, three times its size in all.
     let doc = doc_with_body(&format!(
         concat!(
@@ -809,7 +848,7 @@ fn a_no_wrap_cell_widens_its_column_in_an_autofit_table() {
             concat!(
                 r#"<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/></w:tblPr>"#,
                 r#"<w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="8000"/></w:tblGrid><w:tr>"#,
-                r#"<w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/>{}</w:tcPr><w:p><w:r><w:t>Alpha Bravo Charlie Delta</w:t></w:r></w:p></w:tc>"#,
+                r#"<w:tc><w:tcPr>{}</w:tcPr><w:p><w:r><w:t>Alpha Bravo Charlie Delta</w:t></w:r></w:p></w:tc>"#,
                 r#"<w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Other</w:t></w:r></w:p></w:tc>"#,
                 r#"</w:tr></w:tbl>"#,
             ),
@@ -827,5 +866,26 @@ fn a_no_wrap_cell_widens_its_column_in_an_autofit_table() {
     assert!(
         on_one_line(&table("<w:noWrap/>")),
         "and holds the line with it"
+    );
+    // Two cells whose longest lines do not fit the text width together share
+    // it: the table does not run off the page.
+    let word = |letter: &str| letter.repeat(60);
+    let wide = doc_with_body(&format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid><w:tr>"#,
+            r#"<w:tc><w:tcPr><w:noWrap/></w:tcPr><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:noWrap/></w:tcPr><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc>"#,
+            r#"</w:tr></w:tbl>"#,
+        ),
+        word("A"),
+        word("W")
+    ));
+    let edges = left_edges(&wide, &["AAAA", "WWWW"]);
+    // The text width of the default page ends at 540 pt, the second column
+    // starts well before it.
+    assert!(
+        edges[1].1 > edges[0].1 + 100.0 && edges[1].1 < 400.0,
+        "{edges:?}"
     );
 }

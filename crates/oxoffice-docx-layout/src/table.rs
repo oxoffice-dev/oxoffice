@@ -1759,6 +1759,16 @@ fn no_wrap_column_widths(
             *width -= paid * slack / total_slack;
         }
     }
+    // The columns cannot leave the text width any more than the autofit path
+    // lets them (a table that is wider than it already declares stays so).
+    let total: f64 = widths.iter().sum();
+    let cap = available_width.max(declared.iter().sum::<f64>());
+    if total > cap {
+        let scale = cap / total;
+        for width in &mut widths {
+            *width *= scale;
+        }
+    }
     Ok(Some(widths))
 }
 
