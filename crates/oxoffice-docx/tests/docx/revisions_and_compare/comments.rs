@@ -535,3 +535,51 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// A comment the edited version holds comes with the relationship id that
+/// version numbered it by. The original may use that id for another part: the
+/// redline numbers the comment's relationship over again.
+#[test]
+fn a_comment_whose_relationship_id_the_original_uses_for_another_part_is_compared() {
+    let mut edited = doc_with(&["The quick brown fox", "Second line"]);
+    edited
+        .add_comment_on_text("fox", "Ada", "Note", Default::default())
+        .unwrap();
+    let rels_of = |doc: &mut Document| {
+        let parts = crate::support::package_parts(&doc.to_bytes().unwrap());
+        String::from_utf8(parts["word/_rels/document.xml.rels"].clone()).unwrap()
+    };
+    let rels = rels_of(&mut edited);
+    let edited = reopen(&mut edited);
+    let comment_id = rels
+        .split("<Relationship ")
+        .find(|item| item.contains("/relationships/comments\""))
+        .and_then(|item| item.split("Id=\"").nth(1))
+        .and_then(|item| item.split('"').next())
+        .expect("the edited version links its comments");
+    let original = || {
+        let mut original = doc_with(&["The quick brown fox", "Second line"]);
+        let mut package = oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(
+            original.to_bytes().unwrap(),
+        ))
+        .unwrap();
+        package
+            .get_or_create_part_rels("/word/document.xml")
+            .items
+            .push(oxoffice_opc::relationship::Relationship {
+                id: comment_id.to_owned(),
+                rel_type:
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+                        .to_owned(),
+                target: "https://example.com/".to_owned(),
+                target_mode: Some("External".to_owned()),
+            });
+        let mut out = std::io::Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        Document::from_bytes(&out.into_inner()).unwrap()
+    };
+    let mut doc = redline(original(), &edited);
+    assert!(doc.validate().unwrap().is_valid());
+    assert_eq!(story_texts(&accepted(&mut doc)), story_texts(&edited));
+    assert_eq!(story_texts(&rejected(&mut doc)), story_texts(&original()));
+}
