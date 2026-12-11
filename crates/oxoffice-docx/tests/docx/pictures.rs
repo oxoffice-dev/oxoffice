@@ -524,6 +524,11 @@ fn a_floating_picture_keeps_its_position_wrap_distances_and_crop() {
     doc.add_picture_with_options(&story, &png(4, 4, 30), "float.png", options)
         .unwrap();
     let mut doc = reopen(&mut doc);
+    // The crop is drawn: 72 by 36 pt shows 70 % of the image's width and 95 %
+    // of its height, so the image is 102.9 by 37.9 pt.
+    let rects = drawn(&doc);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    assert_eq!((rects[0][2], rects[0][3]), (103, 38), "{rects:?}");
 
     let pictures = doc.pictures().unwrap();
     assert_eq!(pictures.len(), 1);
@@ -3088,18 +3093,29 @@ fn drawn(doc: &Document) -> Vec<[i64; 4]> {
 }
 
 fn inline_picture(rid: &str, cx: i64, cy: i64) -> String {
+    cropped_inline_picture(rid, cx, cy, "")
+}
+
+/// [`inline_picture`] with `crop`, the attributes of its `a:srcRect`.
+fn cropped_inline_picture(rid: &str, cx: i64, cy: i64, crop: &str) -> String {
+    let source = if crop.is_empty() {
+        String::new()
+    } else {
+        format!("<a:srcRect {crop}/>")
+    };
     format!(
         concat!(
             r#"<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/>"#,
             r#"<wp:docPr id="9" name="Picture 9"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
             r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="p"/><pic:cNvPicPr/></pic:nvPicPr>"#,
-            r#"<pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:blipFill><a:blip r:embed="{rid}"/>{source}<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
             r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
             r#"</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"#,
         ),
         rid = rid,
         cx = cx,
         cy = cy,
+        source = source,
     )
 }
 
@@ -3389,4 +3405,57 @@ fn a_logo_in_a_header_is_drawn_where_it_is_and_the_watermark_once() {
     );
     let logo = rects.iter().find(|rect| rect[2] == 30).unwrap();
     assert_eq!(logo[0], 72, "{rects:?}");
+}
+
+// A cropped picture shows the part of the image its source rectangle names,
+// over its whole box: the image is drawn larger than the box, offset by the
+// cropped sides, and the box clips it. DrawingML (`a:srcRect`, thousandths of
+// a percent) and VML (`cropleft`, a fraction, `5%` or 65536ths) say the same
+// crop, and the same rectangle is drawn. Left 25 %, top 50 % of a 100 by 50 pt
+// picture: the image is 133.3 by 100 pt, 33.3 pt left of the box.
+#[test]
+fn a_cropped_picture_is_drawn_larger_than_its_box_whichever_way_the_crop_is_written() {
+    let vml_crop = |style: &str, attributes: &str| {
+        paragraph_with(&format!(
+            r##"<w:pict><v:shape id="_x0000_i1025" type="#_x0000_t75" style="{style}"><v:imagedata r:id="{{rid}}" {attributes}/></v:shape></w:pict>"##
+        ))
+    };
+    let drawing = |crop: &str| {
+        format!(
+            "<w:p {{ns}}><w:r>{}</w:r></w:p>",
+            cropped_inline_picture("{rid}", 1_270_000, 635_000, crop)
+        )
+    };
+    let inline = "width:100pt;height:50pt";
+    let floating = "position:absolute;margin-left:100pt;margin-top:200pt;width:100pt;height:50pt;\
+                    mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let (whole, cut) = ([72, 670, 100, 50], [39, 670, 133, 100]);
+    let rows = [
+        ("DrawingML inline", drawing(r#"l="25000" t="50000""#), cut),
+        (
+            "VML fraction",
+            vml_crop(inline, r#"cropleft="0.25" croptop="0.5""#),
+            cut,
+        ),
+        (
+            "VML percent",
+            vml_crop(inline, r#"cropleft="25%" croptop="50%""#),
+            cut,
+        ),
+        (
+            "VML 65536ths",
+            vml_crop(inline, r#"cropleft="16384f" croptop="32768f""#),
+            cut,
+        ),
+        (
+            "VML floating",
+            vml_crop(floating, r#"cropleft="0.25" croptop="0.5""#),
+            [67, 542, 133, 100],
+        ),
+        ("a DrawingML crop of nothing", drawing(r#"l="0""#), whole),
+    ];
+    for (name, body, expected) in rows {
+        let rects = drawn(&doc_with_picture_body(&body));
+        assert_eq!(rects, [expected], "{name}");
+    }
 }

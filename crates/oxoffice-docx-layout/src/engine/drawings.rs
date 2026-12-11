@@ -453,10 +453,35 @@ pub(super) fn collect_anchored_drawings(
                     media.record_picture_draw_owner(&anchor.embed_id);
                     let media_id =
                         media.id_for_relationship_with_diagnostic(&anchor.embed_id, diagnostics);
-                    if let Some((opacity, rotation)) = anchor.picture_effects() {
-                        let width = anchor.extent_cx.to_pt();
-                        let height = anchor.extent_cy.to_pt();
-                        let image = media.media().get(&media_id);
+                    let width = anchor.extent_cx.to_pt();
+                    let height = anchor.extent_cy.to_pt();
+                    let cropped = anchor.source_rect.and_then(|crop| {
+                        super::cropped_picture::cropped_picture(
+                            &crop, width, height, media_id, media,
+                        )
+                    });
+                    let effects = anchor.picture_effects();
+                    if effects.is_some() || cropped.is_some() {
+                        let (opacity, rotation) = effects.unwrap_or((1.0, 0.0));
+                        let children = match cropped {
+                            Some(group) => PositionedElement::Group(group),
+                            None => {
+                                let image = media.media().get(&media_id);
+                                PositionedElement::Image {
+                                    rect: Rect {
+                                        x: 0.0,
+                                        y: 0.0,
+                                        width,
+                                        height,
+                                    },
+                                    data: image.map_or_else(Vec::new, |image| image.data.clone()),
+                                    content_type: image.map_or_else(String::new, |image| {
+                                        image.content_type.clone()
+                                    }),
+                                    media_id,
+                                }
+                            }
+                        };
                         content_paint = WordAnchorPaint::Group {
                             policies: Default::default(),
                         };
@@ -465,18 +490,7 @@ pub(super) fn collect_anchored_drawings(
                             clip: None,
                             opacity,
                             effects: Vec::new(),
-                            children: vec![PositionedElement::Image {
-                                rect: Rect {
-                                    x: 0.0,
-                                    y: 0.0,
-                                    width,
-                                    height,
-                                },
-                                data: image.map_or_else(Vec::new, |image| image.data.clone()),
-                                content_type: image
-                                    .map_or_else(String::new, |image| image.content_type.clone()),
-                                media_id,
-                            }],
+                            children: vec![children],
                         })
                     } else {
                         block::AnchoredContent::Image { media_id }
