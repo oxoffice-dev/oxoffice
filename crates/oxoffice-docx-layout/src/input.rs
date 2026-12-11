@@ -346,6 +346,25 @@ pub(crate) struct BookmarkNames {
     pub(crate) spellings: HashMap<String, String>,
     /// The identifier of every bookmark end of the input's stories.
     pub(crate) end_ids: std::collections::HashSet<i32>,
+    /// Where each bookmark's range lies, read once on the first lookup.
+    pub(crate) ranges: std::sync::OnceLock<BookmarkRanges>,
+}
+
+/// A bookmark marker's place in a story: the paragraph, the projected run it
+/// sits before, and its order of encounter.
+pub(crate) type BookmarkPosition = (usize, usize, usize);
+
+/// The bookmark ranges of the stories of a layout input, by folded name, so
+/// that finding one bookmark does not read every paragraph again.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct BookmarkRanges {
+    /// How many starts of each name open a bookmark (see `opens_bookmark`),
+    /// in every story together.
+    pub(crate) named_starts: HashMap<String, usize>,
+    /// Per story: its start and end of each bookmark that has exactly one of
+    /// each, by folded name of the start; `None` when a marker sits past the
+    /// last run of its paragraph, which leaves no bookmark of that story.
+    pub(crate) stories: Vec<Option<HashMap<String, Vec<(BookmarkPosition, BookmarkPosition)>>>>,
 }
 
 impl Clone for BookmarkNameCache {

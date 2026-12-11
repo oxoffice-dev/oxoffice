@@ -493,6 +493,119 @@ fn paint_at_path<'a>(
     elements.get(*last)
 }
 
+/// A child-forest splice as the sorted path lists see it.
+struct Shift<'a> {
+    parent: &'a [usize],
+    range: std::ops::Range<usize>,
+    replacement_len: usize,
+}
+
+/// A paint record that is addressed by its path in the forest.
+trait Pathed: Sized {
+    fn path(&self) -> &[usize];
+    fn path_mut(&mut self) -> &mut Vec<usize>;
+}
+
+impl Pathed for PaintEntry {
+    fn path(&self) -> &[usize] {
+        &self.path
+    }
+    fn path_mut(&mut self) -> &mut Vec<usize> {
+        &mut self.path
+    }
+}
+
+impl Pathed for PaintAnnotation {
+    fn path(&self) -> &[usize] {
+        &self.path
+    }
+    fn path_mut(&mut self) -> &mut Vec<usize> {
+        &mut self.path
+    }
+}
+
+/// The records of a replacement forest, addressed from the forest it lands
+/// in: each path gains the parent and the start of the range.
+fn rebased<T: Pathed>(mut items: Vec<T>, shift: &Shift<'_>) -> oxoffice_layout::Result<Vec<T>> {
+    for item in &mut items {
+        let path = item.path_mut();
+        let slot = path
+            .first()
+            .and_then(|slot| slot.checked_add(shift.range.start))
+            .ok_or_else(paint_error)?;
+        path.try_reserve(shift.parent.len())
+            .map_err(|_| paint_error())?;
+        path[0] = slot;
+        path.splice(0..0, shift.parent.iter().copied());
+    }
+    Ok(items)
+}
+
+/// Splicing the sorted path list of a forest.
+trait SplicePaths<T: Pathed> {
+    /// Replace the records under `shift.parent` whose slot is in the range by
+    /// `added` (already addressed from the whole forest), move the later
+    /// slots of that parent, and return the removed records, addressed from
+    /// the removed forest.
+    fn splice_paths(&mut self, shift: &Shift<'_>, added: Vec<T>)
+    -> oxoffice_layout::Result<Vec<T>>;
+}
+
+impl<T: Pathed> SplicePaths<T> for Vec<T> {
+    fn splice_paths(
+        &mut self,
+        shift: &Shift<'_>,
+        added: Vec<T>,
+    ) -> oxoffice_layout::Result<Vec<T>> {
+        let parent = shift.parent;
+        let depth = parent.len();
+        // The records strictly under `parent` are contiguous, and ordered by
+        // their slot in it first.
+        let first = self.partition_point(|item| item.path() < parent);
+        let under = self[first..].partition_point(|item| item.path().starts_with(parent));
+        let end = first + under;
+        let slot = |item: &T| item.path().get(depth).copied();
+        let low = first
+            + self[first..end]
+                .partition_point(|item| slot(item).is_some_and(|s| s < shift.range.start));
+        let high = low
+            + self[low..end]
+                .partition_point(|item| slot(item).is_some_and(|s| s < shift.range.end));
+        let added_len = added.len();
+        self.try_reserve(added_len).map_err(|_| paint_error())?;
+        let mut removed = Vec::new();
+        removed
+            .try_reserve_exact(high - low)
+            .map_err(|_| paint_error())?;
+        for mut item in self.splice(low..high, added) {
+            let path = item.path_mut();
+            path.drain(..depth);
+            path[0] -= shift.range.start;
+            removed.push(item);
+        }
+        let removed_len = shift.range.end - shift.range.start;
+        if removed_len != shift.replacement_len {
+            for item in &mut self[low + added_len..end - (high - low) + added_len] {
+                let path = item.path_mut();
+                path[depth] = (path[depth] - removed_len)
+                    .checked_add(shift.replacement_len)
+                    .ok_or_else(paint_error)?;
+            }
+        }
+        // What was sorted stays so; refuse a replacement whose own records
+        // are not.
+        let from = low.saturating_sub(1);
+        let to = (low + added_len + 1).min(self.len());
+        if self[from..to]
+            .windows(2)
+            .any(|pair| pair[0].path() >= pair[1].path())
+        {
+            return Err(paint_error());
+        }
+        Ok(removed)
+    }
+}
+
 fn paint_error() -> LayoutError {
     LayoutError::Layout("inconsistent positioned field paint ownership".to_owned())
 }
@@ -564,6 +677,16 @@ impl PaintPolicies {
             return Err(paint_error());
         }
         self.validate_annotations(elements)
+    }
+
+    /// Whether an annotation roots at `parent` or above it, so that the
+    /// children of `parent` belong to the annotation.
+    fn annotation_covers(&self, parent: &[usize]) -> bool {
+        (1..=parent.len()).any(|length| {
+            self.annotations
+                .binary_search_by(|annotation| annotation.path.as_slice().cmp(&parent[..length]))
+                .is_ok()
+        })
     }
 
     pub(crate) fn field_occurrence(
@@ -875,13 +998,18 @@ impl PaintedElements {
     }
 
     /// Checked child-forest surgery. All fallible allocation and path work precedes moving glyph storage.
+    ///
+    /// The cost is that of the change: the paths under `parent` are one
+    /// contiguous run of the sorted ownership lists, found by binary search,
+    /// and only that run is rewritten, so a page of N fields takes N splices
+    /// of work each proportional to the elements they move, not to the page.
     pub(crate) fn splice_at(
         &mut self,
         parent: &[usize],
         range: std::ops::Range<usize>,
         replacement: &mut Self,
     ) -> oxoffice_layout::Result<Self> {
-        self.policies.validate(&self.elements)?;
+        debug_assert!(self.policies.validate(&self.elements).is_ok());
         replacement.policies.validate(&replacement.elements)?;
         let mut children = self.elements.as_slice();
         for index in parent {
@@ -893,12 +1021,7 @@ impl PaintedElements {
         if range.start > range.end || range.end > children.len() {
             return Err(paint_error());
         }
-        if self
-            .policies
-            .annotations
-            .iter()
-            .any(|annotation| parent.starts_with(&annotation.path))
-        {
+        if self.policies.annotation_covers(parent) {
             return Err(paint_error());
         }
         let removed_len = range.end - range.start;
@@ -908,138 +1031,17 @@ impl PaintedElements {
             .checked_sub(removed_len)
             .and_then(|n| n.checked_add(replacement_len))
             .ok_or_else(paint_error)?;
-        let mut retained = Vec::new();
-        let mut removed = Vec::new();
-        retained
-            .try_reserve(
-                self.policies
-                    .entries
-                    .len()
-                    .checked_add(replacement.policies.entries.len())
-                    .ok_or_else(paint_error)?,
-            )
-            .map_err(|_| paint_error())?;
-        removed
-            .try_reserve(self.policies.entries.len())
-            .map_err(|_| paint_error())?;
-        for entry in &self.policies.entries {
-            let mut next = PaintEntry {
-                path: copy_paint_path(&entry.path)?,
-                policy: entry.policy,
-                occurrence: entry.occurrence,
-            };
-            if entry.path.starts_with(parent) && entry.path.len() > parent.len() {
-                let slot = entry.path[parent.len()];
-                if range.contains(&slot) {
-                    next.path.drain(..parent.len());
-                    next.path[0] -= range.start;
-                    removed.push(next);
-                    continue;
-                }
-                if slot >= range.end {
-                    next.path[parent.len()] = slot
-                        .checked_sub(removed_len)
-                        .and_then(|n| n.checked_add(replacement_len))
-                        .ok_or_else(paint_error)?;
-                }
-            }
-            retained.push(next);
-        }
-        for entry in &replacement.policies.entries {
-            let mut path = Vec::new();
-            path.try_reserve_exact(
-                parent
-                    .len()
-                    .checked_add(entry.path.len())
-                    .ok_or_else(paint_error)?,
-            )
-            .map_err(|_| paint_error())?;
-            path.extend_from_slice(parent);
-            path.push(
-                entry.path[0]
-                    .checked_add(range.start)
-                    .ok_or_else(paint_error)?,
-            );
-            path.extend_from_slice(&entry.path[1..]);
-            retained.push(PaintEntry {
-                path,
-                policy: entry.policy,
-                occurrence: entry.occurrence,
-            });
-        }
-        retained.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-        if retained.windows(2).any(|pair| pair[0].path >= pair[1].path) {
-            return Err(paint_error());
-        }
-        let mut retained_annotations = Vec::new();
-        let mut removed_annotations = Vec::new();
-        retained_annotations
-            .try_reserve(
-                self.policies
-                    .annotations
-                    .len()
-                    .checked_add(replacement.policies.annotations.len())
-                    .ok_or_else(paint_error)?,
-            )
-            .map_err(|_| paint_error())?;
-        removed_annotations
-            .try_reserve(self.policies.annotations.len())
-            .map_err(|_| paint_error())?;
-        for annotation in &self.policies.annotations {
-            let mut next = PaintAnnotation {
-                path: copy_paint_path(&annotation.path)?,
-                recipe: Arc::clone(&annotation.recipe),
-                kind: annotation.kind,
-                base_count: annotation.base_count,
-                placement: annotation.placement,
-            };
-            if annotation.path.starts_with(parent) && annotation.path.len() > parent.len() {
-                let slot = annotation.path[parent.len()];
-                if range.contains(&slot) {
-                    next.path.drain(..parent.len());
-                    next.path[0] -= range.start;
-                    removed_annotations.push(next);
-                    continue;
-                }
-                if slot >= range.end {
-                    next.path[parent.len()] = slot
-                        .checked_sub(removed_len)
-                        .and_then(|n| n.checked_add(replacement_len))
-                        .ok_or_else(paint_error)?;
-                }
-            }
-            retained_annotations.push(next);
-        }
-        for annotation in &replacement.policies.annotations {
-            let mut path = Vec::new();
-            path.try_reserve_exact(
-                parent
-                    .len()
-                    .checked_add(annotation.path.len())
-                    .ok_or_else(paint_error)?,
-            )
-            .map_err(|_| paint_error())?;
-            path.extend_from_slice(parent);
-            path.push(
-                annotation.path[0]
-                    .checked_add(range.start)
-                    .ok_or_else(paint_error)?,
-            );
-            path.extend_from_slice(&annotation.path[1..]);
-            retained_annotations.push(PaintAnnotation {
-                path,
-                recipe: Arc::clone(&annotation.recipe),
-                kind: annotation.kind,
-                base_count: annotation.base_count,
-                placement: annotation.placement,
-            });
-        }
-        retained_annotations.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-        let mut final_elements = Vec::new();
+        let shift = Shift {
+            parent,
+            range: range.clone(),
+            replacement_len,
+        };
+        let new_entries = rebased(std::mem::take(&mut replacement.policies.entries), &shift)?;
+        let new_annotations = rebased(
+            std::mem::take(&mut replacement.policies.annotations),
+            &shift,
+        )?;
         let mut removed_elements = Vec::new();
-        final_elements
-            .try_reserve_exact(final_len)
-            .map_err(|_| paint_error())?;
         removed_elements
             .try_reserve_exact(removed_len)
             .map_err(|_| paint_error())?;
@@ -1048,24 +1050,15 @@ impl PaintedElements {
             destination =
                 paint_children_mut(&mut destination[*index]).expect("validated child forest");
         }
-        for (index, element) in std::mem::take(destination).into_iter().enumerate() {
-            if index == range.start {
-                final_elements.append(&mut replacement.elements);
-            }
-            if range.contains(&index) {
-                removed_elements.push(element);
-            } else {
-                final_elements.push(element);
-            }
-        }
-        if range.start == children_len_before(final_len, removed_len, replacement_len) {
-            final_elements.append(&mut replacement.elements);
-        }
-        *destination = final_elements;
-        self.policies.entries = retained;
-        self.policies.annotations = retained_annotations;
-        replacement.policies.entries.clear();
-        replacement.policies.annotations.clear();
+        destination
+            .try_reserve(final_len.saturating_sub(destination.len()))
+            .map_err(|_| paint_error())?;
+        let removed = self.policies.entries.splice_paths(&shift, new_entries)?;
+        let removed_annotations = self
+            .policies
+            .annotations
+            .splice_paths(&shift, new_annotations)?;
+        removed_elements.extend(destination.splice(range, replacement.elements.drain(..)));
         Ok(Self {
             elements: removed_elements,
             policies: PaintPolicies {
@@ -1592,10 +1585,6 @@ impl PaintPolicies {
             }
         }
     }
-}
-
-fn children_len_before(final_len: usize, removed_len: usize, replacement_len: usize) -> usize {
-    final_len - replacement_len + removed_len
 }
 
 #[derive(Debug, Clone, PartialEq)]
