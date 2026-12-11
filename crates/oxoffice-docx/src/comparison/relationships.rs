@@ -150,6 +150,13 @@ fn remap_equivalent_owner_relationships(
             let parts = chart_parts.remove(&right.id).unwrap_or_default();
             reserve_comparison_chart_parts(original, edited, parts, reserved_media, charts)?;
             unmatched_charts.push((right.clone(), source_part));
+        } else if (right.rel_type == rel_types::HEADER || right.rel_type == rel_types::FOOTER)
+            && crate::document::relationship_is_internal(right)
+        {
+            // A header or footer that no original relationship names stays
+            // with the edited package, where the section that refers to it
+            // is refused; one no section refers to is no content at all.
+            continue;
         } else if right.rel_type == rel_types::HYPERLINK
             || !crate::document::relationship_is_internal(right)
         {
@@ -570,6 +577,18 @@ fn relationship_key(
         Some(RelationshipKey::of(
             relationship,
             relationship_payload(document, owner, relationship).as_deref(),
+        ))
+    } else if (relationship.rel_type == rel_types::HEADER
+        || relationship.rel_type == rel_types::FOOTER)
+        && crate::document::relationship_is_internal(relationship)
+    {
+        // A header or footer is named by its part: Word numbers the
+        // relationship ids again on every save, so a section that refers to
+        // the same part under another id refers to the same story.
+        let part = OpcPackage::resolve_rel_target(owner, &relationship.target);
+        Some(RelationshipKey::of(
+            relationship,
+            Some(part.to_ascii_lowercase().as_bytes()),
         ))
     } else {
         None
