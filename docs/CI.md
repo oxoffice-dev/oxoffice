@@ -23,27 +23,31 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     together in one libtest process that renders the corpus once, not once
     per test. The Python tests run in 5 shards (`OXOFFICE_SHARD=N/5`,
     `conftest.py`: a test goes to the shard its id's checksum picks) and a
-    `guides` leg: the files `test_guide_*.py` are a few long tests, one runs
-    every block of a guide, and in a shard one of them would be that
-    shard's floor. Python shards run `pytest -n auto --dist worksteal`
+    leg for each of the two guide files (`GUIDES` in the `plan` job), which
+    the shards leave out: they are a few long tests, one runs every block of
+    a guide, and in a shard one of them would be that shard's floor. Python
+    legs run `pytest -n auto --dist worksteal`
     (pytest-xdist, one worker per CPU, an idle worker taking the tests
     queued behind a long one). Every Python shard builds the wheel itself.
     The number of shards is the `LINUX` tuple of the `plan` job.
   - **macOS and Windows run the system tests on every commit**, on a build
     made there: the Rust tests in `mod system` blocks plus the stack tests
     (`cargo nextest run --profile system`, in `.config/nextest.toml`; the
-    leg builds only the crates that hold a `mod system` block, found by
-    grep, and fails under a floor of 59 tests), and the Python tests marked
+    leg builds only the crates that hold a `mod system` block,
+    `scripts/system_crates.sh`, and fails under a floor of 57 tests: 59 on
+    macOS, 57 on Windows, where two are for Unix only), and the Python tests
+    marked
     `system` (`pytest -m system`: the test files named in the `SYSTEM` list
     of `conftest.py`; a name that is no file is refused). They reach the
     operating system: files and paths, the command line as a process, the
-    stack of a thread, system fonts, error mapping. A test is one because
-    of where it sits, not because a list names it
+    stack of a thread, system fonts, error mapping. A Rust test is one
+    because of where it sits, a Python test file because the list names it
     ([TESTING.md](TESTING.md#system-tests)).
   - **`whole`** (a dispatch input, also how `full-checks.yml` calls
     `ci.yml`) runs only the whole Rust and Python suites on macOS and
     Windows, in shards (2 and 3 on macOS, 3 and 4 on Windows, each platform
-    with a guides leg), and nothing else. For a change to platform code:
+    with the two guide legs), and nothing else. For a change to platform
+    code:
     `gh workflow run ci.yml --ref BRANCH -f whole=true`.
   - **The JavaScript package and the demo page** run when the `plan` job's
     `js` output says so (the paths in [JAVASCRIPT.md](JAVASCRIPT.md), every
@@ -135,11 +139,14 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   request, and the skills follow at the next release.
 - **Rust caches are saved by runs on `main` only** (pushes, a dispatch on
   `main`), even when a test fails after the compile; pull requests and the
-  full checks restore them and save nothing. One key, `test`, holds the
-  third-party crates of the wheel build and of the test build; on a key
-  miss, the first Python shard of Linux on `main` compiles the Rust tests
-  right after its wheel, so that it saves both, and only once both builds
-  have succeeded. A pull request that saved would write about 2.25 GB of
+  full checks restore them and save nothing. One key a platform holds the
+  third-party crates of the wheel build and of the test build: `test` on
+  Linux (the whole workspace), `system` on macOS and Windows (the crates of
+  the system tests: fewer crates selected means other features of the
+  third-party crates). On a key miss, the filling Python leg on `main` (the
+  first shard on Linux, the system leg on macOS and Windows) compiles the
+  Rust tests right after its wheel, so that it saves both, and only once
+  both builds have succeeded. A pull request that saved would write about 2.25 GB of
   caches that only its own later runs could read: five of them would fill
   the 10 GB of the Actions cache and evict `main`'s.
 - **The cache key changes only with the code**: `Swatinem/rust-cache`

@@ -46,7 +46,8 @@ The stack tests (`stack::`, `stack_size::` at the root of the docx, pptx and
 xlsx test binaries) are in the group too. No list names the tests: a new
 test of that kind goes into the `system` module of its file. They run with
 `cargo nextest run --profile system` (`.config/nextest.toml`); CI builds only
-the crates that hold a `mod system` block and fails under a floor of 59 tests.
+the crates that hold a `mod system` block (`scripts/system_crates.sh`) and
+fails under a floor of 57 tests (59 on macOS, 57 on Windows).
 
 In Python, a test file that reaches the system is named in the `SYSTEM`
 list of `conftest.py`, which marks its tests `system`; macOS and Windows run
