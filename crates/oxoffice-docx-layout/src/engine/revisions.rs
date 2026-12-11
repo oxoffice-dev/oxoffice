@@ -522,7 +522,7 @@ fn paragraph_has_visible_revision(para: &CT_P) -> bool {
         || para
             .runs
             .iter()
-            .filter_map(|run| run.properties.as_ref())
+            .filter_map(|run| run.properties.as_deref())
             .any(run_properties_have_revision)
         || para
             .content_controls
@@ -636,7 +636,7 @@ fn control_has_visible_revision(control: &CT_Sdt) -> bool {
             SdtContent::Cell(cell) => cell_has_visible_control_revision(cell),
             SdtContent::Run(run) => run
                 .properties
-                .as_ref()
+                .as_deref()
                 .is_some_and(run_properties_have_revision),
             SdtContent::RawXml(_) => false,
         })

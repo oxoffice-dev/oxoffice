@@ -354,7 +354,7 @@ pub(super) fn compare_granular_paragraph(
         Option<(
             GranularAction,
             usize,
-            Option<oxoffice_docx_oxml::properties::CT_RPr>,
+            Option<Box<oxoffice_docx_oxml::properties::CT_RPr>>,
             i64,
         )>,
     >::with_capacity(grouped.len());
@@ -1042,7 +1042,7 @@ pub(super) fn unit_is_empty(unit: &AttributedRunUnit) -> bool {
 /// carries no format.
 pub(super) fn run_formatting(run: &CT_R) -> Option<&oxoffice_docx_oxml::properties::CT_RPr> {
     run.properties
-        .as_ref()
+        .as_deref()
         .filter(|properties| **properties != oxoffice_docx_oxml::properties::CT_RPr::default())
 }
 

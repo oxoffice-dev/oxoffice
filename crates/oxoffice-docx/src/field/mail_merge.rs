@@ -791,10 +791,10 @@ fn combine_mail_merge_sections(mut candidates: Vec<Document>) -> Result<Document
             let mut section = body.sect_pr.unwrap_or_else(empty_section_properties);
             section.section_type = Some(ST_SectionType::NextPage);
             let mut paragraph = CT_P::new();
-            paragraph.properties = Some(CT_PPr {
+            paragraph.properties = Some(Box::new(CT_PPr {
                 sect_pr: Some(section),
                 ..Default::default()
-            });
+            }));
             combined
                 .document
                 .body
@@ -1268,7 +1268,7 @@ fn replace_rich_run(
                 .map_err(Error::Other)?;
             let mut formatted = MailMergeFormattedText {
                 text: resolved,
-                run_properties: run.properties.clone(),
+                run_properties: run.properties.as_deref().cloned(),
             };
             if let Some(callback) = formatter.as_deref_mut() {
                 callback(
@@ -1292,7 +1292,7 @@ fn replace_rich_run(
                     u32::from(character)
                 )));
             }
-            run.properties = formatted.run_properties;
+            run.properties = formatted.run_properties.map(Box::new);
             *content = RunContent::Text(CT_Text::new(&formatted.text));
             continue;
         }

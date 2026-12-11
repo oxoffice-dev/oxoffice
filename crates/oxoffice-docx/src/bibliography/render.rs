@@ -238,7 +238,7 @@ pub(super) fn source_bibliography_paragraph(
     };
     let inverted = format!("{last}, {given}.");
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(style));
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(style)));
     match style {
         BibliographyStyle::Chicago => {
             paragraph.runs.push(bibliography_display_run(
@@ -437,7 +437,7 @@ pub(super) fn bibliography_display_run(
     italic: bool,
 ) -> oxoffice_docx_oxml::text::CT_R {
     let mut run = oxoffice_docx_oxml::text::CT_R::new(text);
-    run.properties = Some(oxoffice_docx_oxml::CT_RPr {
+    run.properties = Some(Box::new(oxoffice_docx_oxml::CT_RPr {
         no_proof: Some(true),
         language: Some("en-US".into()),
         bold: bold.then_some(true),
@@ -445,7 +445,7 @@ pub(super) fn bibliography_display_run(
         italic: italic.then_some(true),
         italic_cs: italic.then_some(true),
         ..Default::default()
-    });
+    }));
     run
 }
 
@@ -782,9 +782,9 @@ fn apa_legal_bibliography_paragraph(
     grammar: &ApaBibliographyLanguage,
 ) -> oxoffice_docx_oxml::text::CT_P {
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     let retrieval = apa_bibliography_retrieval(source, grammar);
     if source.kind == BibliographySourceKind::Patent {
         let inventor =
@@ -980,9 +980,9 @@ fn apa_general_bibliography_paragraph(
     }
     suffix.push_str(&apa_bibliography_retrieval(source, grammar));
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     if heading.is_empty() {
         if !suffix.is_empty() && !suffix.starts_with(' ') {
             prefix.push(' ');
@@ -1110,9 +1110,9 @@ fn apa_interview_bibliography_paragraph(
     }
     suffix.push_str(&apa_bibliography_retrieval(source, grammar));
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     if broadcast.is_empty() {
         prefix.push_str(&suffix);
         paragraph
@@ -1247,9 +1247,9 @@ fn apa_chapter_bibliography_paragraph(
     }
     suffix.push_str(&apa_bibliography_retrieval(source, grammar));
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     if book.is_empty() {
         prefix.push_str(&suffix);
         paragraph
@@ -1309,9 +1309,9 @@ fn apa_conference_bibliography_paragraph(
     }
     suffix.push_str(&apa_bibliography_retrieval(source, grammar));
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     if conference.is_empty() && volume.is_empty() {
         prefix.push_str(&suffix);
         paragraph
@@ -1373,9 +1373,9 @@ fn apa_film_bibliography_paragraph(
     let date = apa_bibliography_date(source, grammar);
     let title = first_source_property(source, BibliographySourceField::Title);
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     let mut suffix = String::new();
     if creators.is_empty() && !title.is_empty() {
         paragraph
@@ -1443,9 +1443,9 @@ fn apa_site_bibliography_paragraph(
     let title = first_source_property(source, BibliographySourceField::Title);
     let version = first_source_property(source, BibliographySourceField::Version);
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     let mut suffix = String::new();
     if creator.is_empty() && !title.is_empty() {
         paragraph
@@ -1607,9 +1607,9 @@ fn apa_sound_bibliography_paragraph(
     }
     suffix.push_str(&apa_bibliography_retrieval(source, grammar));
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     if album.is_empty() {
         prefix.push_str(&suffix);
         paragraph
@@ -1659,9 +1659,9 @@ fn apa_art_bibliography_paragraph(
         )
     };
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     if !publication.is_empty() {
         if !title.is_empty() {
             prefix.push_str(&format!("{title}. "));
@@ -1718,9 +1718,9 @@ fn apa_performance_bibliography_paragraph(
     let date = apa_bibliography_date(source, grammar);
     let title = first_source_property(source, BibliographySourceField::Title);
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     let mut suffix = String::new();
     if creator.is_empty() && !title.is_empty() {
         paragraph
@@ -1922,9 +1922,9 @@ fn apa_periodical_bibliography_paragraph(
     }
     suffix.push_str(&apa_bibliography_retrieval(source, grammar));
     let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     if !heading.is_empty() {
         prefix.push(' ');
         paragraph
@@ -2228,7 +2228,7 @@ fn append_apa_semantic_text(
 ) -> Result<()> {
     use oxoffice_docx_oxml::text::{CT_R, RunContent};
     if let Some(last) = paragraph.runs.last_mut()
-        && last.properties.as_ref() == Some(&properties)
+        && last.properties.as_deref() == Some(&properties)
     {
         let [RunContent::Text(content)] = last.content.as_mut_slice() else {
             return Err(bibliography_error("invalid semantic bibliography text run"));
@@ -2237,7 +2237,7 @@ fn append_apa_semantic_text(
         content.preserve_space = content.text.starts_with(' ') || content.text.ends_with(' ');
     } else {
         let mut run = CT_R::new(text);
-        run.properties = Some(properties);
+        run.properties = Some(Box::new(properties));
         paragraph.runs.push(run);
     }
     Ok(())
@@ -2402,7 +2402,7 @@ pub(super) fn apa_semantic_creator_paragraph(
         mark.language_bidi = grammar.language_bidi.map(str::to_owned);
         mark.language_east_asia = grammar.language_east_asia.map(str::to_owned);
     }
-    paragraph.properties = Some(properties);
+    paragraph.properties = Some(Box::new(properties));
     let author = apa_bibliography_names(source, role, true, grammar);
     let date = apa_bibliography_date(source, grammar);
     let title = if source.kind == BibliographySourceKind::Patent {
@@ -2669,9 +2669,9 @@ fn apa_authored_bibliography_paragraph(
         title.to_owned()
     };
     let mut paragraph = CT_P::new();
-    paragraph.properties = Some(bibliography_paragraph_properties(
+    paragraph.properties = Some(Box::new(bibliography_paragraph_properties(
         BibliographyStyle::ApaSixthEdition,
-    ));
+    )));
     let mut publication = if parenthetical.is_empty() {
         String::new()
     } else {

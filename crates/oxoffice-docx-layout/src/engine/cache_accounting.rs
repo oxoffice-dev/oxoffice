@@ -702,7 +702,7 @@ fn paragraph_key_retained_bytes(paragraph: &CT_P) -> usize {
                                 })
                                 .fold(0usize, usize::saturating_add),
                         )
-                        .saturating_add(run.properties.as_ref().map_or(0, run_properties_bytes))
+                        .saturating_add(run.properties.as_deref().map_or(0, run_properties_bytes))
                         .saturating_add(raw_vectors_bytes(&run.extra_xml))
                         .saturating_add(
                             run.extra_xml_positions
@@ -736,7 +736,7 @@ fn paragraph_key_retained_bytes(paragraph: &CT_P) -> usize {
     run_bytes.saturating_add(paragraph_vectors).saturating_add(
         paragraph
             .properties
-            .as_ref()
+            .as_deref()
             .map_or(0, paragraph_properties_bytes),
     )
 }
@@ -897,7 +897,12 @@ fn table_key_retained_bytes(table: &CT_Tbl) -> usize {
                 })
                 .fold(0usize, usize::saturating_add),
         )
-        .saturating_add(table.properties.as_ref().map_or(0, table_properties_bytes))
+        .saturating_add(
+            table
+                .properties
+                .as_deref()
+                .map_or(0, table_properties_bytes),
+        )
         .saturating_add(raw_entries_bytes(
             &table.extra_xml,
             table.extra_xml.capacity(),
@@ -2107,14 +2112,16 @@ pub(super) fn paragraph_cache_entry_bytes(
                                     })
                                     .fold(0usize, usize::saturating_add),
                             )
-                            .saturating_add(run.properties.as_ref().map_or(0, run_properties_bytes))
+                            .saturating_add(
+                                run.properties.as_deref().map_or(0, run_properties_bytes),
+                            )
                     })
                     .fold(0usize, usize::saturating_add),
             )
             .saturating_add(
                 paragraph
                     .properties
-                    .as_ref()
+                    .as_deref()
                     .map_or(0, paragraph_properties_bytes),
             )
     }

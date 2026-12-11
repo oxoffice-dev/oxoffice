@@ -332,7 +332,7 @@ impl<'a> OdtWriter<'a> {
         validate_word_table(table, path)?;
         if table
             .properties
-            .as_ref()
+            .as_deref()
             .is_some_and(table_has_lossy_properties)
         {
             self.diagnose(
@@ -704,7 +704,7 @@ impl<'a> OdtWriter<'a> {
         if paragraph_properties_have_unsupported(effective)
             || paragraph
                 .properties
-                .as_ref()
+                .as_deref()
                 .is_some_and(paragraph_properties_have_unsupported)
         {
             self.diagnose(
@@ -712,7 +712,7 @@ impl<'a> OdtWriter<'a> {
                 "unsupported paragraph properties were dropped during ODT export",
             )?;
         }
-        if [Some(effective), paragraph.properties.as_ref()]
+        if [Some(effective), paragraph.properties.as_deref()]
             .into_iter()
             .flatten()
             .any(|properties| properties.style_id.is_some())
@@ -722,7 +722,7 @@ impl<'a> OdtWriter<'a> {
                 "paragraph style identity was materialized and dropped during ODT export",
             )?;
         }
-        if [Some(effective), paragraph.properties.as_ref()]
+        if [Some(effective), paragraph.properties.as_deref()]
             .into_iter()
             .flatten()
             .any(|properties| {
@@ -737,7 +737,7 @@ impl<'a> OdtWriter<'a> {
                 "unsupported line-spacing rule was simplified during ODT export",
             )?;
         }
-        if [Some(effective), paragraph.properties.as_ref()]
+        if [Some(effective), paragraph.properties.as_deref()]
             .into_iter()
             .flatten()
             .any(|properties| properties.line_rule.is_some() && properties.line_spacing.is_none())
@@ -754,7 +754,7 @@ impl<'a> OdtWriter<'a> {
                 "numbering level without a numbering id was dropped during ODT export",
             )?;
         }
-        if [Some(effective), paragraph.properties.as_ref()]
+        if [Some(effective), paragraph.properties.as_deref()]
             .into_iter()
             .flatten()
             .any(|properties| {
@@ -766,7 +766,7 @@ impl<'a> OdtWriter<'a> {
                 "first-line indent was dropped because hanging indent takes precedence during ODT export",
             )?;
         }
-        if [Some(effective), paragraph.properties.as_ref()]
+        if [Some(effective), paragraph.properties.as_deref()]
             .into_iter()
             .flatten()
             .any(|properties| properties.jc == Some(ST_Jc::Distribute))
@@ -844,7 +844,7 @@ impl<'a> OdtWriter<'a> {
         if run_properties_have_unsupported(effective)
             || run
                 .properties
-                .as_ref()
+                .as_deref()
                 .is_some_and(run_properties_have_unsupported)
         {
             self.diagnose(
@@ -852,7 +852,7 @@ impl<'a> OdtWriter<'a> {
                 "unsupported run properties were dropped during ODT export",
             )?;
         }
-        if [Some(effective), run.properties.as_ref()]
+        if [Some(effective), run.properties.as_deref()]
             .into_iter()
             .flatten()
             .any(|properties| properties.style_id.is_some())
@@ -874,7 +874,7 @@ impl<'a> OdtWriter<'a> {
                 "unmodelled run XML was dropped during ODT export",
             )?;
         }
-        for properties in [Some(effective), run.properties.as_ref()]
+        for properties in [Some(effective), run.properties.as_deref()]
             .into_iter()
             .flatten()
         {
@@ -4210,10 +4210,10 @@ impl<'a> Importer<'a> {
         }
         let mut tbl = CT_Tbl::new();
         let width = Twips(9000 / columns as i32);
-        tbl.properties = Some(CT_TblPr {
+        tbl.properties = Some(Box::new(CT_TblPr {
             width: Some(CT_TblWidth::dxa(width.0 * columns as i32)),
             ..Default::default()
-        });
+        }));
         tbl.grid = Some(CT_TblGrid {
             columns: (0..columns).map(|_| CT_TblGridCol { width }).collect(),
             ..Default::default()

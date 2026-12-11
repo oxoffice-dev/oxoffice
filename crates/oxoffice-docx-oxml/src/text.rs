@@ -905,7 +905,7 @@ enum BoundaryItem {
 #[derive(Debug, Clone, PartialEq)]
 #[allow(non_snake_case)]
 pub struct CT_P {
-    pub properties: Option<CT_PPr>,
+    pub properties: Option<Box<CT_PPr>>,
     pub runs: Vec<CT_R>,
     /// Hyperlink spans referencing ranges of runs.
     pub hyperlinks: Vec<HyperlinkSpan>,

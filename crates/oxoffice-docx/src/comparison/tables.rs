@@ -38,8 +38,8 @@ pub(super) fn compare_table(
             .map(str::to_owned)
             .map_or_else(|| table_xml(original), Ok)?;
         let properties = table_properties_xml(
-            original.properties.as_ref(),
-            edited.properties.as_ref(),
+            original.properties.as_deref(),
+            edited.properties.as_deref(),
             location,
             metadata,
             diagnostics,
@@ -47,7 +47,7 @@ pub(super) fn compare_table(
         let template = direct_property(&source, "tblPr")?;
         let before_properties = original
             .properties
-            .as_ref()
+            .as_deref()
             .map(table_property_xml)
             .transpose()?
             .unwrap_or_default();

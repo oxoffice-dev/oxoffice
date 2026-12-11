@@ -1752,7 +1752,7 @@ pub(super) fn parse_dynamic_toc_field(xml: &[u8], span: &DynamicTocSpan) -> Resu
                 if field.effective_instruction().name
                     == Field::new(&span.instruction, "").instruction.name =>
             {
-                Some(field.clone())
+                Some((**field).clone())
             }
             _ => None,
         })

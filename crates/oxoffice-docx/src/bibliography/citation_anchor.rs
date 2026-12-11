@@ -36,7 +36,7 @@ impl Document {
             .validate_for_attachment()
             .map_err(|error| bibliography_error(error.to_string()))?;
         let mut run = CT_R::new("");
-        run.content = vec![RunContent::Field(field)];
+        run.content = vec![RunContent::Field(Box::new(field))];
         let mut candidate = self.clone_for_staging();
         let mut remaining = occurrence;
         let mut placed = None;

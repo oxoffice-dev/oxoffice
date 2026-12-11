@@ -355,10 +355,10 @@ impl CT_P {
                     [RunContent::CommentReference { id: found, .. }] if *found == id
                 )
             {
-                run.properties = Some(CT_RPr {
+                run.properties = Some(Box::new(CT_RPr {
                     style_id: Some(style_id.to_owned()),
                     ..Default::default()
-                });
+                }));
                 return true;
             }
         }
