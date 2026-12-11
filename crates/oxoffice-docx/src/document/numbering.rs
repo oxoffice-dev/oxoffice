@@ -1402,11 +1402,10 @@ impl Document {
         };
         let mut definition_ids = HashSet::new();
         for definition in &numbering.abstract_nums {
+            // A producer may write one id twice. Every lookup takes the first
+            // definition, so a later copy is shadowed and not checked.
             if !definition_ids.insert(definition.abstract_num_id) {
-                return Err(Error::Other(format!(
-                    "duplicate numbering definition id {}",
-                    definition.abstract_num_id
-                )));
+                continue;
             }
             let mut levels = HashSet::new();
             for level in &definition.levels {
@@ -1429,11 +1428,12 @@ impl Document {
         }
         let mut instance_ids = HashSet::new();
         for instance in &numbering.nums {
-            if instance.num_id == 0 || !instance_ids.insert(instance.num_id) {
-                return Err(Error::Other(format!(
-                    "invalid or duplicate numbering instance id {}",
-                    instance.num_id
-                )));
+            if instance.num_id == 0 {
+                return Err(Error::Other("invalid numbering instance id 0".to_owned()));
+            }
+            // As for definitions: the first instance of an id is the one used.
+            if !instance_ids.insert(instance.num_id) {
+                continue;
             }
             let definition = numbering
                 .abstract_nums
