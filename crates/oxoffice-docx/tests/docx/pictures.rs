@@ -3452,6 +3452,11 @@ fn a_cropped_picture_is_drawn_larger_than_its_box_whichever_way_the_crop_is_writ
             vml_crop(floating, r#"cropleft="0.25" croptop="0.5""#),
             [67, 542, 133, 100],
         ),
+        (
+            "VML negative side",
+            vml_crop(inline, r#"cropbottom="-32768f""#),
+            [72, 687, 100, 33],
+        ),
         ("a DrawingML crop of nothing", drawing(r#"l="0""#), whole),
     ];
     for (name, body, expected) in rows {

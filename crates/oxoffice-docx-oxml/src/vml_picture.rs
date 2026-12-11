@@ -235,7 +235,9 @@ fn picture_drawing(shape: Shape) -> Option<CT_Drawing> {
 }
 
 /// The crop of `v:imagedata`, each side a fraction of the picture: `3277f`
-/// in 65536ths, `5%`, or a plain fraction. `None` when nothing is cropped.
+/// in 65536ths, `5%`, or a plain fraction. A negative side extends the
+/// picture, as Word's `cropbottom="-16693f"` does. `None` when nothing is
+/// cropped.
 fn crop_rectangle(crop: &[Option<String>; 4]) -> Option<SourceRect> {
     let side = |value: &Option<String>| -> i32 {
         let Some(value) = value.as_deref().map(str::trim) else {
@@ -249,7 +251,7 @@ fn crop_rectangle(crop: &[Option<String>; 4]) -> Option<SourceRect> {
             value.parse::<f64>().ok()
         };
         fraction
-            .filter(|fraction| fraction.is_finite() && (0.0..1.0).contains(fraction))
+            .filter(|fraction| fraction.is_finite() && (-10.0..1.0).contains(fraction))
             .map_or(0, |fraction| (fraction * 100_000.0).round() as i32)
     };
     let rect = SourceRect {
