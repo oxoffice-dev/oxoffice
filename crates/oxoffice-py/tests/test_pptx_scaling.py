@@ -1,7 +1,8 @@
 """pptx: every public mutating call of oxoffice.pptx allocates about the same bytes in a deck of N slides and in one of
 4N (16N for SLIDE_ORDER): an edit touches its element and, for a picture or a slide, its own part. The measure is the
 bytes the extension allocates (scaling_bytes.py): exact, the same from one run to the next. No call grows with the deck
-(each slide added costs at most SLOPE bytes), so each one guards against a regression.
+(each slide added costs at most SLOPE bytes) but the calls of GROWING, so each one guards against a regression. With
+OXOFFICE_SCALING=timed (a sequential run on a quiet runner) the same tests also assert the clock criterion.
 `test_every_mutating_call_is_counted` keeps the list complete as the API grows.
 
 Each slide of the decks holds 25 text boxes, 12 rectangles, a 4x4 table, a picture of about 1 MB that does not
@@ -25,7 +26,7 @@ from oxoffice.pptx.enum.shapes import MSO_CONNECTOR_TYPE, MSO_SHAPE
 from oxoffice.pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 
 from builders import edit_cost_pptx, noise_png
-from scaling_bytes import CALLS, bytes_of, counter, least_bytes, slope
+from scaling_bytes import CALLS, assert_time, check_first, check_growth, measure, slope
 
 N = 5
 # A call allocates at most SLOPE bytes more for each slide the large deck has more.
@@ -607,7 +608,7 @@ class Deck:
 
 def counted(decks, setup):
     """The least bytes of CALLS calls on fresh targets in each of `decks`, which take turns."""
-    return least_bytes([setup(*deck.probe()) for deck in decks])
+    return measure([setup(*deck.probe()) for deck in decks])
 
 
 @pytest.fixture(scope="module")
@@ -630,11 +631,12 @@ def deck_16n(tmp_path_factory):
 # Calls whose bytes grow with the deck: over SLOPE, none over LINEAR times their bytes at N. Counting showed what the
 # clock had hidden under its 5 ms floor: 90 of the 250 calls are flat, 160 allocate 3 to 41 KB more for each slide, the
 # same calls at 20 and at 80 slides (the calls of SLIDE_ORDER at 80). A call enters GROWING with an issue and leaves it
-# when a fix makes it flat, which the strict xfail reports as an XPASS. The calls of a band have nearly the same slope
-# (measured 2026-12-11, 5 to 20 slides); the cause of each is not traced, the library is left as it is.
+# when a fix makes it flat, which the test reports. The calls of a band have nearly the same slope (measured
+# 2026-12-11, 5 to 20 slides) and the band has a ceiling, about 1.5 times its largest slope, so that a call does not get
+# worse unseen; the cause of each is not traced, the library is left as it is.
 GROWING_BANDS = {
     # about 3 KB a slide (41 calls: 2907 to 3203 bytes for each slide added from 5 to 20 slides).
-    "about 3 KB a slide": {
+    "about 3 KB a slide": (5000, {
         "Cell.merge",
         "Cell.split",
         "Cell.text",
@@ -676,9 +678,9 @@ GROWING_BANDS = {
         "TextFrame.clear",
         "TextFrame.text",
         "TextFrame.try_replace_text",
-    },
+    }),
     # 6 to 10 KB a slide (11 calls: 4257 to 10458 bytes for each slide added from 5 to 20 slides).
-    "6 to 10 KB a slide": {
+    "6 to 10 KB a slide": (16000, {
         "Shape.begin_x",
         "Shape.begin_y",
         "Shape.end_x",
@@ -690,9 +692,9 @@ GROWING_BANDS = {
         "SlideCollection.add_slide",
         "SlideCollection.add_slide_at",
         "SlideCollection.duplicate",
-    },
+    }),
     # 14 to 21 KB a slide (49 calls: 13864 to 21684 bytes for each slide added from 5 to 20 slides).
-    "14 to 21 KB a slide": {
+    "14 to 21 KB a slide": (33000, {
         "CoreProperties.author",
         "CoreProperties.category",
         "CoreProperties.comments",
@@ -742,9 +744,9 @@ GROWING_BANDS = {
         "ThemeFontSet.complex_script",
         "ThemeFontSet.east_asian",
         "ThemeFontSet.latin",
-    },
+    }),
     # 23 to 41 KB a slide (59 calls: 23213 to 40620 bytes for each slide added from 5 to 20 slides).
-    "23 to 41 KB a slide": {
+    "23 to 41 KB a slide": (61000, {
         "AppProperties.application",
         "AppProperties.application_version",
         "AppProperties.characters",
@@ -804,30 +806,33 @@ GROWING_BANDS = {
         "SlideTransition.advance_on_click",
         "SlideTransition.type",
         "Theme.name",
-    },
+    }),
 }
-GROWING = set().union(*GROWING_BANDS.values())
-GROWS = "cost grows with the deck"
+GROWING = {name: ceiling for ceiling, names in GROWING_BANDS.values() for name in names}
 LINEAR = 8
+# The clock criterion of the timed mode (OXOFFICE_SCALING=timed): the least time at the large size under RATIO times the
+# small one plus FLOOR_MS. Calls that fail on time and pass on bytes, with their measured ratio:
+RATIO, FLOOR_MS = 2.5, 5
+SLOW = {}
 
 
-@pytest.mark.parametrize("name", [pytest.param(name, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                                                                           reason=GROWS))
-                                  if name in GROWING else name for name in TIMED])
+@pytest.mark.parametrize("name", list(TIMED))
 def test_call_cost_does_not_grow_with_the_deck(decks, request, name):
     slides = 16 * N if name in SLIDE_ORDER else 4 * N
     if name in SLIDE_ORDER:
         decks = (decks[0], request.getfixturevalue("deck_16n"))
     small, large = counted(decks, TIMED[name])
     per_slide = slope(small, large, N, slides)
-    message = f"{name}: {large} bytes at {slides} slides, {small} at {N}: {per_slide:.0f} for each slide added, over {SLOPE}"
-    if name in GROWING and large >= LINEAR * small:
-        pytest.fail(f"grows faster than the deck: {message}")
-    assert per_slide <= SLOPE, message
+    check_first(name, small, large, LINEAR)
+    if name in GROWING and large.bytes >= LINEAR * small.bytes:
+        pytest.fail(f"{name}: grows faster than the deck: {large.bytes} bytes at {slides} slides, {small.bytes} at {N}")
+    check_growth(name, per_slide, SLOPE, GROWING.get(name), "slide")
+    assert_time(name, small, large, RATIO, FLOOR_MS, SLOW)
 
 
 def test_every_mutating_call_is_counted():
-    assert sorted(GROWING - set(TIMED)) == []
+    assert sorted(set(GROWING) - set(TIMED)) == []
+    assert sorted(set(SLOW) - set(TIMED)) == []
     assert sorted(SLIDE_ORDER - set(TIMED)) == []
     timed = {name.split(" (")[0] for name in TIMED}
     assert sorted(mutating_surface() - timed - set(WHOLE_DECK)) == []
@@ -866,22 +871,19 @@ ONE_SLIDE = {
 def test_one_slide_read_cost_does_not_grow_with_the_deck(opened_decks, name):
     read = ONE_SLIDE[name]
     small, large = counted(opened_decks, lambda prs, slide: (lambda k: (lambda: read(prs))))
-    assert large < ONE_SLIDE_RATIO * small, f"{name}: {large} bytes at {4 * N} slides, {small} at {N}"
+    assert large.bytes < ONE_SLIDE_RATIO * small.bytes, f"{name}: {large.bytes} bytes at {4 * N} slides, {small.bytes} at {N}"
+    assert_time(name, small, large, RATIO, FLOOR_MS, SLOW)
 
 
 def test_measuring_the_text_of_a_deck_does_not_read_its_pictures():
-    allocated = counter()
-
-    def measured(side):
+    def deck(side):
         prs = oxpptx.Presentation()
         for k in range(8):
             slide = prs.slides.add_slide(prs.slide_layouts[5])
             slide.shapes.title.text = f"Slide {k}"
             slide.shapes.add_picture(io.BytesIO(noise_png(side, k)), 0, 0)
-        spent = []
-        for _ in range(CALLS):
-            spent.append(bytes_of(lambda: prs.text_layout(), allocated))
-        return min(spent)
+        return lambda k: prs.text_layout
 
-    small, large = measured(8), measured(700)
-    assert large < 2 * small, f"{large} bytes with large pictures, {small} with small ones"
+    small, large = measure([deck(8), deck(700)])
+    assert large.bytes < 2 * small.bytes, f"{large.bytes} bytes with large pictures, {small.bytes} with small ones"
+    assert_time("text_layout", small, large, RATIO, FLOOR_MS)

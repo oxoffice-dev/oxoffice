@@ -15,7 +15,7 @@ import pytest
 
 import oxoffice.xlsx as oxlsx
 
-from scaling_bytes import least_bytes, slope
+from scaling_bytes import assert_time, check_growth, measure, slope
 
 N = 2000
 W = 4000
@@ -25,6 +25,11 @@ W = 4000
 # Measured (2026-12-11, Linux): the 7 reads that follow their cells allocate 3.98 to 4.08 times as many bytes at 4 times the
 # size, the 6 that do not allocate the same to the byte.
 LINEAR, SLOPE = 8, 16
+# The clock criterion of the timed mode (OXOFFICE_SCALING=timed, a sequential run on a quiet runner): the least time at
+# 4 times the size under LINEAR (or RATIO) times the small one plus FLOOR_MS. Calls that fail on time and pass on bytes,
+# with their measured ratio:
+RATIO, FLOOR_MS = 2.5, 5
+SLOW = {}
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
@@ -158,10 +163,10 @@ def books(workbooks):
 def test_read_cost_follows_the_cells_read(books, name):
     read, grows = TIMED[name]
     wide_row = name in WIDE
-    small, large = least_bytes([lambda k, book=book: (lambda: read(book)) for book in books[wide_row]])
-    message = f"{name}: {large} bytes at 4 times the size, {small}"
+    small, large = measure([lambda k, book=book: (lambda: read(book)) for book in books[wide_row]])
     if grows:
-        assert large < LINEAR * small, message
-        return
-    added = 4 * (W if wide_row else N) - (W if wide_row else N)
-    assert slope(small, large, 0, added) <= SLOPE, f"{message}: over {SLOPE} for each row added"
+        assert large.bytes < LINEAR * small.bytes, f"{name}: {large.bytes} bytes at 4 times the size, {small.bytes}"
+    else:
+        added = 3 * (W if wide_row else N)
+        check_growth(name, slope(small, large, 0, added), SLOPE, what="row")
+    assert_time(name, small, large, LINEAR if grows else RATIO, FLOOR_MS, SLOW)
