@@ -571,6 +571,18 @@ fn relationship_key(
             relationship,
             relationship_payload(document, owner, relationship).as_deref(),
         ))
+    } else if (relationship.rel_type == rel_types::HEADER
+        || relationship.rel_type == rel_types::FOOTER)
+        && crate::document::relationship_is_internal(relationship)
+    {
+        // A header or footer is named by its part: Word numbers the
+        // relationship ids again on every save, so a section that refers to
+        // the same part under another id refers to the same story.
+        let part = OpcPackage::resolve_rel_target(owner, &relationship.target);
+        Some(RelationshipKey::of(
+            relationship,
+            Some(part.to_ascii_lowercase().as_bytes()),
+        ))
     } else {
         None
     })

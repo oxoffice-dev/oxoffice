@@ -68,6 +68,58 @@ fn links_reaching_one_address_through_other_relationships_are_no_change() {
     }
 }
 
+/// A document with a header and a footer and the text `body`, their
+/// relationships under the ids `ids` (header, footer) in place of the ones
+/// the writer allocates, as Word numbers them again on every save.
+fn doc_with_story_ids(body: &str, ids: [&str; 2]) -> Document {
+    let mut doc = doc_with(&[body]);
+    doc.set_header("Head");
+    doc.set_footer("Foot");
+    let mut package =
+        oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(doc.to_bytes().unwrap()))
+            .unwrap();
+    let mut renamed = Vec::new();
+    for relationship in &mut package.get_or_create_part_rels("/word/document.xml").items {
+        let id = if relationship.rel_type.ends_with("/header") {
+            ids[0]
+        } else if relationship.rel_type.ends_with("/footer") {
+            ids[1]
+        } else {
+            continue;
+        };
+        renamed.push((std::mem::replace(&mut relationship.id, id.to_owned()), id));
+    }
+    let mut xml =
+        String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec()).unwrap();
+    for (old, new) in renamed {
+        xml = xml.replace(&format!(r#"r:id="{old}""#), &format!(r#"r:id="{new}""#));
+    }
+    package.set_part("/word/document.xml", xml.into_bytes());
+    let mut out = std::io::Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    Document::from_bytes(&out.into_inner()).unwrap()
+}
+
+#[test]
+fn a_header_and_footer_reached_through_other_relationship_ids_are_no_change() {
+    // Word numbers the relationship ids of the stories again on every save.
+    // The same parts under other ids are the same stories, with or without
+    // an edit next to them.
+    for (original, edited) in [("Body.", "Body."), ("Body text.", "Body changed.")] {
+        resolves_both_ways(
+            || doc_with_story_ids(original, ["rId10", "rId11"]),
+            || doc_with_story_ids(edited, ["rId20", "rId10"]),
+            &format!("{original} against {edited}"),
+        );
+    }
+    let mut doc = redline(
+        doc_with_story_ids("Body.", ["rId10", "rId11"]),
+        &doc_with_story_ids("Body.", ["rId20", "rId10"]),
+    );
+    assert_eq!(kinds(&doc), []);
+    assert_eq!(texts(&accepted(&mut doc)), ["Body."]);
+}
+
 // ---- Comparing editors' files ----
 // A comparison of the corpus report costs seconds in a debug build, so these
 // tests compare once and read the redline back through its resolved copy.
