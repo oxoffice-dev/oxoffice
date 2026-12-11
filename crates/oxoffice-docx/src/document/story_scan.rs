@@ -1168,6 +1168,17 @@ pub(super) fn structural_fingerprint(xml: &[u8]) -> Result<u64> {
 /// length and a hash, so a nested field is not kept whole once per level.
 type AdmittedFieldSources = std::collections::HashSet<(usize, u64)>;
 
+thread_local! {
+    static TYPED_FIELD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread parsed a paragraph on its own to admit one of
+/// its complex fields, for the test that pins the memo of admitted fields.
+#[doc(hidden)]
+pub fn typed_field_parse_count() -> usize {
+    TYPED_FIELD_PARSES.with(std::cell::Cell::get)
+}
+
 fn field_source_identity(source: &[u8]) -> (usize, u64) {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1307,6 +1318,7 @@ fn typed_complex_field_candidate_is_admitted(
     if admitted.contains(&identity) {
         return Ok(true);
     }
+    TYPED_FIELD_PARSES.with(|count| count.set(count.get() + 1));
     let Ok(sources) = CT_P::story_complex_field_sources(&fragment, inherited_word_prefixes) else {
         return Ok(false);
     };

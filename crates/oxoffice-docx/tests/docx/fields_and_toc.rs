@@ -2705,11 +2705,24 @@ fn nested_if_fields(depth: usize) -> String {
 // than read for minutes.
 #[test]
 fn fields_nested_past_the_limit_are_refused_and_those_within_it_read() {
+    let before = oxoffice_docx::typed_field_parse_count();
     let within = doc_with_body(&nested_if_fields(32));
     assert_eq!(texts(&within), ["x"]);
+    // The text report reads every story: the typed scan of the fields.
+    within.other_story_texts().unwrap();
+    // The fields nested in the outermost come out of its parse: without that
+    // each of the 32 is parsed on its own and the cost is cubic.
+    let parses = oxoffice_docx::typed_field_parse_count() - before;
+    assert!(
+        parses <= 2,
+        "{parses} paragraph parses for 32 nested fields"
+    );
     let error = Document::from_bytes(&crate::support::docx_with_body(&nested_if_fields(33)))
         .err()
         .expect("33 nested fields are refused")
         .to_string();
-    assert!(error.contains("nested more than 32 deep"), "{error}");
+    assert!(
+        error.contains("nested more than 32 deep") && error.contains("word/document.xml"),
+        "{error}"
+    );
 }
