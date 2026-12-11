@@ -583,6 +583,18 @@ fn edits_before_a_body_level_bookmark_start_with_no_paragraph_before_them_are_tr
             compare_both_ways(&body(&edit), &body(""));
         }
     }
+    // Markers that end the body end the run after the table as the end of
+    // the body does.
+    let point_at_end = |edit: &str| {
+        format!(
+            r#"{}{}{edit}<w:bookmarkStart w:id="5" w:name="point"/><w:bookmarkEnd w:id="5"/>"#,
+            plain_paragraph("First paragraph."),
+            one_cell_table("Cell")
+        )
+    };
+    let added = plain_paragraphs("Added", 1);
+    compare_both_ways(&point_at_end(""), &point_at_end(&added));
+    compare_both_ways(&point_at_end(&added), &point_at_end(""));
     // The same at the start of a block control.
     let control = |edit: &str| {
         format!(

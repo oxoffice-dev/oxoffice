@@ -1385,7 +1385,7 @@ pub(super) enum AlignedOwner {
 /// marker, and the markers both hold right after it, go at the start of the
 /// paragraph both versions hold after them, which covers the same text,
 /// and the run then marks that paragraph as any other. With no such
-/// paragraph, the run is refused. `visible` gives the positions of the
+/// paragraph, the run is refused, unless those markers end the story. `visible` gives the positions of the
 /// alignment that `carried` leaves, `owner` reads a position, and
 /// `location` names one in a refusal. Returns whether any moved.
 pub(super) fn relocate_kept_markers(
@@ -1420,8 +1420,12 @@ pub(super) fn relocate_kept_markers(
         while target < visible.len() && owner(target) == AlignedOwner::Marker {
             target += 1;
         }
-        if let Some(side) = orphan {
-            if target == visible.len() || owner(target) != AlignedOwner::Paragraph(None) {
+        // Markers that end the story end the run as the end of the story
+        // does, which [`trailing_paragraph`] writes.
+        if let Some(side) = orphan
+            && target < visible.len()
+        {
+            if owner(target) != AlignedOwner::Paragraph(None) {
                 return Err(Error::Other(format!(
                     "comparison cannot {} the paragraphs before the bookmark marker at {}: no paragraph before them can take their change, and no paragraph both versions hold follows the marker",
                     if side == 0 { "delete" } else { "insert" },
