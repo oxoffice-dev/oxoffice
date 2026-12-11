@@ -26,6 +26,7 @@ mod moves;
 mod no_change;
 mod notes;
 mod options;
+mod producer_files;
 mod removed_marks;
 mod resolving;
 mod table_changes;

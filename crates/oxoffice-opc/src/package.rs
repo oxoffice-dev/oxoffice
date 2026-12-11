@@ -626,6 +626,15 @@ impl OpcPackage {
             }
         }
 
+        // A UTF-8 byte order mark is an encoding signature, not content, and
+        // quick-xml leaves it out of every offset its readers report: a scanner
+        // that slices the part by those offsets lands three bytes early. The
+        // parts are therefore kept without it. A signed package keeps the
+        // bytes it was signed over.
+        let signed = raw_parts
+            .keys()
+            .any(|name| part_identity(name).starts_with("/_xmlsignatures/"));
+
         // Build parts map with leading "/" normalized
         let mut parts = HashMap::new();
         for (name, data) in &raw_parts {
@@ -640,7 +649,11 @@ impl OpcPackage {
             } else {
                 format!("/{name}")
             };
-            parts.insert(normalized, Arc::new(data.clone()));
+            let data = match data.strip_prefix(&UTF8_BOM) {
+                Some(body) if !signed && is_xml_entry(&content_types, name) => body,
+                _ => data.as_slice(),
+            };
+            parts.insert(normalized, Arc::new(data.to_vec()));
         }
 
         Ok(OpcPackage {
@@ -1177,6 +1190,8 @@ impl OpcPackage {
 
 /// Whether an entry is XML: a relationship or content types entry, or a part
 /// whose content type ends in `xml`.
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
 fn is_xml_entry(content_types: &ContentTypes, name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".rels")

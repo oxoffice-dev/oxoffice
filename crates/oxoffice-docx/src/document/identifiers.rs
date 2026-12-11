@@ -1161,19 +1161,14 @@ impl DocumentIdentifiers {
                 Self::insert_unique(&mut self.comment_ids, value, "comment")?;
                 self.floors.forget_comments();
             }
+            // Word opens a numbering part that defines an id twice and uses
+            // the first definition. The calls that take a new id only need
+            // it free: a repetition is no error.
             IdentifierDefinition::AbstractNumbering(value) => {
-                Self::insert_unique(
-                    &mut self.abstract_numbering_ids,
-                    value,
-                    "abstract numbering",
-                )?;
+                self.abstract_numbering_ids.insert(value);
             }
             IdentifierDefinition::NumberingInstance(value) => {
-                Self::insert_unique(
-                    &mut self.numbering_instance_ids,
-                    value,
-                    "numbering instance",
-                )?;
+                self.numbering_instance_ids.insert(value);
             }
             // Producers repeat both, and the calls that take a new one
             // only need it free: a repetition is no error.
