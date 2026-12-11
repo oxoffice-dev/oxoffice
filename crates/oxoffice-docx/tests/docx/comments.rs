@@ -2459,3 +2459,79 @@ fn clone_content_of_an_opened_document_saves_the_copied_comments_and_replies() {
     let ids: std::collections::HashSet<i32> = saved.comments().iter().map(|c| c.id()).collect();
     assert_eq!(ids.len(), 4);
 }
+
+/// The labels and the scale of the first page of a margin render.
+fn margin_page(
+    doc: &Document,
+    options: oxoffice_docx::RenderOptions,
+) -> (Vec<String>, Option<f64>) {
+    let layout = doc.layout_deterministic_with_options(options).unwrap();
+    let page = &layout.layout.pages[0];
+    let mut texts = Vec::new();
+    oxoffice_layout::walk(&page.elements, &mut |element, _| {
+        if let oxoffice_layout::PositionedElement::Text(run) = element {
+            texts.push(run.text.clone());
+        }
+    });
+    let scale = match page.elements.as_slice() {
+        [oxoffice_layout::PositionedElement::Group(group)] => Some(group.transform.a),
+        _ => None,
+    };
+    (texts, scale)
+}
+
+#[test]
+fn comments_print_in_a_margin_only_when_asked() {
+    use oxoffice_docx::{CommentsDisplay, RenderOptions};
+
+    let mut doc = doc_with(&["Hello brave world", "A second paragraph"]);
+    let root = doc
+        .add_comment_on_text(
+            "brave",
+            "Ada Lovelace",
+            "Which one?",
+            TextCommentOptions {
+                initials: Some("AL"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    doc.reply_to_with_initials(
+        root,
+        "Ada Lovelace",
+        Some("AL"),
+        "This one.",
+        CommentDate::Undated,
+    )
+    .unwrap();
+    doc.add_comment_on_text("second", "", "No author.", TextCommentOptions::default())
+        .unwrap();
+
+    let (plain, scale) = margin_page(&doc, RenderOptions::default());
+    assert_eq!(scale, None, "the default render keeps the page as it is");
+    assert!(!plain.iter().any(|text| text.contains("Commented")));
+
+    let margin = RenderOptions::default().with_comments(CommentsDisplay::Margin);
+    let (texts, scale) = margin_page(&doc, margin);
+    // Letter with 1 inch margins: Word's 224/300.
+    assert!((scale.unwrap() - 224.0 / 300.0).abs() < 1e-9, "{scale:?}");
+    // Runs split at spaces: read the page as one string, balloons in order.
+    let drawn = texts.concat();
+    let mut rest = drawn.as_str();
+    for text in [
+        "Commented [AL1]: Which one?",
+        "Commented [AL1R2]: This one.",
+        "Commented [2]: No author.",
+    ] {
+        let at = rest
+            .find(text)
+            .unwrap_or_else(|| panic!("{text} in {drawn}"));
+        rest = &rest[at + text.len()..];
+    }
+    assert!(
+        doc.to_pdf_deterministic_with_options(margin.with_fillable_forms(true))
+            .unwrap_err()
+            .to_string()
+            .contains("comments in a margin and fillable forms exclude each other")
+    );
+}

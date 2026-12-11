@@ -1,5 +1,6 @@
 //! Layout and its caches, and rendering to PDF, HTML, Markdown, PNG and SVG.
 
+use super::render_options::CommentsDisplay;
 use super::*;
 
 /// Caller-width layout measurement for one supported story item.
@@ -145,6 +146,43 @@ impl Document {
     }
 
     fn layout_for_policy(
+        &self,
+        options: RenderOptions,
+        policy: FontPolicy,
+    ) -> Result<Arc<oxoffice_docx_layout::WordLayoutResult>> {
+        let layout = self.layout_for_policy_without_comments(options, policy)?;
+        if options.comments == CommentsDisplay::None {
+            return Ok(layout);
+        }
+        let mut input = self.build_layout_input()?;
+        input.revision_view = options.revision_view;
+        input.revision_style = options.revision_style;
+        input.form_fields = options.fillable_forms;
+        let mut lay_out = |input: &oxoffice_docx_layout::LayoutInput| -> Result<_> {
+            Ok(match policy {
+                FontPolicy::BundledOnly => {
+                    oxoffice_docx_layout::layout_document_deterministic_with_provenance(input)?
+                }
+                FontPolicy::BundledWithSystemFallback => {
+                    oxoffice_docx_layout::layout_document_with_system_fallback_and_provenance(
+                        input,
+                    )?
+                }
+                FontPolicy::SystemWithBundledFallback => {
+                    oxoffice_docx_layout::layout_document_with_provenance(input)?
+                }
+            })
+        };
+        Ok(
+            match self.comment_margin_layout(&layout, &input, options, &mut lay_out)? {
+                Some(printed) => Arc::new(printed),
+                None => layout,
+            },
+        )
+    }
+
+    /// The layout of [`Self::layout_for_policy`] before the comment margin.
+    fn layout_for_policy_without_comments(
         &self,
         options: RenderOptions,
         policy: FontPolicy,
@@ -434,7 +472,11 @@ impl Document {
             oxoffice_docx_layout::layout_document_with_caller_fonts_and_provenance(&input)?;
         annotate_undrawable_images(&mut layout, &input);
         annotate_untypable_form_text(&mut layout);
-        Ok(layout)
+        Ok(self
+            .comment_margin_layout(&layout, &input, options, &mut |input| {
+                Ok(oxoffice_docx_layout::layout_document_with_caller_fonts_and_provenance(input)?)
+            })?
+            .unwrap_or(layout))
     }
 
     /// Return an uncached layout using caller fonts over bundled fallbacks.
@@ -475,7 +517,13 @@ impl Document {
             oxoffice_docx_layout::layout_document_with_reusable_engine(engine, &input)?;
         annotate_undrawable_images(&mut layout, &input);
         annotate_untypable_form_text(&mut layout);
-        Ok(layout)
+        Ok(self
+            .comment_margin_layout(&layout, &input, options, &mut |input| {
+                Ok(oxoffice_docx_layout::layout_document_with_reusable_engine(
+                    engine, input,
+                )?)
+            })?
+            .unwrap_or(layout))
     }
 
     /// Return the layout every render with these caller fonts and options
@@ -507,7 +555,15 @@ impl Document {
             oxoffice_docx_layout::layout_document_with_system_fallback_and_provenance(&input)?;
         annotate_undrawable_images(&mut layout, &input);
         annotate_untypable_form_text(&mut layout);
-        Ok(layout)
+        Ok(self
+            .comment_margin_layout(&layout, &input, options, &mut |input| {
+                Ok(
+                    oxoffice_docx_layout::layout_document_with_system_fallback_and_provenance(
+                        input,
+                    )?,
+                )
+            })?
+            .unwrap_or(layout))
     }
 
     /// Return a reusable bundled-fallback layout with byte-free font aliases.
@@ -550,7 +606,13 @@ impl Document {
             oxoffice_docx_layout::layout_document_with_reusable_engine(engine, &input)?;
         annotate_undrawable_images(&mut layout, &input);
         annotate_untypable_form_text(&mut layout);
-        Ok(layout)
+        Ok(self
+            .comment_margin_layout(&layout, &input, options, &mut |input| {
+                Ok(oxoffice_docx_layout::layout_document_with_reusable_engine(
+                    engine, input,
+                )?)
+            })?
+            .unwrap_or(layout))
     }
 
     fn build_layout_input_with_fonts(
@@ -681,7 +743,13 @@ impl Document {
         let mut layout = oxoffice_docx_layout::layout_document_with_provenance(&input)?;
         annotate_undrawable_images(&mut layout, &input);
         annotate_untypable_form_text(&mut layout);
-        Ok(layout)
+        Ok(self
+            .comment_margin_layout(&layout, &input, options, &mut |input| {
+                Ok(oxoffice_docx_layout::layout_document_with_provenance(
+                    input,
+                )?)
+            })?
+            .unwrap_or(layout))
     }
 
     /// Render caller fonts using the bundled fallback policy and selected revision view.

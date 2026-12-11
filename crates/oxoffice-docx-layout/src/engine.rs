@@ -99,6 +99,8 @@ use sequence::sequence_snapshot;
 pub(crate) use sequence::validate_navigation_exclusions;
 
 mod cache_accounting;
+mod comment_marks;
+pub use comment_marks::{CommentMark, CommentMarkKind, main_body_comment_marks};
 mod field_substitution;
 mod header_footer;
 mod inline_drawings;

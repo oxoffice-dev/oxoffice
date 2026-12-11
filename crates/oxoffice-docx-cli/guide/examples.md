@@ -329,6 +329,10 @@ a block that carries a comment, raise `DocxError` and change nothing: move the t
 move the block with `move_content`, which keeps its threads. `Table.remove_row` removes a comment the row
 covers whole the same way.
 
+To print the comments with the page, render with `--comments margin` (Python `to_pdf(comments="margin")`): a
+balloon per comment of the body in a pane on the right of each page, as Word prints its markup; the page shrinks to
+leave room on the same paper. The default is no comments. It excludes `--fillable-forms`.
+
 ## Redline two versions, then accept or reject
 
 ```bash
