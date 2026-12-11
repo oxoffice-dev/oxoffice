@@ -2102,6 +2102,7 @@ fn comparison_options_json(options: &ComparisonOptions) -> Value {
         "ignore_whitespace": options.ignore_whitespace,
         "ignore_fields": options.ignore_fields,
         "ignore_comments": options.ignore_comments,
+        "accept_existing": options.accept_existing,
         "ignored_stories": stories,
     })
 }

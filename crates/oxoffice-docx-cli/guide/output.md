@@ -375,6 +375,7 @@ The keys and types each Word command's `--json` prints, from a run on the sample
 
 - `diagnostics`: list (empty on the sample files)
 - `main_story_revisions`: integer
+- `options.accept_existing`: boolean
 - `options.granularity`: string
 - `options.ignore_comments`: boolean
 - `options.ignore_fields`: boolean

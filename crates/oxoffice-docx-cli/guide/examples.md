@@ -346,7 +346,11 @@ oxoffice docx convert redline.docx --to pdf --revision-view tracked --revision-s
 
 The redline holds only the edit, in every story (`revision list` shows each revision's story), and
 `--granularity word` marks only the changed words (the default, `run`, deletes and re-inserts the whole
-run). In Python: `v1.compare(v2, "Reviewer", timestamp, granularity="word")`. Compare before rebuilding the
+run). In Python: `v1.compare(v2, "Reviewer", timestamp, granularity="word")`. When either version holds tracked
+changes (a reviewed original, or an edited version with suggestions) and the edit touches a paragraph that holds
+one, `compare` refuses and names the option: `--accept-existing` (Python `accept_existing=True`) compares both
+versions as if their tracked changes were accepted, as Word does, so the redline holds only the new revisions, and
+a diagnostic per file says how many it accepted; the input files are untouched. Compare before rebuilding the
 TOC: a TOC rebuilt on the edited side shows its changed entries as revisions. Word renames the `_Toc` heading
 bookmarks and renumbers bookmark ids when it rebuilds or saves; `compare` gives the edited side the original's ids
 and names first, so two such versions compare as they are. A heading that gains a `_Toc` bookmark from a TOC

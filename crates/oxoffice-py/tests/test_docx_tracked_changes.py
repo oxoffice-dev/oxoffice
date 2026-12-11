@@ -770,3 +770,18 @@ def test_every_table_and_numbering_change_reads_with_its_kind(tmp_path):
     assert [r.kind for r in doc.revisions] == [
         "table_grid_change", "table_property_exception_change", "row_property_change", "cell_property_change",
         "cell_insertion", "cell_deletion", "numbering_change"]
+
+
+def test_compare_of_a_reviewed_original_names_accept_existing_and_reports_what_it_accepted():
+    def made(text):
+        doc = oxdocx.Document()
+        doc.add_paragraph(text)
+        return oxdocx.Document.from_bytes(doc.to_bytes())
+
+    reviewed = made("Kept clause.")
+    reviewed.compare(made("Kept clause amended."), "Other", STAMP, granularity="word")
+    edited = made("Kept clause amended twice.")
+    with pytest.raises(oxdocx.DocxError, match="accept_existing=True"):
+        oxdocx.Document.from_bytes(reviewed.to_bytes()).compare(edited, AUTHOR, STAMP, granularity="word")
+    notes = reviewed.compare(edited, AUTHOR, STAMP, granularity="word", accept_existing=True)
+    assert [(n.location, n.message.split(" ")[0]) for n in notes] == [("original", "accepted")]

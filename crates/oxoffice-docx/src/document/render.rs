@@ -1797,6 +1797,13 @@ impl Document {
                         .compatibility_option(CompatibilityOption::DoNotUseHTMLParagraphAutoSpacing)
                 })
                 .unwrap_or(false),
+            split_page_break_and_paragraph_mark: self
+                .settings
+                .as_ref()
+                .and_then(|settings| {
+                    settings.compatibility_option(CompatibilityOption::SplitPgBreakAndParaMark)
+                })
+                .unwrap_or(false),
             math_properties: self
                 .settings
                 .as_ref()
@@ -1829,6 +1836,7 @@ impl Document {
             theme,
             fonts,
             embedded_fonts,
+            font_classes: self.font_classes(),
         };
         input.sequence_snapshot = match self.navigation_exclusions_for_input(&input) {
             Ok(snapshot) => snapshot,
@@ -1839,6 +1847,27 @@ impl Document {
             }
         };
         Ok(input)
+    }
+
+    /// The class `word/fontTable.xml` gives each font that names one, for the
+    /// face that stands in for a font that is not installed.
+    fn font_classes(&self) -> Vec<(String, oxoffice_layout::FontClass)> {
+        let Some(table) = &self.font_table else {
+            return Vec::new();
+        };
+        table
+            .fonts()
+            .iter()
+            .filter_map(|font| {
+                let class = oxoffice_layout::FontClass::from_font_table(
+                    font.family.as_deref(),
+                    font.pitch.as_deref(),
+                    font.panose().as_deref(),
+                    font.charset().as_deref(),
+                )?;
+                Some((font.name.clone(), class))
+            })
+            .collect()
     }
 
     /// Prepare distinct owned font bodies and all aliases before layout allocation.

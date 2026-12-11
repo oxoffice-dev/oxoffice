@@ -384,7 +384,7 @@ pub(super) fn prepare_furniture(
     if facts.is_none() || previous.wraps.is_empty() {
         return Ok(previous);
     }
-    let mut seen = vec![previous.state()];
+    let mut seen = vec![(previous.state(), previous.clone())];
     for _ in 0..32 {
         let origin = if footer {
             geometry.page_height - geometry.footer_distance - previous.height
@@ -447,10 +447,28 @@ pub(super) fn prepare_furniture(
         if state == previous.state() {
             return Ok(current);
         }
-        if seen.contains(&state) {
-            return Err("positioned furniture preparation repeats a non-stable state".into());
+        // A paragraph that wraps around an object anchored in a later paragraph
+        // can have no fixed point: the object sits above the later paragraph,
+        // over the earlier one, which then flows below it and takes the later
+        // paragraph, and the object, down with it, off the earlier text. Word
+        // keeps the earlier paragraph below the object, so the tallest state
+        // of the cycle is the one to draw.
+        if let Some(start) = seen.iter().position(|(seen_state, _)| *seen_state == state) {
+            return Ok(seen
+                .into_iter()
+                .skip(start)
+                .map(|(_, candidate)| candidate)
+                .chain(std::iter::once(current))
+                .fold(
+                    None::<PreparedFurniture>,
+                    |tallest, candidate| match tallest {
+                        Some(tallest) if tallest.height >= candidate.height => Some(tallest),
+                        _ => Some(candidate),
+                    },
+                )
+                .expect("a cycle holds a candidate"));
         }
-        seen.push(state);
+        seen.push((state, current.clone()));
         previous = current;
     }
     Err("positioned furniture preparation did not stabilize within 32 candidates".into())
