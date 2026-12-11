@@ -738,3 +738,16 @@ fn a_bookmark_end_between_paragraphs_written_another_way_is_the_same_marker() {
         .replace("Text of section A.", "Text of the section A.");
     compare_both_ways(&sections(&spanning, ""), &sections(&spaced, ""));
 }
+
+#[test]
+fn bookmark_markers_between_paragraphs_that_differ_in_an_attribute_are_not_the_same_marker() {
+    let body = |last: &str| {
+        format!(
+            r#"<w:p><w:r><w:t>First paragraph.</w:t></w:r></w:p><w:bookmarkStart w:id="1" w:name="b" w:colFirst="0" w:colLast="{last}"/><w:bookmarkEnd w:id="1"/><w:p><w:r><w:t>Second paragraph.</w:t></w:r></w:p>"#
+        )
+    };
+    let mut original = doc_with_body(&body("0"));
+    let edited = doc_with_body(&body("1"));
+    let error = original.compare(&edited, AUTHOR, DATE).unwrap_err();
+    assert!(error.to_string().contains("bookmark marker"), "{error}");
+}

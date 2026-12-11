@@ -54,14 +54,18 @@ pub(super) fn classified_hyperlink(
     link
 }
 
-/// A raw body node by what it says: a bookmark marker by its kind, id and
-/// name, however its tag is written (`<w:bookmarkEnd w:id=\"0\" />` and
-/// `<w:bookmarkEnd w:id=\"0\"/>` are one marker), any other node as written.
+/// A raw body node as written, but for the blanks before the `/>` of an empty
+/// bookmark marker, which are no content: `<w:bookmarkEnd w:id="0" />` and
+/// `<w:bookmarkEnd w:id="0"/>` are one marker. Every attribute stays in it.
 fn raw_signature(raw: &[u8]) -> String {
-    match super::bookmarks::raw_bookmark(raw) {
-        Some(marker) => format!("x:bookmark:{marker:?}"),
-        None => format!("x:{raw:?}"),
+    let mut raw = raw;
+    if super::bookmarks::raw_bookmark(raw).is_some()
+        && let Some(open) = raw.strip_suffix(b"/>")
+    {
+        raw = open.trim_ascii_end();
+        return format!("x:{raw:?}/>");
     }
+    format!("x:{raw:?}")
 }
 
 pub(super) fn body_signature(content: &BodyContent) -> String {

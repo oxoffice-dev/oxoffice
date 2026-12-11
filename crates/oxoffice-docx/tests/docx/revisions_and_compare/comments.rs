@@ -586,7 +586,7 @@ fn a_comment_whose_relationship_id_the_original_uses_for_another_part_is_compare
 
 /// `doc` with its comment ids changed to `to`, in the body and in the
 /// comments part, as another producer numbers the same comments.
-fn comments_numbered(doc: &mut Document, from: &[(i32, i32)]) -> Document {
+fn comments_numbered(doc: &mut Document, from: &[(i32, i32)], parts: &[&str]) -> Document {
     // Only comments hold a `w:id` in these documents.
     let renumber = |xml: &str| {
         let mut out = xml.to_owned();
@@ -595,8 +595,11 @@ fn comments_numbered(doc: &mut Document, from: &[(i32, i32)]) -> Document {
         }
         out.replace("w:id=\"@", "w:id=\"")
     };
-    let mut doc = with_part(doc, "document.xml", renumber);
-    with_part(&mut doc, "comments.xml", renumber)
+    let mut doc = reopen(doc);
+    for part in parts {
+        doc = with_part(&mut doc, part, renumber);
+    }
+    doc
 }
 
 /// Word renumbers comment ids on every save. The same comments, numbered
@@ -635,7 +638,11 @@ fn comments_the_two_versions_number_differently_are_compared() {
     for (case, between) in [("in a paragraph", false), ("between paragraphs", true)] {
         let mut original = marked(false, between);
         let mut edited = marked(true, between);
-        let edited = comments_numbered(&mut edited, &[(0, 7), (1, 9)]);
+        let edited = comments_numbered(
+            &mut edited,
+            &[(0, 7), (1, 9)],
+            &["document.xml", "comments.xml"],
+        );
         let mut doc = redline(reopen(&mut original), &edited);
         assert!(doc.validate().unwrap().is_valid(), "{case}");
         assert_eq!(
@@ -649,4 +656,83 @@ fn comments_the_two_versions_number_differently_are_compared() {
             "{case}"
         );
     }
+}
+
+/// The comment ids of two versions reconcile in every story that holds a
+/// range mark, and a comment the original does not hold takes a fresh id
+/// where the original uses its own for another comment.
+#[test]
+fn comment_ids_follow_in_a_header_and_a_new_comment_avoids_an_id_the_original_uses() {
+    let dated = || oxoffice_docx::TextCommentOptions {
+        date: oxoffice_docx::CommentDate::At("2026-12-11T10:00:00Z"),
+        ..Default::default()
+    };
+    // The comment of a header: its marks moved there from the body.
+    let in_header = |body: &str| {
+        let mut doc = doc_with(&[body]);
+        doc.set_header("Head");
+        doc.add_comment_on_text("fox", "Ada", "One", dated())
+            .unwrap();
+        let mut doc = reopen(&mut doc);
+        let mut doc = with_part(&mut doc, "document.xml", |xml| {
+            xml.replace(r#"<w:commentRangeStart w:id="0"/>"#, "")
+                .replace(r#"<w:commentRangeEnd w:id="0"/>"#, "")
+                .replace(
+                    r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#,
+                    "",
+                )
+        });
+        with_part(&mut doc, "header1.xml", |xml| {
+            xml.replace(
+                "<w:p><w:r><w:t>Head</w:t></w:r></w:p>",
+                concat!(
+                    r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Head</w:t></w:r><w:commentRangeEnd w:id="0"/>"#,
+                    r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r></w:p>"#,
+                ),
+            )
+        })
+    };
+    let mut original = in_header("The quick brown fox");
+    let mut edited = in_header("The quick brown fox jumps");
+    let edited = comments_numbered(&mut edited, &[(0, 4)], &["comments.xml", "header1.xml"]);
+    let mut doc = redline(reopen(&mut original), &edited);
+    assert!(doc.validate().unwrap().is_valid());
+    assert_eq!(story_texts(&accepted(&mut doc)), story_texts(&edited));
+    assert_eq!(
+        story_texts(&rejected(&mut doc)),
+        story_texts(&in_header("The quick brown fox"))
+    );
+
+    // Original: X (0) and Y (1). Edited: X numbered 5 and a new comment Z
+    // numbered 0, the id the original gives X.
+    let marked = |second: &str| {
+        let mut doc = doc_with(&["The quick brown fox jumps", "Second line", "Third line"]);
+        doc.add_comment_on_text("fox", "Ada", "X", dated()).unwrap();
+        doc.add_comment_on_text("Third", "Ada", second, dated())
+            .unwrap();
+        reopen(&mut doc)
+    };
+    let mut original = marked("Y");
+    // The new comment is the third written, and keeps its paragraph id once
+    // the second is removed, as the comments of a producer have their own.
+    let mut edited = {
+        let mut doc = doc_with(&["The quick brown fox jumps", "Second line", "Third line"]);
+        doc.add_comment_on_text("fox", "Ada", "X", dated()).unwrap();
+        let dummy = doc
+            .add_comment_on_text("Second", "Ada", "-", dated())
+            .unwrap();
+        doc.add_comment_on_text("Third", "Ada", "Z", dated())
+            .unwrap();
+        doc.remove_comment(dummy).unwrap();
+        reopen(&mut doc)
+    };
+    let edited = comments_numbered(
+        &mut edited,
+        &[(0, 5), (2, 0)],
+        &["document.xml", "comments.xml"],
+    );
+    let mut doc = redline(reopen(&mut original), &edited);
+    assert!(doc.validate().unwrap().is_valid());
+    assert_eq!(story_texts(&accepted(&mut doc)), story_texts(&edited));
+    assert_eq!(story_texts(&rejected(&mut doc)), story_texts(&marked("Y")));
 }
