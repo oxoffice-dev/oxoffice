@@ -34,6 +34,7 @@ mod main_part_root;
 mod notes;
 mod page_lookup;
 mod paragraph_edits_in_place;
+mod paragraph_spacing;
 mod paragraphs_and_styles;
 mod pdf;
 mod pdf_forms;
