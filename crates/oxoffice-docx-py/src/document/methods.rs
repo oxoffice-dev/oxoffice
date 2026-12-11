@@ -5948,7 +5948,7 @@ impl PyDocument {
     /// Accept the one revision whose id is ``id`` (see ``Document.revisions``) and return the number accepted; an
     /// unknown id is not an error and returns 0. Every handle stays valid, those of the paragraph that held the
     /// revision included, which read the accepted text.
-    fn accept_revision_id(&mut self, py: Python<'_>, id: i32) -> PyResult<usize> {
+    fn accept_revision_id(&mut self, py: Python<'_>, id: i64) -> PyResult<usize> {
         const OPERATION: &str = "Document.accept_revision_id";
         if let Some(count) = self.revision_id_in_place(py, id, true, OPERATION)? {
             return Ok(count);
@@ -5961,7 +5961,7 @@ impl PyDocument {
     /// Reject the revision whose id is ``id`` (see ``Document.revisions``); returns the number of revisions rejected,
     /// ``0`` when no revision has that id. Every handle stays valid, those of the paragraph that held the revision
     /// included, which read the rejected text.
-    fn reject_revision_id(&mut self, py: Python<'_>, id: i32) -> PyResult<usize> {
+    fn reject_revision_id(&mut self, py: Python<'_>, id: i64) -> PyResult<usize> {
         const OPERATION: &str = "Document.reject_revision_id";
         if let Some(count) = self.revision_id_in_place(py, id, false, OPERATION)? {
             return Ok(count);

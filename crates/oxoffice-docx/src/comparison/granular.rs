@@ -355,7 +355,7 @@ pub(super) fn compare_granular_paragraph(
             GranularAction,
             usize,
             Option<oxoffice_docx_oxml::properties::CT_RPr>,
-            i32,
+            i64,
         )>,
     >::with_capacity(grouped.len());
     for (action, members) in grouped {

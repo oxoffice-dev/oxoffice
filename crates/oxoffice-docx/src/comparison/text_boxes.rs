@@ -127,7 +127,7 @@ pub(super) fn restore_text_box_subtrees(
     xml: &mut String,
     [original, edited]: [&[String]; 2],
     compared: Option<&[String]>,
-    written: impl Fn(i32) -> bool,
+    written: impl Fn(i64) -> bool,
     word_prefix: &str,
     marker_local: &str,
     location: &str,
@@ -174,7 +174,7 @@ fn private_text_box_host_roles(
     xml: &str,
     word_prefix: &str,
     marker_local: &str,
-    written: impl Fn(i32) -> bool,
+    written: impl Fn(i64) -> bool,
 ) -> Result<Vec<(Range<usize>, MarkerRole)>> {
     let open = scan_root_start(word_prefix);
     let wrapped = format!("{open}{xml}</rdocxcmp:root>");
@@ -479,7 +479,7 @@ pub(super) fn modeled_revision_count_with_options(
 pub(super) fn word_ids_with_options(
     xml: &[u8],
     options: &ComparisonOptions,
-) -> Result<HashSet<i32>> {
+) -> Result<HashSet<i64>> {
     if story_ignored(options, ComparisonStoryKind::TextBox) {
         word_ids(&without_text_box_subtrees(xml)?)
     } else {
@@ -524,7 +524,7 @@ pub(super) fn text_boxes_changed_inside(
 /// holds deleted inside the box is left as it is.
 pub(super) fn deleted_text_box_contents(
     xml: &[u8],
-    written: impl Fn(i32) -> bool,
+    written: impl Fn(i64) -> bool,
     metadata: &mut Metadata<'_>,
 ) -> Result<Vec<u8>> {
     #[derive(Clone, Copy, Default)]

@@ -134,13 +134,11 @@ impl CT_Footnotes {
                         let mut raw_type = None;
                         for attr in e.attributes().flatten() {
                             if is_word_attribute(attr.key.as_ref(), b"id", &prefixes) {
-                                id = attr
-                                    .decoded_and_normalized_value(
-                                        XmlVersion::Implicit1_0,
-                                        e.decoder(),
-                                    )?
-                                    .parse()
-                                    .unwrap_or(0);
+                                let value = attr.decoded_and_normalized_value(
+                                    XmlVersion::Implicit1_0,
+                                    e.decoder(),
+                                )?;
+                                id = crate::shared::whole_number(e, "w:id", &value)?;
                             } else if is_word_attribute(attr.key.as_ref(), b"type", &prefixes) {
                                 let value = attr.decoded_and_normalized_value(
                                     XmlVersion::Implicit1_0,
