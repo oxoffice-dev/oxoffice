@@ -3459,3 +3459,87 @@ fn a_cropped_picture_is_drawn_larger_than_its_box_whichever_way_the_crop_is_writ
         assert_eq!(rects, [expected], "{name}");
     }
 }
+
+// A crop is a clip: what the image shows beyond the picture's box is not
+// drawn, and a negative side leaves the box blank where the image stops. The
+// pixels of the page say it, because the PDF reports the whole image's
+// rectangle, not the clipped one. A 100 by 50 pt box at (72, 72) with l 25 % and
+// t 50 %: the image reaches 33 pt left of the box and 50 pt above it.
+#[test]
+fn a_cropped_picture_is_clipped_to_its_box_whichever_way_the_crop_is_written() {
+    let vml = |style: &str, attributes: &str| {
+        paragraph_with(&format!(
+            r##"<w:pict><v:shape id="_x0000_i1025" type="#_x0000_t75" style="{style}"><v:imagedata r:id="{{rid}}" {attributes}/></v:shape></w:pict>"##
+        ))
+    };
+    let drawing = |crop: &str| {
+        format!(
+            "<w:p {{ns}}><w:r>{}</w:r></w:p>",
+            cropped_inline_picture("{rid}", 1_270_000, 635_000, crop)
+        )
+    };
+    let floating_style = "position:absolute;margin-left:100pt;margin-top:200pt;width:100pt;height:50pt;\
+                          mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let floating_drawing = {
+        let mut doc = doc_with(&["x"]);
+        let story = body(&doc);
+        let options = PictureOptions {
+            crop: Some(PictureCrop {
+                left: 25_000,
+                top: 50_000,
+                right: 0,
+                bottom: 0,
+            }),
+            anchor: Some(floating()),
+            ..sized(Length::pt(100.0), Length::pt(50.0))
+        };
+        doc.add_picture_with_options(&story, &png(16, 16, 90), "float.png", options)
+            .unwrap();
+        reopen(&mut doc)
+    };
+    // (name, document, box left and top in pt)
+    let crops_in_the_box = [
+        (
+            "DrawingML inline",
+            doc_with_picture_body(&drawing(r#"l="25000" t="50000""#)),
+            (72, 72),
+        ),
+        ("DrawingML floating", floating_drawing, (72, 72)),
+        (
+            "VML inline",
+            doc_with_picture_body(&vml(
+                "width:100pt;height:50pt",
+                r#"cropleft="0.25" croptop="0.5""#,
+            )),
+            (72, 72),
+        ),
+        (
+            "VML floating",
+            doc_with_picture_body(&vml(floating_style, r#"cropleft="0.25" croptop="0.5""#)),
+            (100, 200),
+        ),
+    ];
+    for (name, doc, (x, y)) in crops_in_the_box {
+        let page = pixels(&doc);
+        assert!(page(x + 50, y + 25) < 215, "{name}: in the box");
+        assert!(page(x - 15, y + 25) > 240, "{name}: image left of the box");
+        assert!(page(x + 50, y - 15) > 240, "{name}: image above the box");
+    }
+
+    // A negative side makes room: 25 % of blank on the left of a 100 pt box
+    // shrinks the image to 80 pt, which starts 20 pt in.
+    let padded = pixels(&doc_with_picture_body(&drawing(r#"l="-25000""#)));
+    assert!(
+        padded(82, 97) > 240,
+        "blank where the image has not started"
+    );
+    assert!(padded(142, 97) < 215, "the image");
+}
+
+/// The page-0 pixel (red channel) at a point in pt of a 72 dpi page.
+fn pixels(doc: &Document) -> impl Fn(i64, i64) -> u8 + use<> {
+    let layout = doc.layout_deterministic().unwrap();
+    let page = oxoffice_pdf::render_page_to_png(&layout.layout, 0, 72.0).unwrap();
+    let pixels = oxoffice_render_test::fingerprint::Pixels::decode(&page);
+    move |x, y| pixels.rgba[((y as u32 * pixels.width + x as u32) * 4) as usize]
+}
