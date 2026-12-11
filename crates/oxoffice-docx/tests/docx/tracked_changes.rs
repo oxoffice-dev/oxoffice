@@ -1294,12 +1294,17 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
         let taken = held
             .iter()
             .copied()
-            .chain(original.comments().iter().map(|comment| comment.id()))
+            .chain(
+                original
+                    .comments()
+                    .iter()
+                    .map(|comment| i64::from(comment.id())),
+            )
             .chain(
                 original
                     .bookmarks()
                     .iter()
-                    .filter_map(|bookmark| bookmark.id()),
+                    .filter_map(|bookmark| bookmark.id().map(i64::from)),
             )
             .collect::<Vec<_>>();
         assert!(
@@ -1923,7 +1928,7 @@ fn a_moved_paragraph_is_written_as_word_writes_a_move() {
         .split('"')
         .nth(1)
         .unwrap()
-        .parse::<i32>()
+        .parse::<i64>()
         .unwrap();
     let mut by_id = reopen(&mut tracked);
     by_id.accept_revision_id(first).unwrap();
@@ -2119,7 +2124,7 @@ fn a_story_insertion_not_marked_in_place_is_refused_whole() {
         assert!(error.to_string().contains(message), "{case}: {error}");
         assert_eq!(
             session.revision_ids(&doc).unwrap(),
-            Vec::<i32>::new(),
+            Vec::<i64>::new(),
             "{case}"
         );
         doc.stop_tracked_changes().unwrap();
@@ -2587,7 +2592,9 @@ fn a_tracked_loop_takes_the_smallest_free_ids_in_order() {
     }
     let written = tracked.revision_ids();
     let edits = EDITS - EDITS / 4;
-    let expected = (BOOKMARKS..BOOKMARKS + 2 * edits).collect::<Vec<_>>();
+    let expected = (BOOKMARKS..BOOKMARKS + 2 * edits)
+        .map(i64::from)
+        .collect::<Vec<_>>();
     let mut sorted = written.clone();
     sorted.sort_unstable();
     assert_eq!(sorted, expected);

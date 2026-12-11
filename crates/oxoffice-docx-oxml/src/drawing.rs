@@ -2553,6 +2553,18 @@ pub(crate) struct DrawingSourceMaps {
 }
 
 impl CT_Drawing {
+    /// Whether the drawing exists for the layout only: a VML picture read
+    /// from a `w:pict` or `w:object` is built without the XML of a
+    /// `wp:inline` or `wp:anchor`, which every drawing read from a file
+    /// carries. The raw `w:pict` stays in its run; nothing writes this one.
+    pub fn is_layout_only(&self) -> bool {
+        match (&self.inline, &self.anchor) {
+            (Some(inline), None) => inline.raw_xml.is_none(),
+            (None, Some(anchor)) => anchor.raw_xml.is_none(),
+            _ => false,
+        }
+    }
+
     pub fn inline(inline: CT_Inline) -> Self {
         CT_Drawing {
             inline: Some(inline),

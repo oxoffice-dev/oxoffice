@@ -555,16 +555,22 @@ pub(crate) fn apply_comment_snapshot(
                 .ok_or_else(|| Error::Other(format!("invalid comparison comment field {key}")))
         };
         apply_related_part(document, part)?;
-        document
+        // The id is the edited file's. The document this lands in numbers
+        // its own relationships, so keep the id only while it is free.
+        let relationships = document
             .package
-            .get_or_create_part_rels(&document.doc_part_name)
-            .items
-            .push(Relationship {
-                id: field("id")?.to_owned(),
-                rel_type: field("type")?.to_owned(),
-                target: field("target")?.to_owned(),
+            .get_or_create_part_rels(&document.doc_part_name);
+        let (id, rel_type, target) = (field("id")?, field("type")?, field("target")?);
+        if relationships.items.iter().any(|item| item.id == id) {
+            relationships.add(rel_type, target);
+        } else {
+            relationships.items.push(Relationship {
+                id: id.to_owned(),
+                rel_type: rel_type.to_owned(),
+                target: target.to_owned(),
                 target_mode: None,
             });
+        }
     }
     document.comments = None;
     document.comments_part_name = None;

@@ -764,7 +764,7 @@ pub(super) fn replace_ranges(
     Ok(output)
 }
 
-pub(super) fn word_ids(xml: &[u8]) -> Result<HashSet<i32>> {
+pub(super) fn word_ids(xml: &[u8]) -> Result<HashSet<i64>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut ids = HashSet::new();
@@ -781,7 +781,7 @@ pub(super) fn word_ids(xml: &[u8]) -> Result<HashSet<i32>> {
                     if local.as_ref() == b"id"
                         && matches!(namespace, ResolveResult::Bound(Namespace(uri)) if uri == W_NS.as_bytes())
                         && let Ok(value) = oxoffice_core::xml::attribute_text(&attribute)
-                        && let Ok(id) = value.parse::<i32>()
+                        && let Ok(id) = value.parse::<i64>()
                     {
                         ids.insert(id);
                     }

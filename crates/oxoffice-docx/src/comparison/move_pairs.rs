@@ -127,7 +127,7 @@ fn share_block(
     } else {
         (&mut moves.original, &mut moves.edited)
     };
-    let source = |own: &[Option<i32>], index: usize| {
+    let source = |own: &[Option<i64>], index: usize| {
         own[index].and_then(|id| other.iter().position(|other| *other == Some(id)))
     };
     let mut block = Vec::<usize>::new();
@@ -399,13 +399,13 @@ pub(super) fn crossing_reply_additions(
 /// them Word reads a deletion and an insertion (F3).
 pub(super) fn name_moves(
     xml: &[u8],
-    written: impl Fn(i32) -> bool,
+    written: impl Fn(i64) -> bool,
     ids: &mut IdAllocator,
 ) -> Result<Vec<u8>> {
     let tree = crate::revision::XmlTree::parse(xml)?;
     let elements = &tree.elements;
     // Each written move, by id: its elements on each side, in order.
-    let mut moves: BTreeMap<i32, [Vec<usize>; 2]> = BTreeMap::new();
+    let mut moves: BTreeMap<i64, [Vec<usize>; 2]> = BTreeMap::new();
     for (index, element) in elements.iter().enumerate() {
         let side = match (element.word, element.local.as_str()) {
             (true, "moveFrom") => 0,

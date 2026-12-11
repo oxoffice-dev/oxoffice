@@ -43,6 +43,7 @@ type PropertyChildren = Vec<((String, usize), Range<usize>)>;
 use oxoffice_opc::OpcPackage;
 use oxoffice_opc::relationship::{Relationship, rel_types};
 
+mod comment_ids;
 mod comment_marks;
 mod comments;
 mod footnotes;
@@ -311,7 +312,7 @@ struct FieldConversionWitness {
     instruction_changed: bool,
     form_changed: bool,
     input_complex: [bool; 2],
-    revision_ids: [i32; 2],
+    revision_ids: [i64; 2],
     generated_spans: [String; 2],
 }
 
@@ -322,7 +323,7 @@ struct FieldConversionWitness {
 #[derive(Clone, Debug)]
 struct WholeFieldWitness {
     source: FieldSourceOccurrence,
-    revision_id: i32,
+    revision_id: i64,
     generated_span: String,
 }
 
@@ -336,7 +337,7 @@ struct WholeFieldWitness {
 struct WholeHyperlinkWitness {
     owner: String,
     input_role: usize,
-    revision_id: i32,
+    revision_id: i64,
     generated_span: String,
     opening: HyperlinkOpening,
 }
@@ -400,7 +401,11 @@ struct Metadata<'a> {
 
 #[derive(Clone)]
 struct IdAllocator {
-    used: HashSet<i32>,
+    /// Every `w:id` the inputs hold, whatever its width: a producer may
+    /// write a revision id wider than 32 bits.
+    used: HashSet<i64>,
+    /// The next candidate. New ids stay in Word's 32-bit range, the smallest
+    /// unused one first, never one past a huge id the inputs hold.
     next: i32,
     /// Producer w bindings stay untouched. Newly written Word roots carry a
     /// local binding when that prefix has a different source meaning.
@@ -454,7 +459,7 @@ struct TextBoxMarkers {
 }
 
 impl IdAllocator {
-    fn new(used: HashSet<i32>) -> Self {
+    fn new(used: HashSet<i64>) -> Self {
         Self {
             used,
             next: 0,
@@ -492,21 +497,29 @@ impl IdAllocator {
         .map_err(utf8_error)
     }
 
-    fn allocate(&mut self) -> Result<i32> {
-        while self.used.contains(&self.next) {
+    /// The next unused id, always inside Word's 32-bit range.
+    fn allocate(&mut self) -> Result<i64> {
+        while self.used.contains(&i64::from(self.next)) {
             self.next = self
                 .next
                 .checked_add(1)
                 .ok_or_else(|| Error::Other("comparison revision ids are exhausted".to_owned()))?;
         }
-        let id = self.next;
+        let id = i64::from(self.next);
         self.used.insert(id);
         self.next = self.next.saturating_add(1);
         Ok(id)
     }
 
+    /// [`Self::allocate`] for the ids whose type is 32 bits wide (bookmark
+    /// ids and note custody pairs): it never goes past `i32::MAX`.
+    fn allocate_i32(&mut self) -> Result<i32> {
+        i32::try_from(self.allocate()?)
+            .map_err(|_| Error::Other("comparison ids are exhausted".to_owned()))
+    }
+
     fn allocate_note_token(&mut self) -> Result<i32> {
-        let id = self.allocate()?;
+        let id = self.allocate_i32()?;
         if id > 999_999_999 {
             return Err(Error::Other(
                 "comparison note custody token exceeds its nine-digit representation".into(),
@@ -526,7 +539,7 @@ impl IdAllocator {
         self.generated(Self::revision_with_id(kind, author, timestamp, inner, id))
     }
 
-    fn revision_with_id(kind: &str, author: &str, timestamp: &str, inner: &str, id: i32) -> String {
+    fn revision_with_id(kind: &str, author: &str, timestamp: &str, inner: &str, id: i64) -> String {
         let author = oxoffice_core::xml::escape_attribute_value(author);
         let timestamp = oxoffice_core::xml::escape_attribute_value(timestamp);
         format!(
@@ -539,7 +552,7 @@ impl IdAllocator {
         self.generated(Self::marker_with_id(kind, author, timestamp, id))
     }
 
-    fn marker_with_id(kind: &str, author: &str, timestamp: &str, id: i32) -> String {
+    fn marker_with_id(kind: &str, author: &str, timestamp: &str, id: i64) -> String {
         let author = oxoffice_core::xml::escape_attribute_value(author);
         let timestamp = oxoffice_core::xml::escape_attribute_value(timestamp);
         format!(r#"<w:{kind} w:id="{id}" w:author="{author}" w:date="{timestamp}"/>"#)
@@ -547,8 +560,8 @@ impl IdAllocator {
 }
 
 struct MovePairs {
-    original: Vec<Option<i32>>,
-    edited: Vec<Option<i32>>,
+    original: Vec<Option<i64>>,
+    edited: Vec<Option<i64>>,
 }
 
 impl Document {
@@ -565,6 +578,11 @@ impl Document {
     /// inserted or deleted whole with its reference, and one whose reference
     /// moved is deleted with its old reference and inserted again, under a new
     /// id, with the new one, as Word shows it.
+    /// Comment ids, which Word renumbers too, follow the same rule: a comment
+    /// of the edited document written as one of the original's, apart from its id
+    /// (same attributes, same content as written), is that comment and takes
+    /// its id; a changed author, date or paragraph id makes it another comment,
+    /// which keeps its own id unless the original uses it.
     ///
     /// No tracked change records a bookmark: a paragraph whose bookmarks
     /// differ is deleted and inserted whole, the insertion first, and a
@@ -673,6 +691,7 @@ impl Document {
         if !story_ignored(options, ComparisonStoryKind::Main) {
             reconcile_body_bookmarks(&original, &mut edited, options)?;
         }
+        comment_ids::reconcile_comment_ids(&original, &mut edited)?;
         for kind in NoteKind::ALL {
             preflight_note_inputs(
                 &original,
@@ -1078,7 +1097,7 @@ impl Document {
         )?;
         tracked_xml =
             crate::document::close_content_fragment_namespaces(&tracked_xml, &generated_bindings)?;
-        let written = |id: i32| !input_ids.contains(&id);
+        let written = |id: i64| !input_ids.contains(&id);
         tracked_xml = deleted_text_box_contents(&tracked_xml, written, &mut metadata)?;
         // Moves in Word's shape, which Word reads as moves (F3).
         tracked_xml = move_pairs::name_moves(&tracked_xml, written, &mut metadata.ids)?;
@@ -1814,7 +1833,7 @@ struct TrailingState<'a> {
     single: bool,
     /// The moved paragraphs the emitted run paragraphs end with: their move
     /// id and the range of the output they fill.
-    block: Option<(i32, Range<usize>)>,
+    block: Option<(i64, Range<usize>)>,
 }
 
 /// A paragraph of the run of owners one side alone holds that ends the
@@ -1823,7 +1842,7 @@ struct TrailingRun<'a, 'l> {
     content: &'a BodyContent,
     paragraph: &'a CT_P,
     kind: &'static str,
-    move_id: Option<i32>,
+    move_id: Option<i64>,
     /// Whether it is replaced whole inside a complex field (see
     /// [`deleted_paragraph`]).
     carried: bool,

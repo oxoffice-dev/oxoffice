@@ -2885,6 +2885,10 @@ class Document:
         which Word also renumbers, take this document's, the notes of each kind paired in reference order. A footnote
         or an endnote added or removed is inserted or deleted whole with its reference, and one whose reference moved
         is deleted with its old reference and inserted again, under a new id, with the new one, as Word shows it.
+        Comment ids, which Word renumbers too, follow the same rule: a comment of the edited document written as one of
+        the original, apart from its id (same attributes, same content as written), is that comment and takes its id; a
+        changed author, date or paragraph id makes it another comment, which keeps its own id unless the original uses
+        it.
 
         No tracked change records a bookmark: a paragraph whose bookmarks differ is deleted and inserted whole, the
         insertion first, and a bookmark both documents hold is written once, outside the revision marks, its start in

@@ -29,7 +29,7 @@ impl Document {
     /// resolver gave it, which the staged route saves as they are. It costs
     /// those paragraphs and the parts of the other stories, not the body.
     #[doc(hidden)]
-    pub fn revision_id_in_place_slots(&self, id: i32, accept: bool) -> Option<Vec<usize>> {
+    pub fn revision_id_in_place_slots(&self, id: i64, accept: bool) -> Option<Vec<usize>> {
         let resolution = if accept {
             Resolution::Accept
         } else {
@@ -45,7 +45,7 @@ impl Document {
     fn revision_id_in_place_blocks(
         &self,
         resolution: Resolution,
-        id: i32,
+        id: i64,
     ) -> Option<ResolvedBlocks> {
         if self.footnotes_dirty
             || self.comments_dirty
@@ -113,7 +113,7 @@ impl Document {
     /// Accept or reject revision `id`: in place in the body paragraphs that
     /// hold it when [`Self::revision_id_in_place_slots`] allows it, else by
     /// the staged route.
-    pub(crate) fn resolve_revision_id(&mut self, resolution: Resolution, id: i32) -> Result<usize> {
+    pub(crate) fn resolve_revision_id(&mut self, resolution: Resolution, id: i64) -> Result<usize> {
         let Some(resolved) = self.revision_id_in_place_blocks(resolution, id) else {
             return self.resolve_revision_id_staged(resolution, id);
         };
@@ -128,7 +128,7 @@ impl Document {
     }
 
     /// The staged route of [`Self::resolve_revision_id`], its debug oracle.
-    fn resolve_revision_id_staged(&mut self, resolution: Resolution, id: i32) -> Result<usize> {
+    fn resolve_revision_id_staged(&mut self, resolution: Resolution, id: i64) -> Result<usize> {
         self.resolve_revisions_with_note_publication(
             resolution,
             crate::revision::RevisionScope::Id(id),

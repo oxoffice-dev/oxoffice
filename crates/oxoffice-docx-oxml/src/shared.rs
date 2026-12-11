@@ -2,6 +2,24 @@
 
 use crate::error::{OxmlError, Result};
 
+/// Parse the whole number `value` of attribute `attribute` of `element`.
+///
+/// A value that is not a whole number in range is refused with a message
+/// that names the element and the value. A reader never drops the element or
+/// reads `0` instead: the content it holds would be lost without a word.
+pub(crate) fn whole_number<T: std::str::FromStr>(
+    element: &quick_xml::events::BytesStart<'_>,
+    attribute: &str,
+    value: &str,
+) -> Result<T> {
+    value.trim().parse().map_err(|_| {
+        OxmlError::InvalidValue(format!(
+            "<{}> {attribute}=\"{value}\" is not a whole number in range",
+            String::from_utf8_lossy(element.name().as_ref())
+        ))
+    })
+}
+
 /// `ST_Jc` — Paragraph justification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ST_Jc {

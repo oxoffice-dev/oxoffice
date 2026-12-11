@@ -689,7 +689,7 @@ pub(crate) struct DocumentIdentifiers {
     /// The `w:id` of every tracked change and move range of every story,
     /// held as the control ids are. Producers repeat them (a move's parts,
     /// Google's grid changes), so a scan accepts that.
-    revision_ids: HashSet<i32>,
+    revision_ids: HashSet<i64>,
     /// Where the searches for a free id start, and the highest comment id.
     floors: identifiers::IdFloors,
     part_names: HashSet<String>,
@@ -946,7 +946,7 @@ pub struct Document {
     /// no save dated yet, by id, with their author: a save dates them in UTC
     /// as well (`w16du:dateUtc`) and adds the authors of those it finds to
     /// `people.xml` (Q8).
-    pub(crate) written_revisions: HashMap<i32, String>,
+    pub(crate) written_revisions: HashMap<i64, String>,
     local_cell_source: Option<LocalCellSource>,
     /// Save failure a checked body edit must return before it changes the model.
     /// Cleared when the typed body or the saved main part changes.

@@ -173,6 +173,8 @@ struct OdtMedia {
 
 struct OdtWriter<'a> {
     document: &'a Document,
+    /// The theme's fonts, which name a run's theme font.
+    theme: Option<oxoffice_docx_oxml::theme::Theme>,
     limits: OdtLimits,
     paragraph_styles: BTreeMap<String, String>,
     text_styles: BTreeMap<String, String>,
@@ -201,6 +203,7 @@ impl<'a> OdtWriter<'a> {
     fn new_with_limits(document: &'a Document, limits: OdtLimits) -> Self {
         Self {
             document,
+            theme: document.theme().map(oxoffice_docx_oxml::theme::Theme::from),
             limits,
             paragraph_styles: BTreeMap::new(),
             text_styles: BTreeMap::new(),
@@ -1285,6 +1288,29 @@ impl<'a> OdtWriter<'a> {
         );
         if let Some(direct) = direct {
             effective.merge_from(direct);
+        }
+        // ODT has no theme fonts: a slot that names one is written as the font
+        // the theme gives it, the one the render draws.
+        let resolved = |name: &Option<String>, reference: &Option<String>| {
+            reference.as_ref()?;
+            let probe = CT_RPr {
+                font_ascii: name.clone(),
+                font_ascii_theme: reference.clone(),
+                ..CT_RPr::default()
+            };
+            oxoffice_docx_layout::engine::resolve_font_family(
+                &probe,
+                self.theme.as_ref(),
+                oxoffice_docx_layout::engine::WordFontSlot::Ascii,
+            )
+        };
+        if let Some(family) = resolved(&effective.font_ascii, &effective.font_ascii_theme) {
+            effective.font_ascii = Some(family);
+            effective.font_ascii_theme = None;
+        }
+        if let Some(family) = resolved(&effective.font_hansi, &effective.font_hansi_theme) {
+            effective.font_hansi = Some(family);
+            effective.font_hansi_theme = None;
         }
         effective
     }

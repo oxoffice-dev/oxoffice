@@ -3,7 +3,7 @@
 use super::*;
 
 impl NotePublication {
-    pub(crate) fn new(part_name: &str, revision_id: i32, roots: &[Range<usize>]) -> Self {
+    pub(crate) fn new(part_name: &str, revision_id: i64, roots: &[Range<usize>]) -> Self {
         Self {
             part_name: part_name.to_owned(),
             revision_id,

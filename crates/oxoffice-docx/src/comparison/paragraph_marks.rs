@@ -491,7 +491,7 @@ pub(super) fn trailing_paragraph<'a>(
 pub(super) fn unmatched_body_owner<'a>(
     content: &'a BodyContent,
     kind: &'static str,
-    move_id: Option<i32>,
+    move_id: Option<i64>,
     carried: bool,
     metadata: &mut Metadata<'_>,
 ) -> Result<(EmittedOwner<'a>, String)> {
@@ -511,7 +511,7 @@ pub(super) fn unmatched_body_owner<'a>(
 pub(super) fn mark_before_final_paragraph<'a>(
     output: &mut [(EmittedOwner<'a>, String)],
     kind: &str,
-    move_id: Option<i32>,
+    move_id: Option<i64>,
     bindings: &[(String, String)],
     metadata: &mut Metadata<'_>,
 ) -> Result<PropertySide<'a>> {
@@ -526,7 +526,7 @@ pub(super) fn mark_before_final_paragraph<'a>(
 fn mark_previous_paragraph_with_id<'a>(
     output: &mut [(EmittedOwner<'a>, String)],
     kind: &str,
-    id: i32,
+    id: i64,
     bindings: &[(String, String)],
     metadata: &Metadata<'_>,
 ) -> Result<PropertySide<'a>> {
@@ -567,7 +567,7 @@ fn mark_previous_paragraph_with_id<'a>(
 pub(super) fn final_paragraph<'a>(
     paragraph: &'a CT_P,
     kind: &str,
-    move_id: Option<i32>,
+    move_id: Option<i64>,
     carried: bool,
     merged: PropertySide<'a>,
     metadata: &mut Metadata<'_>,

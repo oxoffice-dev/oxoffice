@@ -806,6 +806,11 @@ enum Command {
     /// removed is inserted or deleted whole with its reference, and one whose
     /// reference moved is deleted with its old reference and inserted again,
     /// under a new id, with the new one, as Word shows it.
+    /// Comment ids, which Word renumbers too, follow the same rule: a comment
+    /// of the edited file written as one of the original's, apart from its id
+    /// (same attributes, same content as written), is that comment and takes
+    /// its id; a changed author, date or paragraph id makes it another comment,
+    /// which keeps its own id unless the original uses it.
     ///
     /// No tracked change records a bookmark: a paragraph whose bookmarks
     /// differ is deleted and inserted whole, the insertion first, and a
@@ -1320,7 +1325,7 @@ enum RevisionCommand {
 struct RevisionSelectorArgs {
     /// Select one shared revision id
     #[arg(long, conflicts_with_all = ["author", "start_date", "end_date"])]
-    id: Option<i32>,
+    id: Option<i64>,
     /// Select revisions by exact case-sensitive author
     #[arg(long, conflicts_with_all = ["id", "start_date", "end_date"])]
     author: Option<String>,

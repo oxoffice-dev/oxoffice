@@ -297,9 +297,10 @@ impl RunChildPlan {
                     .unwrap_or_default(),
             )),
             A::FootnoteReference | A::EndnoteReference => {
-                let id = optional_word_attribute(start, b"id", prefixes)
-                    .and_then(|value| value.parse::<i32>().ok())
-                    .unwrap_or(0);
+                let id = match optional_word_attribute(start, b"id", prefixes) {
+                    Some(value) => crate::shared::whole_number::<i32>(start, "w:id", &value)?,
+                    None => 0,
+                };
                 let custom_mark = optional_word_attribute(start, b"customMarkFollows", prefixes)
                     .filter(|value| crate::shared::ST_OnOff::parse(value) == Some(true))
                     .map(|_| String::new());
@@ -1618,14 +1619,23 @@ impl CT_R {
                             && is_word_element(name.as_ref(), b"lastRenderedPageBreak", &prefixes);
                         // Capture unknown child elements as raw XML
                         let is_word_pict = action == RunChildAction::Pict;
+                        let is_word_object = is_word_element(name.as_ref(), b"object", &prefixes);
                         let raw = capture_element(reader, e)?;
                         let legacy_horizontal_rule = is_word_pict
                             && is_legacy_horizontal_rule(&raw, &namespace_bindings(word_prefixes));
+                        // A VML picture is kept verbatim, and read for layout
+                        // as an `mc:AlternateContent` drawing is.
+                        let vml_picture = (!legacy_horizontal_rule
+                            && (is_word_pict || is_word_object))
+                            .then(|| crate::vml_picture::parse_vml_picture(&raw, &prefixes))
+                            .flatten();
+                        let has_vml_picture = vml_picture.is_some();
+                        alt_drawings.extend(vml_picture);
                         extra_xml.push(raw);
                         extra_xml_positions.push(Self::encode_raw_child_position(
                             modeled_children,
                             legacy_horizontal_rule,
-                            false,
+                            has_vml_picture,
                         ));
                     }
                 }

@@ -202,9 +202,13 @@ pub(crate) fn required_word_i32_attribute(
                 .iter()
                 .any(|prefix| prefix.as_bytes() == &key[..separator])
         {
-            return Ok(attribute
-                .decoded_and_normalized_value(XmlVersion::Implicit1_0, element.decoder())?
-                .parse()?);
+            let value = attribute
+                .decoded_and_normalized_value(XmlVersion::Implicit1_0, element.decoder())?;
+            return crate::shared::whole_number(
+                element,
+                &format!("w:{}", String::from_utf8_lossy(local)),
+                &value,
+            );
         }
     }
     Err(OxmlError::MissingElement(format!(

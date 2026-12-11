@@ -54,6 +54,20 @@ pub(super) fn classified_hyperlink(
     link
 }
 
+/// A raw body node as written, but for the blanks at the end of the start tag
+/// of an empty bookmark marker, which are no content: `<w:bookmarkEnd w:id="0" />`
+/// and `<w:bookmarkEnd w:id="0"/>` are one marker. Every attribute stays in it.
+fn raw_signature(raw: &[u8]) -> String {
+    if super::bookmarks::raw_bookmark(raw).is_some()
+        && let Ok(tag) = oxoffice_core::xml_element::start_tag(raw)
+        && tag.self_closing
+    {
+        let attributes = raw[tag.range.start..tag.attributes_end].trim_ascii_end();
+        return format!("x:{attributes:?}:empty");
+    }
+    format!("x:{raw:?}")
+}
+
 /// Nested signatures written one after the other, each behind its length, so
 /// that a signature is never escaped again by the one around it: written
 /// with `{:?}` at each level, the escapes double with the depth and a control
@@ -78,7 +92,7 @@ pub(super) fn body_signature(content: &BodyContent) -> String {
         BodyContent::Paragraph(paragraph) => format!("p:{}", paragraph_signature(paragraph)),
         BodyContent::Table(table) => format!("t:{}", table_signature(table)),
         BodyContent::ContentControl(control) => format!("s:{}", control_signature(control)),
-        BodyContent::RawXml(raw) => format!("x:{raw:?}"),
+        BodyContent::RawXml(raw) => raw_signature(raw),
     }
 }
 
@@ -533,7 +547,7 @@ pub(super) fn body_signature_with_options(
         BodyContent::ContentControl(control) => {
             format!("s:{}", control_signature_with_options(control, options))
         }
-        BodyContent::RawXml(raw) => format!("x:{raw:?}"),
+        BodyContent::RawXml(raw) => raw_signature(raw),
     }
 }
 
