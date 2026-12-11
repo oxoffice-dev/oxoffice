@@ -155,12 +155,12 @@ pub(super) fn validated_word_package_class(
     if !package.contains_part(&doc_part_name) {
         return Err(Error::NoDocumentPart);
     }
+    // OPC types a part through its Override, then through the Default of its
+    // extension: some generators write no Override for the main part.
     let content_type = package
         .content_types
-        .override_for(&doc_part_name)
-        .ok_or_else(|| {
-            Error::Other("Word main part requires an exact content-type override".to_owned())
-        })?;
+        .content_type_for(&doc_part_name)
+        .ok_or_else(|| Error::Other("Word main part has no content type".to_owned()))?;
     let class = WordPackageClass::from_content_type(content_type).ok_or_else(|| {
         Error::Other(format!(
             "unsupported Word main-part content type: {content_type}"

@@ -827,6 +827,12 @@ impl CT_Revision {
             return Ok(None);
         }
         if self.content_paragraph.is_none() {
+            // Word's Compare writes wrappers with no runs (`<w:del .../>`): the
+            // reader keeps them as markers and there is no content to project.
+            if revision_is_empty_element(&self.raw_xml)? {
+                self.read_context = None;
+                return Ok(None);
+            }
             // This is the same successful revision reader's actual produced map.
             // Forward its live registry, never register the view as new ingress.
             let input = self.read_context.as_ref().and_then(|context| {
@@ -2012,6 +2018,20 @@ fn parse_revision_content_with_facts(
     }
 }
 
+/// Whether the revision wrapper is a self-closing element with no content.
+fn revision_is_empty_element(raw_xml: &[u8]) -> crate::Result<bool> {
+    let mut reader = Reader::from_reader(raw_xml);
+    let mut buffer = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buffer)? {
+            Event::Empty(_) => return Ok(true),
+            Event::Start(_) | Event::Eof => return Ok(false),
+            _ => {}
+        }
+        buffer.clear();
+    }
+}
+
 fn revision_content_bounds(raw_xml: &[u8]) -> crate::Result<(usize, usize)> {
     let mut reader = Reader::from_reader(raw_xml);
     reader.config_mut().trim_text(false);
@@ -2021,7 +2041,7 @@ fn revision_content_bounds(raw_xml: &[u8]) -> crate::Result<(usize, usize)> {
             Event::Start(_) => break reader.buffer_position() as usize,
             Event::Eof => {
                 return Err(crate::OxmlError::MissingElement(
-                    "insertion element".to_owned(),
+                    "revision content element".to_owned(),
                 ));
             }
             _ => {}
@@ -2033,7 +2053,7 @@ fn revision_content_bounds(raw_xml: &[u8]) -> crate::Result<(usize, usize)> {
         .enumerate()
         .rev()
         .find_map(|(index, byte)| (*byte == b'<').then_some(index))
-        .ok_or_else(|| crate::OxmlError::MissingElement("insertion close tag".to_owned()))?;
+        .ok_or_else(|| crate::OxmlError::MissingElement("revision close tag".to_owned()))?;
     Ok((content_start, content_end))
 }
 
