@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::block::ShapeLook;
-use oxoffice_drawing::geometry::EvaluatedPathCommand;
+use oxoffice_drawing::geometry::{EvaluatedPathCommand, PresetPathMode};
 
 #[derive(Clone, Copy)]
 pub(super) enum AnchorPaintOwner<'a> {
@@ -408,7 +408,9 @@ fn shape_body(
             };
             let Ok(Some(evaluated)) = geometry.evaluate((rect.width, rect.height)) else {
                 return Vec::new();
-            }; // A path of a preset may be left unfilled or unstroked on its own.
+            };
+            // A path of a preset may be left unfilled or unstroked on its own,
+            // or have its fill lightened or darkened.
             let modes = geometry.path_modes().ok().flatten().unwrap_or_default();
             let at = |x: f64, y: f64| Point {
                 x: rect.x + x,
@@ -419,10 +421,17 @@ fn shape_body(
                 .into_iter()
                 .enumerate()
                 .filter_map(|(index, commands)| {
-                    let (filled, stroked) = modes.get(index).copied().unwrap_or((true, true));
+                    let mode = modes.get(index).copied().unwrap_or(PresetPathMode {
+                        filled: true,
+                        stroked: true,
+                        shade: 0.0,
+                    });
                     let (fill, stroke) = (
-                        paint.clone().filter(|_| filled),
-                        stroke.clone().filter(|_| stroked),
+                        paint
+                            .as_ref()
+                            .filter(|_| mode.filled)
+                            .map(|paint| crate::shape_paint::shaded(paint, mode.shade)),
+                        stroke.clone().filter(|_| mode.stroked),
                     );
                     if fill.is_none() && stroke.is_none() {
                         return None;

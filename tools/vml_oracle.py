@@ -1,4 +1,4 @@
-"""Builds `vml_oracle.docx`, a Word file of VML shapes whose drawing the render reads
+"""Builds `vml_oracle.docx`, a Word file of shapes whose drawing the render reads
 from LibreOffice's reading of Word, not from a Word print. Open it in Word (Mac or
 Windows), export to PDF, and compare with `oxoffice docx convert vml_oracle.docx`.
 
@@ -10,6 +10,10 @@ What to check, one shape per paragraph, top to bottom:
  6    dashes: shortdash, dot, dash, longdashdot of a 3 pt stroke: the dash and gap lengths
  7    a text box (v:textbox inset 10pt,20pt,5pt,5pt): where the text starts in the box
  8    a freeform triangle from a shapetype path
+ 9-12 DrawingML preset shapes `can`, `cube`, `bevel`, `foldedCorner` filled FFCC00: how much
+      lighter or darker their shaded faces are than the plain fill (we blend towards white by
+      0.4 for the can's lid and 0.2 for the cube's top, towards black by 0.2 for the cube's side:
+      LibreOffice's factors; measure the faces' colours in the Word PDF)
 
 Usage: python3 tools/vml_oracle.py [out.docx]   (standard library only)
 """
@@ -20,7 +24,10 @@ NS = (
     'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
     'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" '
     'xmlns:w10="urn:schemas-microsoft-com:office:word" '
-    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+    'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+    'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"'
 )
 
 
@@ -55,6 +62,25 @@ body += pict(
     '<v:shapetype id="_x0000_t5" coordsize="21600,21600" o:spt="5" path="m10800,l,21600r21600,xe"/>'
     '<v:shape type="#_x0000_t5" style="width:80pt;height:60pt" fillcolor="#C00000" strokecolor="#0000FF"/>'
 )
+
+
+
+def preset(name):
+    return (
+        '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+        '<wp:extent cx="1524000" cy="1016000"/><wp:docPr id="1" name="preset"/>'
+        '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+        "<wps:wsp><wps:cNvSpPr/><wps:spPr>"
+        '<a:xfrm><a:off x="0" y="0"/><a:ext cx="1524000" cy="1016000"/></a:xfrm>'
+        f'<a:prstGeom prst="{name}"><a:avLst/></a:prstGeom>'
+        '<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill>'
+        '<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>'
+        "</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
+    )
+
+
+for name in ("can", "cube", "bevel", "foldedCorner"):
+    body += preset(name)
 
 document = (
     f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {NS}><w:body>{body}'

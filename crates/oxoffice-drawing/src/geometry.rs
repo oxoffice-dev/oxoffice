@@ -665,6 +665,19 @@ impl CT_CustomGeometry2D {
     }
 }
 
+/// How one path of a preset shape is painted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresetPathMode {
+    /// `false` for `fill="none"`.
+    pub filled: bool,
+    /// `false` for `stroke="false"`.
+    pub stroked: bool,
+    /// The fill's blend: towards white by this fraction when positive
+    /// (`lighten`, `lightenLess`), towards black by its absolute value when
+    /// negative (`darken`, `darkenLess`), `0.0` for a plain fill.
+    pub shade: f64,
+}
+
 impl CT_PresetGeometry2D {
     /// Creates preset geometry with a canonical empty adjustment list.
     pub fn new(preset: &str) -> Result<Self, GeometryError> {
@@ -854,10 +867,9 @@ impl CT_PresetGeometry2D {
         Ok(writer.into_inner())
     }
 
-    /// For each path of a known preset, in the order `evaluate` returns them:
-    /// whether it is filled (`fill` is not `none`) and whether it is stroked
-    /// (`stroke` is not `false`). `None` for a preset that is not known.
-    pub fn path_modes(&self) -> Result<Option<Vec<(bool, bool)>>, GeometryError> {
+    /// How each path of a known preset is painted, in the order `evaluate`
+    /// returns them. `None` for a preset that is not known.
+    pub fn path_modes(&self) -> Result<Option<Vec<PresetPathMode>>, GeometryError> {
         let Some(xml) = preset_shape_definition(&self.preset) else {
             return Ok(None);
         };
@@ -866,11 +878,19 @@ impl CT_PresetGeometry2D {
             definition
                 .paths()
                 .iter()
-                .map(|path| {
-                    (
-                        path.fill.as_deref() != Some("none"),
-                        path.stroke != Some(false),
-                    )
+                .map(|path| PresetPathMode {
+                    filled: path.fill.as_deref() != Some("none"),
+                    stroked: path.stroke != Some(false),
+                    // The specification names the four shades without a
+                    // factor. These are LibreOffice's (`EnhancedCustomShape2d`),
+                    // the blend with white or black Word's faces approximate.
+                    shade: match path.fill.as_deref() {
+                        Some("lighten") => 0.4,
+                        Some("lightenLess") => 0.2,
+                        Some("darken") => -0.4,
+                        Some("darkenLess") => -0.2,
+                        _ => 0.0,
+                    },
                 })
                 .collect(),
         ))
