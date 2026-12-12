@@ -2774,12 +2774,12 @@ fn fields_nested_past_the_limit_in_a_header_a_note_or_a_comment_name_their_part(
 }
 
 // A document of table cells has one story per cell: the paragraph positions
-// are read in one pass over each part, not one pass per story. Four times the
-// cells cost about four times as much (about sixteen times when each story
-// scans the part again: 400 cells took 52 s against 2.5 s).
+// are read in one pass over each part, not one pass per story, so the parts
+// scanned for their story owners do not depend on the number of cells (400
+// cells took 52 s when each story scanned the part again, 2.5 s now).
 #[test]
-fn rebuilding_the_generated_tables_of_a_document_of_table_cells_grows_with_its_cells() {
-    let rebuild = |cells: usize| {
+fn rebuilding_the_generated_tables_of_a_document_of_table_cells_scans_its_parts_not_its_cells() {
+    let scans = |cells: usize| {
         let rows: String = (0..cells)
             .map(|index| {
                 format!(
@@ -2793,15 +2793,11 @@ fn rebuilding_the_generated_tables_of_a_document_of_table_cells_grows_with_its_c
         let mut doc = doc_with_body(&body);
         doc.insert_toc(0, 1).unwrap();
         let mut doc = reopen(&mut doc);
-        let start = std::time::Instant::now();
+        let before = oxoffice_docx::story_owner_scan_count();
         doc.rebuild_generated_tables().unwrap();
-        start.elapsed().as_secs_f64()
+        oxoffice_docx::story_owner_scan_count() - before
     };
-    // The least of two runs of each: a loaded runner slows one run, not both.
-    let least = |cells| rebuild(cells).min(rebuild(cells));
-    let (small, large) = (least(50), least(200));
-    assert!(
-        large < 7.0 * small,
-        "50 cells took {small:.2} s, 200 cells {large:.2} s"
-    );
+    let (small, large) = (scans(5), scans(40));
+    assert!(small > 0, "the rebuild scans no part");
+    assert_eq!(small, large, "5 cells: {small} scans, 40 cells: {large}");
 }

@@ -73,8 +73,6 @@ pub use diff::{
     Diff, DiffItem, DiffOptions, DiffSummary, FormChange, NEW_DOCUMENT, OLD_DOCUMENT, TextChange,
     diff,
 };
-#[doc(hidden)]
-pub use document::typed_field_parse_count;
 pub use document::{
     AccessibilityIssue, BlockPages, BodyBlockMove, BodyBlocksChange, BodyContentRef,
     BodyItemContext, BodyItemOwners, BodyItemRef, BodyLine, BodyLineKind, CommentsDisplay,
@@ -98,6 +96,8 @@ pub use document::{
     ValidationFinding, ValidationReport, ValidationSeverity, WordCreationProfile, WordPackageClass,
     derive_font_key, resolved_xml_events, validate_document_bytes, validate_document_file,
 };
+#[doc(hidden)]
+pub use document::{story_owner_scan_count, typed_field_parse_count};
 pub use embedded::{
     EmbeddedContentInfo, EmbeddedContentKind, EmbeddedMutationPolicy, EmbeddedSignatureState,
 };
