@@ -802,7 +802,11 @@ impl Document {
                     crate::EditUnit::Endnotes,
                     crate::EditUnit::Comments,
                 ],
-                |document| document.insert_related_story_content(destination, fragment, true),
+                |document| {
+                    document
+                        .insert_related_story_content(destination, fragment, true)
+                        .map(|_| ())
+                },
             );
             #[cfg(debug_assertions)]
             self.assert_in_place_matches_staged(before, &result, |staged| {
@@ -811,29 +815,65 @@ impl Document {
             return result;
         }
         if self.inserts_in_header_footer_part(destination, &fragment)? {
-            #[cfg(debug_assertions)]
-            let before = self.clone_for_staging();
-            #[cfg(debug_assertions)]
-            let staged_fragment = fragment.clone();
-            // The part journal undoes the header or footer part's bytes and
-            // answers the no-op.
-            let result = self.edit_in_place(&[crate::EditUnit::Parts], |document| {
-                document.insert_related_story_content(destination, fragment, false)?;
-                // The staged route's reopen refuses a character XML 1.0
-                // cannot carry: the part written is checked as it reads it.
-                let part = destination.story.part_name();
-                if let Some(xml) = document.package.get_part(part) {
-                    OpcPackage::reject_part_xml_characters(part, xml)?;
-                }
-                Ok(())
-            });
-            #[cfg(debug_assertions)]
-            self.assert_in_place_matches_staged(before, &result, |staged| {
-                staged.insert_content_staged(destination, staged_fragment)
-            });
-            return result;
+            return self
+                .insert_in_header_footer_part(destination, fragment)
+                .map(|_| ());
         }
         self.insert_content_staged(destination, fragment)
+    }
+
+    /// [`Self::insert_content`] at the end of `story`, which returns the
+    /// story item index of the first block inserted. A header or footer part
+    /// answers it from the insert's own scan. The body, whose end is before
+    /// its section properties, is refused.
+    #[doc(hidden)]
+    pub fn append_content(&mut self, story: &StoryId, fragment: ContentFragment) -> Result<usize> {
+        if story.kind == StoryKind::Body {
+            return Err(Error::Other(
+                "append_content adds to a story other than the body: insert_content at \
+                 ContentLocation::end(body) adds to the body"
+                    .to_owned(),
+            ));
+        }
+        let destination = ContentLocation::end(story.clone());
+        if self.inserts_in_header_footer_part(&destination, &fragment)? {
+            return self.insert_in_header_footer_part(&destination, fragment);
+        }
+        let position = self.story_items(story)?.len();
+        self.insert_content(&destination, fragment)?;
+        Ok(position)
+    }
+
+    /// The in-place route of [`Self::insert_content`] in a header or footer
+    /// part. Returns the story items of the story before the insert.
+    fn insert_in_header_footer_part(
+        &mut self,
+        destination: &ContentLocation,
+        fragment: ContentFragment,
+    ) -> Result<usize> {
+        #[cfg(debug_assertions)]
+        let before = self.clone_for_staging();
+        #[cfg(debug_assertions)]
+        let staged_fragment = fragment.clone();
+        // The part journal undoes the header or footer part's bytes and
+        // answers the no-op.
+        let result = self.edit_in_place(&[crate::EditUnit::Parts], |document| {
+            let items = document.insert_related_story_content(destination, fragment, false)?;
+            // The staged route's reopen refuses a character XML 1.0
+            // cannot carry: the part written is checked as it reads it.
+            let part = destination.story.part_name();
+            if let Some(xml) = document.package.get_part(part) {
+                OpcPackage::reject_part_xml_characters(part, xml)?;
+            }
+            Ok(items)
+        });
+        #[cfg(debug_assertions)]
+        self.assert_in_place_matches_staged(before, &result, |staged| {
+            let items = staged.story_items(&destination.story)?.len();
+            staged.insert_content_staged(destination, staged_fragment)?;
+            Ok(items)
+        });
+        result
     }
 
     /// Whether [`Self::insert_content`] edits a header or footer part in
@@ -877,13 +917,14 @@ impl Document {
     /// [`Self::insert_content`] in a note, header or footer part, on the
     /// live document: that part is rewritten, the body is neither serialized
     /// nor reopened. `flush_notes` puts the typed notes not yet in their
-    /// part there first, which a note part needs.
+    /// part there first, which a note part needs. Returns the story items of
+    /// the story before the insert.
     pub(super) fn insert_related_story_content(
         &mut self,
         destination: &ContentLocation,
         fragment: ContentFragment,
         flush_notes: bool,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         // Typed footnotes not yet in the part go there first, as the staged
         // route's flush puts them.
         if flush_notes {
@@ -906,11 +947,13 @@ impl Document {
         for (start, end, replacement) in edits.into_iter().rev() {
             fragment_xml.splice(start..end, replacement);
         }
+        let kept = self.header_footer_reads_kept(&part_name, &source_xml, &fragment_xml);
         let mut updated = source_xml;
         insert_story_fragment(&mut updated, &slot.owner, boundary, fragment_xml)?;
         set_story_source_xml(self, &part_name, updated)?;
+        self.keep_header_footer_reads(&part_name, kept);
         self.invalidate_layout();
-        Ok(())
+        Ok(slot.story_item_count)
     }
 
     /// The staged route of [`Self::insert_content`]: a copy is edited, saved

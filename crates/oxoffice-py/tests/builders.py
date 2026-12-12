@@ -50,7 +50,8 @@ def edit_cost_pptx(path, slides, picture_side=0):
     return path
 
 
-def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=False, boxed_tables=False):
+def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=False, boxed_tables=False,
+                   header_paragraphs=1):
     """`paragraphs` body paragraphs of 6 runs, each run with the run properties Google Docs writes on every run, and
     a 2x2 table after every 10th; with `picture_side`, every 10th paragraph also holds a random-noise PNG of that side
     in pixels (about 3 bytes a pixel), so that the package grows with the body. Two sections: the first one has a
@@ -61,7 +62,8 @@ def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=Fal
     then block content controls tagged box_k, each holding a 2x2 table with "boxed k" in its first cell and followed by
     a paragraph "boxed spot k"), a repeating section
     tagged rows, paragraphs holding the legacy form field bodyfieldk (with `header_fields`, `probes` more paragraphs of
-    the first header hold the fields headerfieldk), 2x2 tables with "alpha k" in their first cell, and a last paragraph. Every paragraph, run and table
+    the first header hold the fields headerfieldk), 2x2 tables with "alpha k" in their first cell, and a last paragraph. The
+    header holds `header_paragraphs` paragraphs before the fields. Every paragraph, run and table
     row of the body carries the identifiers Word writes when it saves (saved_by_word); the header and the comments do
     not."""
     d = docx.Document()
@@ -79,6 +81,8 @@ def edit_cost_docx(path, paragraphs, picture_side=0, probes=3, header_fields=Fal
                 cell.text = f"cell {c} of table {i // 10}"
     d.sections[0].header.is_linked_to_previous = False
     d.sections[0].header.paragraphs[0].text = "header"
+    for i in range(1, header_paragraphs):
+        d.sections[0].header.add_paragraph(f"header paragraph {i}")
     d.add_section()  # the second section follows the first one's header
     d.add_paragraph("the second section")
     for k in range(2 * probes):

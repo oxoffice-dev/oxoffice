@@ -78,6 +78,7 @@ impl Document {
             local_cell_source: self.local_cell_source.clone(),
             parsed: self.parsed.clone(),
             main_body_scans: Arc::clone(&self.main_body_scans),
+            header_footer_roots: Arc::clone(&self.header_footer_roots),
             main_part_blocks: self.main_part_blocks.clone(),
             unsavable_body_edit_cache: self
                 .unsavable_body_edit_cache

@@ -39,6 +39,9 @@ pub(super) struct BlockSlot {
     pub(super) boundary: usize,
     /// Whether the location is an end.
     end: bool,
+    /// The story items of the story, before the edit: the item index of a
+    /// block inserted at the story's end.
+    pub(super) story_item_count: usize,
 }
 
 /// What a container takes, from its control's type.
@@ -231,6 +234,7 @@ pub(super) fn resolve_block_location(
             index,
             boundary,
             end: location.is_end,
+            story_item_count: story_items.len(),
         })
     };
     // The slot of `block` (or the end) in the content of block control
@@ -273,6 +277,7 @@ pub(super) fn resolve_block_location(
             index,
             boundary,
             end: location.is_end,
+            story_item_count: story_items.len(),
         })
     };
     match (location.is_end, path) {

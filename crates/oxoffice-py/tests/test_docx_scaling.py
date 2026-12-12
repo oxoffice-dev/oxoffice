@@ -946,6 +946,35 @@ def test_call_cost_does_not_grow_with_the_document(documents, name):
     assert_time(name, small, large, ratio, floor, SLOW)
 
 
+# The calls that write the first section's header, counted on a header of N and of LARGE * N paragraphs (the body the
+# same): a header edit rewrites its part, about 60 bytes for each paragraph of this header, and may copy it a few times.
+HEADER_CALLS = sorted(name for name in TIMED if name.startswith("HeaderFooter.") or "watermark" in name)
+HEADER_SLOPE = 1024
+# What is left of the header's length, by route: a ceiling (bytes for each header paragraph added, about 1.5 times the
+# largest slope, measured 2026-12-12) and the calls. Real headers hold a few paragraphs.
+HEADER_GROWING_ROUTES = {
+    # The Python owner index reads every story owner of the edited part again (126 to 137 KB for each paragraph), as a
+    # story location carries its part's fingerprint, which the edit changes.
+    "owners of the part read again": (200_000, [
+        "HeaderFooter.add_paragraph", "HeaderFooter.add_table", "HeaderFooter.add_paragraph (tracked)",
+        "HeaderFooter.add_table (tracked)", "SectionHandle.set_text_watermark", "SectionHandle.remove_watermark"]),
+}
+HEADER_GROWING = {name: ceiling for ceiling, names in HEADER_GROWING_ROUTES.values() for name in names}
+
+
+@pytest.fixture(scope="module")
+def header_documents(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("header-scaling")
+    return tuple(edit_cost_docx(folder / f"{count}.docx", N, header_fields=True, boxed_tables=True,
+                                header_paragraphs=count) for count in (N, LARGE * N))
+
+
+@pytest.mark.parametrize("name", HEADER_CALLS)
+def test_header_call_cost_does_not_grow_with_the_header(header_documents, name):
+    (small, large), _ = counted(header_documents, TIMED[name])
+    check_growth(name, slope(small, large, N, LARGE * N), HEADER_SLOPE, HEADER_GROWING.get(name), "header paragraph")
+
+
 # Reads of every story by design: their bytes grow with the document, but no faster. Documents of 10N and 40N
 # paragraphs: at N and 4N, the fixed tail of probes keeps the body from growing much more than twice, which a quadratic
 # cost would pass under LINEAR. Measured (2026-12-11): 3.4 to 3.8 times the bytes at 4 times the paragraphs, 3.8 and 4.0
@@ -1219,6 +1248,7 @@ def test_owner_reads_cost_does_not_grow_with_the_table(table_documents, name):
 
 def test_every_mutating_call_is_counted():
     assert sorted(set(GROWING) - set(TIMED) - set(READS_TIMED)) == []
+    assert sorted(set(HEADER_GROWING) - set(HEADER_CALLS)) == []
     assert sorted(SPLICES - set(TIMED) | SPLICES & set(GROWING)) == []
     assert sorted(set(SLOW) - set(TIMED) - set(READS_TIMED)) == []
     timed = {name.split(" (")[0] for name in TIMED}

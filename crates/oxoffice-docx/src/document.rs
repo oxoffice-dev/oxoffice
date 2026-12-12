@@ -963,6 +963,10 @@ pub struct Document {
     /// this record. A frame change replaces it. It is not a chain of older
     /// documents.
     main_body_scans: Arc<Mutex<MainBodyScans>>,
+    /// What each header or footer part's bytes say about the section that
+    /// shows it, by their length and hash. Keyed by content, so a staged
+    /// clone shares it.
+    header_footer_roots: Arc<Mutex<HeaderFooterRoots>>,
     /// The current main-part serialization record. A staged clone shares this
     /// value. Reopen keeps it only when the reopened part bytes match. It is
     /// not a chain of older documents.
@@ -1379,6 +1383,23 @@ impl StoryItemSpan {
 /// the reopened part serializes that same head and tail. Each subsequent
 /// lookup aligns exact current child bytes before using any carried fact.
 /// It does not copy model field caches or relationship checks.
+/// What header and footer parts' bytes say about the sections that show
+/// them ([`Document::header_footer_root`]), by part name and kind (footer,
+/// header), with the
+/// length and hash of the bytes it was read from.
+#[derive(Debug, Default)]
+#[allow(clippy::type_complexity)]
+struct HeaderFooterRoots(HashMap<String, [Option<((usize, u64), HeaderFooterRoot)>; 2]>);
+
+/// Whether a section can show a header or footer part (its root is the
+/// expected one and a typed read succeeds), and its root story owner: index
+/// and fingerprint, or the reason the scan failed.
+#[derive(Debug, Clone)]
+pub(crate) struct HeaderFooterRoot {
+    usable: bool,
+    root: std::result::Result<Option<(usize, u64)>, String>,
+}
+
 #[derive(Clone, Default)]
 struct MainBodyScans {
     head: Vec<u8>,
@@ -1793,6 +1814,7 @@ impl Document {
             in_place: Box::default(),
             parsed: None,
             main_body_scans: Arc::new(Mutex::new(MainBodyScans::default())),
+            header_footer_roots: Arc::default(),
             main_part_blocks: None,
         }
     }

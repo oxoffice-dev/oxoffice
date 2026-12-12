@@ -313,8 +313,7 @@ impl PyHeaderFooter {
                 Some(story) => story.story().clone(),
                 None => document.create_section_story(index, header_kind, variant)?,
             };
-            let position = document.story_items(&story)?.len();
-            document.insert_content(&oxoffice_docx::ContentLocation::end(story), fragment)?;
+            let position = document.append_content(&story, fragment)?;
             let current = document
                 .section_story(index, header_kind, variant)?
                 .ok_or_else(|| {

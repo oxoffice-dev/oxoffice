@@ -728,36 +728,34 @@ pub(crate) type SectionStories = Vec<(
 )>;
 
 pub(crate) fn section_stories(document: &oxoffice_docx::Document) -> Option<SectionStories> {
-    use oxoffice_docx::{HdrFtrType, HeaderFooterKind};
-    (0..document.section_count())
-        .map(|index| {
-            [HeaderFooterKind::Header, HeaderFooterKind::Footer]
-                .into_iter()
-                .flat_map(|kind| {
-                    [HdrFtrType::Default, HdrFtrType::First, HdrFtrType::Even]
-                        .map(|variant| (kind, variant))
-                })
-                .map(|(kind, variant)| {
-                    let story = document.section_story(index, kind, variant).ok()?;
-                    Some(story.map(|story| {
-                        let id = story.story();
-                        (
-                            id.kind(),
-                            id.part_name().to_owned(),
-                            id.owner_index(),
-                            story.source_section(),
-                        )
-                    }))
-                })
-                .collect::<Option<Vec<_>>>()
-                .map(|stories| {
-                    let properties = document
-                        .section(index)
-                        .map(|section| section.properties().clone());
-                    (properties, stories)
-                })
-        })
-        .collect()
+    // One walk of the sections, each header and footer part read once.
+    let table = document.section_story_table().ok()?;
+    Some(
+        table
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let stories = row
+                    .into_iter()
+                    .map(|story| {
+                        story.map(|story| {
+                            let id = story.story();
+                            (
+                                id.kind(),
+                                id.part_name().to_owned(),
+                                id.owner_index(),
+                                story.source_section(),
+                            )
+                        })
+                    })
+                    .collect();
+                let properties = document
+                    .section(index)
+                    .map(|section| section.properties().clone());
+                (properties, stories)
+            })
+            .collect(),
+    )
 }
 
 /// Which states of an owner a story parts publication renews.

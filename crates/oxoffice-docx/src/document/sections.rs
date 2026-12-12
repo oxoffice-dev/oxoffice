@@ -602,21 +602,167 @@ impl Document {
         part_name: &str,
         kind: HeaderFooterKind,
     ) -> Result<StoryId> {
-        let xml = self
-            .package
-            .get_part(part_name)
+        let read = self
+            .header_footer_root(part_name, kind.is_header())
             .ok_or_else(|| Error::Other(format!("section story part {part_name} is missing")))?;
-        let story_kind = kind.story_kind();
-        let owner = scan_story_owners(xml, story_kind)?
-            .into_iter()
-            .find(|owner| owner.kind == story_kind)
+        let (owner_index, fingerprint) = read
+            .root
+            .map_err(Error::Other)?
             .ok_or_else(|| Error::Other(format!("section story part {part_name} has no root")))?;
         Ok(StoryId {
-            kind: story_kind,
+            kind: kind.story_kind(),
             part_name: part_name.to_owned(),
-            owner_index: owner.owner_index,
-            fingerprint: owner.fingerprint,
+            owner_index,
+            fingerprint,
         })
+    }
+
+    /// What the bytes of header or footer part `part_name` say: whether a
+    /// section can show it and its root story owner, read once for each
+    /// content (a typed read of the part is the usability check, and a
+    /// section story is resolved several times for each edit). `None` when
+    /// the package has no such part.
+    pub(super) fn header_footer_root(
+        &self,
+        part_name: &str,
+        is_header: bool,
+    ) -> Option<HeaderFooterRoot> {
+        let xml = self.package.get_part(part_name)?;
+        let content = (xml.len(), structural_fingerprint(xml).ok()?);
+        if let Some((known, root)) = self.header_footer_roots.lock().ok().and_then(|roots| {
+            roots
+                .0
+                .get(part_name)
+                .and_then(|kinds| kinds[usize::from(is_header)].clone())
+        }) && known == content
+        {
+            return Some(root);
+        }
+        let read = HeaderFooterRoot {
+            usable: header_footer_part_is_usable(xml, is_header),
+            root: header_footer_story_root(xml, is_header),
+        };
+        if let Ok(mut roots) = self.header_footer_roots.lock() {
+            roots.0.entry(part_name.to_owned()).or_default()[usize::from(is_header)] =
+                Some((content, read.clone()));
+        }
+        Some(read)
+    }
+
+    /// What an insert of `fragment` into header or footer part `part_name`
+    /// keeps of its reads, taken from its bytes `old` before the write: the
+    /// kinds it was read usable as, when the fragment reads usable in its
+    /// root too. The part's other content was read already, so the
+    /// write is not read again whole for each block it adds.
+    pub(super) fn header_footer_reads_kept(
+        &self,
+        part_name: &str,
+        old: &[u8],
+        fragment: &[u8],
+    ) -> [bool; 2] {
+        let known = self
+            .header_footer_roots
+            .lock()
+            .ok()
+            .and_then(|roots| roots.0.get(part_name).cloned());
+        let Some(known) = known else {
+            return [false; 2];
+        };
+        let Ok(content) = structural_fingerprint(old).map(|hash| (old.len(), hash)) else {
+            return [false; 2];
+        };
+        let usable = known.map(|read| {
+            read.is_some_and(|(read_content, read)| read_content == content && read.usable)
+        });
+        if usable == [false; 2] || !fragment_is_usable_in_root(old, fragment) {
+            return [false; 2];
+        }
+        usable
+    }
+
+    /// Records the reads [`Self::header_footer_reads_kept`] kept for the
+    /// bytes header or footer part `part_name` now holds: usable, with the
+    /// root story owner scanned again.
+    pub(super) fn keep_header_footer_reads(&self, part_name: &str, kept: [bool; 2]) {
+        if kept == [false; 2] {
+            return;
+        }
+        let Some(xml) = self.package.get_part(part_name) else {
+            return;
+        };
+        let Ok(content) = structural_fingerprint(xml).map(|hash| (xml.len(), hash)) else {
+            return;
+        };
+        let Ok(mut roots) = self.header_footer_roots.lock() else {
+            return;
+        };
+        let slots = roots.0.entry(part_name.to_owned()).or_default();
+        for (index, slot) in slots.iter_mut().enumerate() {
+            let is_header = index == 1;
+            if !kept[index] {
+                *slot = None;
+                continue;
+            }
+            debug_assert!(
+                header_footer_part_is_usable(xml, is_header),
+                "a header or footer part an insert kept usable reads unusable"
+            );
+            let root = header_footer_story_root(xml, is_header);
+            *slot = Some((content, HeaderFooterRoot { usable: true, root }));
+        }
+    }
+
+    /// [`Self::section_story`] of every section, header and footer, each
+    /// variant in the order `Default`, `First`, `Even`: one walk of the
+    /// sections, each part read once.
+    #[doc(hidden)]
+    pub fn section_story_table(&self) -> Result<Vec<[Option<SectionStory>; 6]>> {
+        const VARIANTS: [(HeaderFooterKind, HdrFtrType); 6] = [
+            (HeaderFooterKind::Header, HdrFtrType::Default),
+            (HeaderFooterKind::Header, HdrFtrType::First),
+            (HeaderFooterKind::Header, HdrFtrType::Even),
+            (HeaderFooterKind::Footer, HdrFtrType::Default),
+            (HeaderFooterKind::Footer, HdrFtrType::First),
+            (HeaderFooterKind::Footer, HdrFtrType::Even),
+        ];
+        let mut effective: [Option<(usize, StoryId)>; 6] = Default::default();
+        let mut table = Vec::with_capacity(self.section_count());
+        for (index, section) in self.section_properties_in_order().enumerate() {
+            let mut row: [Option<SectionStory>; 6] = Default::default();
+            for (slot, (kind, hdr_type)) in VARIANTS.into_iter().enumerate() {
+                let references = match kind {
+                    HeaderFooterKind::Header => &section.header_refs,
+                    HeaderFooterKind::Footer => &section.footer_refs,
+                };
+                if let Some(reference) = self.first_usable_header_footer_reference(
+                    references,
+                    hdr_type,
+                    kind.is_header(),
+                ) {
+                    let part_name = self
+                        .header_footer_part_name(&reference.rel_id, kind.is_header())
+                        .ok_or_else(|| {
+                            Error::Other(format!(
+                                "section story relationship {} is not a valid internal {:?}",
+                                reference.rel_id, kind
+                            ))
+                        })?;
+                    effective[slot] = Some((
+                        index,
+                        self.story_id_for_header_footer_part(&part_name, kind)?,
+                    ));
+                }
+                row[slot] = effective[slot]
+                    .clone()
+                    .map(|(source_section, story)| SectionStory {
+                        story,
+                        source_section,
+                        inherited: source_section != index,
+                    });
+            }
+            table.push(row);
+        }
+        Ok(table)
     }
 
     fn validate_section_story_target(&self, story: &StoryId, kind: HeaderFooterKind) -> Result<()> {
@@ -1712,6 +1858,56 @@ impl Document {
     }
 }
 
+/// Whether a section can show header or footer part `xml`: its root is the
+/// kind's, and the typed reader reads it.
+fn header_footer_part_is_usable(xml: &[u8], is_header: bool) -> bool {
+    header_footer_story_has_expected_root(xml, is_header) && CT_HdrFtr::from_xml(xml).is_ok()
+}
+
+/// The root story owner of header or footer part `xml`: its index and
+/// fingerprint, `None` when it has none, or why it could not be scanned.
+fn header_footer_story_root(
+    xml: &[u8],
+    is_header: bool,
+) -> std::result::Result<Option<(usize, u64)>, String> {
+    let story_kind = if is_header {
+        StoryKind::Header
+    } else {
+        StoryKind::Footer
+    };
+    scan_story_owners(xml, story_kind)
+        .map(|owners| {
+            owners
+                .into_iter()
+                .find(|owner| owner.kind == story_kind)
+                .map(|owner| (owner.owner_index, owner.fingerprint))
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// Whether the typed reader reads `fragment` as the content of the root
+/// element of part `xml`, alone: the reader reads each child of the root on
+/// its own, so a usable part stays usable with it.
+fn fragment_is_usable_in_root(xml: &[u8], fragment: &[u8]) -> bool {
+    let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let name = loop {
+        match reader.read_event_into(&mut buffer) {
+            Ok(Event::Start(element)) => break element.name().as_ref().to_vec(),
+            Ok(Event::Empty(_) | Event::Eof) | Err(_) => return false,
+            Ok(_) => buffer.clear(),
+        }
+    };
+    let content_start = reader.buffer_position() as usize;
+    let mut part = Vec::with_capacity(content_start + fragment.len() + name.len() + 3);
+    part.extend_from_slice(&xml[..content_start]);
+    part.extend_from_slice(fragment);
+    part.extend_from_slice(b"</");
+    part.extend_from_slice(&name);
+    part.push(b'>');
+    CT_HdrFtr::from_xml(&part).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::headers_footers::tests::{state, with_header_picture};
@@ -1772,6 +1968,36 @@ mod tests {
         }));
         assert!(unwound.is_err());
         assert_eq!(state(&document), before);
+    }
+
+    #[test]
+    fn the_section_story_table_tells_each_section_story() {
+        let mut document = Document::new();
+        document.add_paragraph("first section");
+        document.insert_section(1).unwrap();
+        document.add_paragraph("second section");
+        document.insert_section(2).unwrap();
+        document.add_paragraph("third section");
+        for (index, kind, variant) in [
+            (0, HeaderFooterKind::Header, HdrFtrType::Default),
+            (0, HeaderFooterKind::Header, HdrFtrType::First),
+            (1, HeaderFooterKind::Footer, HdrFtrType::Even),
+            (2, HeaderFooterKind::Header, HdrFtrType::Default),
+        ] {
+            document.create_section_story(index, kind, variant).unwrap();
+        }
+        let table = document.section_story_table().unwrap();
+        assert_eq!(table.len(), document.section_count());
+        for (index, row) in table.into_iter().enumerate() {
+            let one_by_one = [HeaderFooterKind::Header, HeaderFooterKind::Footer]
+                .into_iter()
+                .flat_map(|kind| {
+                    [HdrFtrType::Default, HdrFtrType::First, HdrFtrType::Even]
+                        .map(|variant| document.section_story(index, kind, variant).unwrap())
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(row.to_vec(), one_by_one, "section {index}");
+        }
     }
 
     /// The main part's header relationships.
