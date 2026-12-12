@@ -1460,7 +1460,9 @@ impl DocumentIdentifiers {
 
     /// Give back a bookmark id [`Self::reserve_bookmark_id`] just reserved,
     /// for an edit that refuses after it: the registry is as before, without
-    /// a copy of it taken in advance.
+    /// a copy of it taken in advance. An open journal keeps its
+    /// `Reservation::BookmarkId` entry: its undo removes the id and lowers
+    /// the floor again, which changes nothing once the id is given back.
     pub(crate) fn release_bookmark_id(&mut self, id: i32) {
         self.bookmark_ids.remove(&id);
         self.floors.release(id);
