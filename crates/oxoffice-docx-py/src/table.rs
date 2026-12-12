@@ -966,6 +966,20 @@ impl PyTable {
     #[setter]
     fn set_style(&self, py: Python<'_>, value: &str) -> PyResult<()> {
         let index = self.validate(py)?;
+        if !self
+            .document
+            .borrow(py)
+            .inner
+            .builtin_table_style_is_missing(value)
+        {
+            // No style to add: the style is resolved on the live document
+            // and only the table changes, on its own route.
+            let style_id = checked_table_style(py, &mut self.document.borrow_mut(py).inner, value)?;
+            return self.edit(py, |table| {
+                table.set_style(&style_id);
+                Ok(())
+            });
+        }
         let related = self.current_related(py)?;
         let mut document = self.document.borrow_mut(py);
         // Under tracked changes, the table's property change on its tracked

@@ -14,6 +14,7 @@ use zip::write::SimpleFileOptions;
 use crate::content_types::ContentTypes;
 use crate::error::{OpcError, Result};
 use crate::relationship::{Relationship, Relationships, rel_types};
+use crate::shared::Shared;
 
 const EOCD_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
 const ZIP64_EOCD_LOCATOR_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
@@ -37,7 +38,7 @@ pub struct PackagePart {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContentTypesSource {
     xml: Vec<u8>,
-    content_types: ContentTypes,
+    content_types: Shared<ContentTypes>,
 }
 
 struct SerializedPackage<'a> {
@@ -67,17 +68,17 @@ impl PackageReadLimits {
 #[derive(Debug, Clone)]
 pub struct OpcPackage {
     /// Content types from `[Content_Types].xml`
-    pub content_types: ContentTypes,
+    pub content_types: Shared<ContentTypes>,
     /// Package-level relationships from `_rels/.rels`
     pub package_rels: Relationships,
     /// Part-level relationships keyed by the part they belong to.
     /// Key is the part name (e.g. "/word/document.xml"),
     /// value is the parsed relationships.
-    pub part_rels: HashMap<String, Relationships>,
+    pub part_rels: Shared<HashMap<String, Relationships>>,
     /// All parts keyed by their URI (e.g. "/word/document.xml"). The bytes
     /// are shared, so cloning a package copies pointers, not part content.
-    pub parts: HashMap<String, Arc<Vec<u8>>>,
-    content_types_source: Option<ContentTypesSource>,
+    pub parts: Shared<HashMap<String, Arc<Vec<u8>>>>,
+    content_types_source: Option<Arc<ContentTypesSource>>,
     /// Set only by a byte read or a reread of such a package. A hand-built
     /// package is not a baseline, and reread then uses the ZIP.
     trusted_baseline: bool,
@@ -657,15 +658,16 @@ impl OpcPackage {
             parts.insert(normalized, Arc::new(data.to_vec()));
         }
 
+        let content_types = Shared::new(content_types);
         Ok(OpcPackage {
+            content_types_source: Some(Arc::new(ContentTypesSource {
+                xml: ct_xml.clone(),
+                content_types: content_types.clone(),
+            })),
             content_types,
             package_rels,
-            part_rels,
-            parts,
-            content_types_source: Some(ContentTypesSource {
-                xml: ct_xml.clone(),
-                content_types: ContentTypes::from_xml(ct_xml)?,
-            }),
+            part_rels: Shared::new(part_rels),
+            parts: Shared::new(parts),
             trusted_baseline: true,
             part_journal: PartJournalSlot::default(),
         })
@@ -826,11 +828,11 @@ impl OpcPackage {
             .as_ref()
             .is_some_and(|source| source.content_types == self.content_types)
         {
-            self.content_types = ContentTypes::from_xml(&content_types)?;
-            self.content_types_source = Some(ContentTypesSource {
-                content_types: ContentTypes::from_xml(&content_types)?,
+            self.content_types = Shared::new(ContentTypes::from_xml(&content_types)?);
+            self.content_types_source = Some(Arc::new(ContentTypesSource {
+                content_types: self.content_types.clone(),
                 xml: content_types,
-            });
+            }));
         }
         if !self.package_rels.is_as_read() {
             self.package_rels = Relationships::from_xml(&package_relationships)?;
@@ -1093,10 +1095,10 @@ impl OpcPackage {
     /// Create an empty package with the universal OPC content types.
     pub fn new() -> Self {
         OpcPackage {
-            content_types: ContentTypes::minimal(),
+            content_types: Shared::new(ContentTypes::minimal()),
             package_rels: Relationships::new(),
-            part_rels: HashMap::new(),
-            parts: HashMap::new(),
+            part_rels: Shared::default(),
+            parts: Shared::default(),
             content_types_source: None,
             trusted_baseline: false,
             part_journal: PartJournalSlot::default(),

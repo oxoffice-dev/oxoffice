@@ -924,36 +924,28 @@ def documents(tmp_path_factory):
 # Calls whose bytes grow with the body, measured on a build without debug assertions: over SLOPE, none over LINEAR. A
 # call enters it with an issue, and leaves it when a fix makes it flat, which the strict xfail reports as an XPASS. The
 # calls of one route have the same slope to the byte, so they are grouped by it (bytes for each paragraph added, from
-# 25 to 100 paragraphs, 2026-12-11); the same calls are over the bound at 400 paragraphs.
+# 25 to 100 paragraphs, 2026-12-12); the same calls are over the bound at 400 paragraphs.
 # Each route has a ceiling (bytes for each paragraph added, about 1.5 times its largest slope), so that a growing call
 # does not get worse unseen.
 GROWING_ROUTES = {
-    # Notes, comments, bookmarks and links: a few hundred bytes a paragraph, 306 removing a note or a comment, 347 to
-    # 616 adding a bookmark, a link, a note, a comment or a reply (cause not traced: the library is left as it is).
-    "a few hundred bytes a paragraph": (1000, {
-        "Document.remove_comment", "Document.remove_endnote", "Document.remove_footnote", "FootnoteEndnote.delete",
+    # A bookmark name checked against every bookmark: 347 to 423 bytes a paragraph adding a bookmark or a link to one
+    # (Document.bookmarks lists them all, with their text, to compare one name).
+    "checks the name against every bookmark": (1000, {
         "Document.add_bookmark", "Paragraph.add_internal_hyperlink", "Document.add_heading_hyperlink",
-        "FootnoteEndnote.add_paragraph", "Document.fill_form (legacy header field)",
-        "Document.reset_form (legacy header field)", "Document.add_comment", "Document.add_endnote",
-        "Document.reply_to", "Document.add_footnote", "FootnoteEndnote.add_table",
     }),
-    # Adds to a header, a footer or a note (2.1 to 5.1 KB a paragraph under a tracked session or in a header or footer,
-    # and the text watermark, which is a header's content).
-    "header, footer and tracked note adds": (8000, {
-        "FootnoteEndnote.add_table (tracked)", "HeaderFooter.add_paragraph", "HeaderFooter.add_table",
-        "SectionHandle.set_text_watermark", "FootnoteEndnote.add_paragraph (tracked)",
+    # Adds to a header or a footer (0.8 to 4.6 KB a paragraph, tracked or not, and the text watermark, which is a
+    # header's content): the publication of the story part reads it again from the package and gives every owner of
+    # the document a new slot (traced 2026-12-12, not fixed).
+    "header and footer adds": (7000, {
+        "HeaderFooter.add_paragraph", "HeaderFooter.add_table", "SectionHandle.set_text_watermark",
         "HeaderFooter.add_paragraph (tracked)", "HeaderFooter.add_table (tracked)",
-    }),
-    # A fragment or a document brought in: 4.2 KB a paragraph.
-    "brings in a fragment": (6500, {"Document.import_fragment", "Document.insert_document"}),
-    # The style setters copy the document: 24.5 KB a paragraph, about the document's size, whatever
-    # the style edited (the default font and paragraph format are edited as the default style).
-    "copies the document": (37000, {
-        "Table.style", "Document.add_style", "Document.default_font_name", "Document.default_font_size",
-        "Document.set_default_paragraph_format", "Document.set_default_style", "Document.set_style",
     }),
 }
 GROWING = {name: ceiling for ceiling, names in GROWING_ROUTES.values() for name in names}
+# Calls of GROWING whose bytes step up once between N and 4N paragraphs and stay the same after: 5.97, 6.03, 6.03 and
+# 6.03 MB at 25, 100, 200 and 400 paragraphs (2026-12-12). Over SLOPE at 4N, under it at 16N, the size the timed mode
+# counts at, which holds them to SLOPE.
+STEPS = {"HeaderFooter.add_paragraph"}
 
 
 @pytest.mark.parametrize("name", list(TIMED | READS_TIMED))
@@ -966,7 +958,7 @@ def test_call_cost_does_not_grow_with_the_document(documents, name):
         pytest.fail(f"{name}: grows faster than the body: {large.bytes} bytes at {LARGE * N} paragraphs, "
                     f"{small.bytes} at {N}")
     check_growth(name, slope(small, large, N, LARGE * N), SPLICE_SLOPE if name in SPLICES else SLOPE,
-                 GROWING.get(name), "paragraph")
+                 None if TIMED_MODE and name in STEPS else GROWING.get(name), "paragraph")
     ratio, floor = (SPLICE_RATIO, SPLICE_FLOOR_MS) if name in SPLICES else (RATIO, FLOOR_MS)
     assert_time(name, small, large, ratio, floor, SLOW)
 
@@ -1244,6 +1236,7 @@ def test_owner_reads_cost_does_not_grow_with_the_table(table_documents, name):
 
 def test_every_mutating_call_is_counted():
     assert sorted(set(GROWING) - set(TIMED) - set(READS_TIMED)) == []
+    assert sorted(STEPS - set(GROWING)) == []
     assert sorted(SPLICES - set(TIMED) | SPLICES & set(GROWING)) == []
     assert sorted(set(SLOW) - set(TIMED) - set(READS_TIMED)) == []
     timed = {name.split(" (")[0] for name in TIMED}

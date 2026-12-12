@@ -128,6 +128,7 @@ impl Presentation {
             match parsed.and_then(|parsed| parsed.presentation(&package, &presentation_part)) {
                 Some(presentation) => presentation.clone(),
                 None => CT_Presentation::from_xml(required_part(&package, &presentation_part)?)
+                    .map(oxoffice_opc::Shared::new)
                     .map_err(|error| Error::MalformedPart {
                         part_name: presentation_part.clone(),
                         message: error.to_string(),

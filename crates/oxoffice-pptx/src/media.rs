@@ -484,7 +484,7 @@ impl MediaStore {
             });
         }
         Self {
-            by_id,
+            by_id: by_id.into(),
             namer,
             media_namer,
         }

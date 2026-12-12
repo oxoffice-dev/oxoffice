@@ -448,11 +448,11 @@ fn parts_to_package(parts: Vec<FlatPart>) -> Result<OpcPackage> {
         ));
     }
     let mut package = OpcPackage::new();
-    package.content_types = content_types;
+    package.content_types = content_types.into();
     package.package_rels =
         package_rels.ok_or_else(|| invalid("package relationships are missing"))?;
-    package.part_rels = part_rels;
-    package.parts = package_parts;
+    package.part_rels = part_rels.into();
+    package.parts = package_parts.into();
     package
         .write_to(Cursor::new(Vec::new()))
         .map_err(|error| invalid(format!("invalid Flat OPC package graph: {error}")))?;

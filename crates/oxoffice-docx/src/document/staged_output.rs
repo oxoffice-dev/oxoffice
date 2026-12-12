@@ -172,7 +172,11 @@ impl Document {
         }
         for ((_, style), found) in missing.into_iter().zip(found) {
             if found.get() {
-                self.add_style(style)?;
+                // Through a staged copy: the undo check of an in-place edit
+                // saves the document, which would come back here.
+                let mut candidate = self.clone_for_staging();
+                candidate.add_style_here(style)?;
+                self.commit_staged_mutation(candidate);
             }
         }
         Ok(())

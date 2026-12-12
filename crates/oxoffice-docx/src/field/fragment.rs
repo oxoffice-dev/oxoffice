@@ -2765,7 +2765,8 @@ fn freshen_fragment_marker_ids(document: &Document, xml: &[u8]) -> Result<Vec<u8
     Ok(updated)
 }
 
-fn fragment_marker_id_edits(document: &Document, xml: &[u8]) -> Result<Vec<FieldSourceEdit>> {
+/// Every Word `w:id` value the parts of `document` hold.
+fn occupied_word_ids(document: &Document) -> HashSet<i32> {
     let mut occupied = HashSet::new();
     // All Word IDs form a conservative occupied set. This also avoids aliases
     // between the separately scoped annotation families.
@@ -2791,6 +2792,13 @@ fn fragment_marker_id_edits(document: &Document, xml: &[u8]) -> Result<Vec<Field
             buffer.clear();
         }
     }
+    occupied
+}
+
+fn fragment_marker_id_edits(document: &Document, xml: &[u8]) -> Result<Vec<FieldSourceEdit>> {
+    // Read from every part only when the fragment holds a marker to renumber:
+    // a fragment without one costs its own bytes.
+    let mut occupied = None;
     let mut reader = NsReader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut maps = BTreeMap::<String, BTreeMap<String, String>>::new();
@@ -2825,6 +2833,7 @@ fn fragment_marker_id_edits(document: &Document, xml: &[u8]) -> Result<Vec<Field
                     }
                     let map = maps.entry(family.to_owned()).or_default();
                     if let std::collections::btree_map::Entry::Vacant(entry) = map.entry(old) {
+                        let occupied = occupied.get_or_insert_with(|| occupied_word_ids(document));
                         while occupied.contains(&next) {
                             next = next.checked_add(1).ok_or_else(|| {
                                 Error::Other(

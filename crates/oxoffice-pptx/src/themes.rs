@@ -480,7 +480,8 @@ impl Presentation {
         let presentation_source = required_part(&self.package, &self.presentation_part)?;
         let changed = append_imported_master_id(presentation_source, id, &relationship_id)?;
         self.presentation = CT_Presentation::from_xml(&changed)
-            .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?;
+            .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?
+            .into();
         self.package.set_part(&self.presentation_part, changed);
         let master = CT_SlideMaster::from_xml(required_part(&self.package, &new_master)?)
             .map_err(|error| footer_malformed(&new_master, error.to_string()))?;
