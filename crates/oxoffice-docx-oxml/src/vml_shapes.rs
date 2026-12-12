@@ -15,8 +15,9 @@ use quick_xml::events::{BytesStart, Event};
 use crate::drawing::{CT_Drawing, SourceRect};
 use crate::numbering::namespace_bindings;
 use crate::vml_picture::{
-    RELATIONSHIPS_NS, Shape, VML_NS, WORD_OFFICE_NS, crop_attributes, crop_rectangle, namespace_is,
-    namespaced_attribute, picture_drawing, style_length, style_value, unqualified_attribute,
+    NO_SIZE_REASON, RELATIONSHIPS_NS, Shape, VML_NS, WORD_OFFICE_NS, crop_attributes,
+    crop_rectangle, left_out_drawing, namespace_is, namespaced_attribute, picture_drawing,
+    style_length, style_value, unqualified_attribute,
 };
 
 /// The most shapes one `w:pict` is drawn with.
@@ -27,7 +28,7 @@ const DEFAULT_COORDINATE_SIZE: f64 = 1000.0;
 const DEFAULT_STROKE_WEIGHT: f64 = 0.75;
 
 /// The shapes of one drawing, in paint order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct VmlShapes {
     pub items: Vec<VmlItem>,
     /// The subject and the reason of a picture the render cannot place, when
@@ -215,6 +216,8 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
     // The outermost shape: its style frames the drawing.
     let mut frame: Option<(String, Option<String>)> = None;
     let mut top_done = false;
+    // The first shape this could not size, and so does not draw.
+    let mut left_out: Option<(String, &str)> = None;
     loop {
         let (namespace, event) = reader.read_resolved_event_into(&mut buffer).ok()?;
         match event {
@@ -273,8 +276,16 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
                         pending.to = raw_point(b"to");
                     }
                     let rect = if top {
-                        let width = style_length(&pending.style, "width")?;
-                        let height = style_length(&pending.style, "height")?;
+                        let size = style_length(&pending.style, "width")
+                            .zip(style_length(&pending.style, "height"));
+                        let Some((width, height)) = size else {
+                            // No frame, so nothing to draw: say so, unless
+                            // the shape is hidden.
+                            if is_hidden(&pending.style) {
+                                return None;
+                            }
+                            return Some(left_out_drawing(shape_subject(kind), NO_SIZE_REASON));
+                        };
                         frame = Some((pending.style.clone(), None));
                         top_done = true;
                         Some([0.0, 0.0, width, height])
@@ -288,6 +299,9 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
                             }
                         })
                     };
+                    if rect.is_none() && !is_hidden(&pending.style) {
+                        left_out.get_or_insert((shape_subject(kind), NO_SIZE_REASON));
+                    }
                     pending.rect = rect;
                     pending.items_start = items.len();
                     if pending.kind == Kind::Group {
@@ -349,7 +363,7 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
         buffer.clear();
     }
     if items.is_empty() {
-        return None;
+        return left_out.map(|(subject, reason)| left_out_drawing(subject, reason));
     }
     let (style, wrap) = frame?;
     let mut drawing = picture_drawing(Shape {
@@ -360,7 +374,7 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
     })?;
     let shapes = Box::new(VmlShapes {
         items,
-        left_out: None,
+        left_out: left_out.map(|(subject, reason)| (subject, reason.to_owned())),
     });
     match (&mut drawing.inline, &mut drawing.anchor) {
         (Some(inline), _) => inline.vml = Some(shapes),
@@ -368,6 +382,19 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
         _ => return None,
     }
     Some(drawing)
+}
+
+/// What a note calls a shape of this kind.
+fn shape_subject(kind: Kind) -> String {
+    match kind {
+        Kind::Group => "VML group",
+        Kind::Rect => "VML rectangle",
+        Kind::RoundRect => "VML rounded rectangle",
+        Kind::Oval => "VML oval",
+        Kind::Line => "VML line",
+        Kind::Picture => "VML picture",
+    }
+    .to_owned()
 }
 
 fn pending_from(
@@ -571,7 +598,7 @@ fn finish(pending: Pending) -> Option<VmlItem> {
 }
 
 /// `rotation` (degrees, or `fd` for 65536ths of one) and `flip` of a style.
-fn turn_of(style: &str) -> (f64, bool, bool) {
+pub(crate) fn turn_of(style: &str) -> (f64, bool, bool) {
     let degrees = style_value(style, "rotation")
         .and_then(|value| {
             if let Some(fixed) = value.strip_suffix("fd") {

@@ -31,7 +31,7 @@ pub(crate) const RELATIONSHIPS_NS: &str =
 const DEFAULT_SIDE_DISTANCE: Emu = Emu(114_300);
 
 /// What one `v:shape` says about its picture.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Shape {
     pub(crate) style: String,
     pub(crate) description: Option<String>,
@@ -59,6 +59,8 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
     // Depth inside an element whose children this does not read.
     let mut skipped = 0_usize;
     let mut shape: Option<Shape> = None;
+    // The pictures read so far, in order.
+    let mut pictures: Vec<Shape> = Vec::new();
     // Elements open, and the depth of the shape being read.
     let (mut depth, mut shape_depth) = (0_usize, 0_usize);
     loop {
@@ -117,17 +119,237 @@ pub(crate) fn parse_vml_picture(raw: &[u8], inherited_prefixes: &[String]) -> Op
                     if shape.is_some() && depth == shape_depth {
                         // The end of a shape: the picture, or on to the next.
                         let done = shape.take()?;
-                        if done.relationship_id.is_some() || done.relid.is_some() {
-                            return picture_or_note(done);
+                        if (done.relationship_id.is_some() || done.relid.is_some())
+                            && pictures.len() < MAX_PICTURES
+                        {
+                            pictures.push(done);
                         }
                     }
                 }
             }
-            Event::Eof => return None,
+            Event::Eof => {
+                return match pictures.len() {
+                    0 => None,
+                    1 => picture_or_note(pictures.pop()?),
+                    _ => several_pictures(pictures),
+                };
+            }
             _ => {}
         }
         buffer.clear();
     }
+}
+
+/// The most pictures one `w:pict` is drawn with.
+const MAX_PICTURES: usize = 256;
+
+/// The box a floating picture takes, in points from its frame, when its style
+/// places and sizes it.
+fn floating_box(style: &str) -> Option<[f64; 4]> {
+    if !style_value(style, "position").is_some_and(|value| value.eq_ignore_ascii_case("absolute")) {
+        return None;
+    }
+    let width = style_length(style, "width").filter(|width| *width > 0.0)?;
+    let height = style_length(style, "height").filter(|height| *height > 0.0)?;
+    let at = |margin: &str, edge: &str| {
+        style_length(style, margin).unwrap_or(0.0) + style_length(style, edge).unwrap_or(0.0)
+    };
+    Some([
+        at("margin-left", "left"),
+        at("margin-top", "top"),
+        width,
+        height,
+    ])
+}
+
+/// `style` with these declarations in place of its own of the same names.
+fn restyled(style: &str, declarations: &[(&str, String)]) -> String {
+    let mut kept: Vec<String> = style
+        .split(';')
+        .filter(|declaration| {
+            declaration.split_once(':').is_some_and(|(name, _)| {
+                !declarations
+                    .iter()
+                    .any(|(replaced, _)| name.trim().eq_ignore_ascii_case(replaced))
+            })
+        })
+        .map(|declaration| declaration.trim().to_owned())
+        .collect();
+    kept.extend(
+        declarations
+            .iter()
+            .map(|(name, value)| format!("{name}:{value}")),
+    );
+    kept.join(";")
+}
+
+/// The drawing of a `w:pict` that holds several pictures: the floating ones
+/// that are placed against the same frame as the first, in one drawing the
+/// size of their union, and a note for each other.
+fn several_pictures(pictures: Vec<Shape>) -> Option<CT_Drawing> {
+    let frame = |shape: &Shape| {
+        let style = shape.style.as_str();
+        [
+            "mso-position-horizontal-relative",
+            "mso-position-vertical-relative",
+            "mso-position-horizontal",
+            "mso-position-vertical",
+        ]
+        .map(|name| style_value(style, name))
+    };
+    let mut drawn: Vec<(Shape, [f64; 4])> = Vec::new();
+    let mut left_out: Option<(String, &'static str)> = None;
+    let leave_out =
+        |left_out: &mut Option<(String, &'static str)>, shape: &Shape, reason: &'static str| {
+            let subject = match shape.relationship_id.as_deref() {
+                Some(id) => format!("VML picture ({id})"),
+                None => "VML picture".to_owned(),
+            };
+            left_out.get_or_insert((subject, reason));
+        };
+    let mut pictures = pictures.into_iter().filter(|shape| {
+        !(style_value(&shape.style, "visibility").is_some_and(|value| value == "hidden")
+            || style_value(&shape.style, "display").is_some_and(|value| value == "none"))
+    });
+    for shape in pictures.by_ref() {
+        if shape.relationship_id.is_none() {
+            leave_out(
+                &mut left_out,
+                &shape,
+                "names its image by o:relid, which the render does not read",
+            );
+        } else if let Some(rect) = floating_box(&shape.style) {
+            if drawn
+                .first()
+                .is_none_or(|(first, _)| frame(first) == frame(&shape) && first.wrap == shape.wrap)
+            {
+                drawn.push((shape, rect));
+            } else {
+                leave_out(
+                    &mut left_out,
+                    &shape,
+                    "it shares its w:pict with a picture placed against another frame",
+                );
+            }
+        } else if drawn.is_empty() {
+            // A first picture in line with the text, or one the style does
+            // not size, is the drawing; the others, which this cannot set
+            // beside it, are left out.
+            let mut drawing = picture_or_note(shape.clone())?;
+            let size =
+                style_length(&shape.style, "width").zip(style_length(&shape.style, "height"));
+            let note = (
+                "VML picture".to_owned(),
+                "it shares its w:pict with a picture in line with the text".to_owned(),
+            );
+            match (&mut drawing.inline, size, shape.relationship_id) {
+                // The picture becomes the one item of a drawing that can
+                // carry the note.
+                (Some(inline), Some((width, height)), Some(relationship_id))
+                    if inline.vml.is_none() =>
+                {
+                    let (degrees, flip_horizontal, flip_vertical) =
+                        crate::vml_shapes::turn_of(&shape.style);
+                    inline.vml = Some(Box::new(crate::vml_shapes::VmlShapes {
+                        items: vec![crate::vml_shapes::VmlItem {
+                            geometry: crate::vml_shapes::VmlGeometry::Picture {
+                                relationship_id,
+                                crop: crop_rectangle(&shape.crop),
+                            },
+                            rect: [0.0, 0.0, width, height],
+                            degrees,
+                            flip_horizontal,
+                            flip_vertical,
+                            turns: Vec::new(),
+                            fill: None,
+                            stroke: None,
+                        }],
+                        left_out: Some(note),
+                    }));
+                }
+                (Some(inline), ..) => {
+                    if let Some(vml) = inline.vml.as_mut() {
+                        vml.left_out.get_or_insert(note);
+                    }
+                }
+                _ => {}
+            }
+            return Some(drawing);
+        } else {
+            leave_out(
+                &mut left_out,
+                &shape,
+                "its style does not place and size it",
+            );
+        }
+    }
+    let Some((first, _)) = drawn.first() else {
+        return left_out.map(|(subject, reason)| left_out_drawing(subject, reason));
+    };
+    let left = drawn
+        .iter()
+        .map(|(_, rect)| rect[0])
+        .fold(f64::MAX, f64::min);
+    let top = drawn
+        .iter()
+        .map(|(_, rect)| rect[1])
+        .fold(f64::MAX, f64::min);
+    let right = drawn
+        .iter()
+        .map(|(_, rect)| rect[0] + rect[2])
+        .fold(f64::MIN, f64::max);
+    let bottom = drawn
+        .iter()
+        .map(|(_, rect)| rect[1] + rect[3])
+        .fold(f64::MIN, f64::max);
+    let style = restyled(
+        &first.style,
+        &[
+            ("margin-left", format!("{left}pt")),
+            ("margin-top", format!("{top}pt")),
+            ("left", "0pt".to_owned()),
+            ("top", "0pt".to_owned()),
+            ("width", format!("{}pt", right - left)),
+            ("height", format!("{}pt", bottom - top)),
+        ],
+    );
+    let wrap = first.wrap.clone();
+    let items = drawn
+        .into_iter()
+        .filter_map(|(shape, rect)| {
+            let (degrees, flip_horizontal, flip_vertical) =
+                crate::vml_shapes::turn_of(&shape.style);
+            Some(crate::vml_shapes::VmlItem {
+                geometry: crate::vml_shapes::VmlGeometry::Picture {
+                    relationship_id: shape.relationship_id?,
+                    crop: crop_rectangle(&shape.crop),
+                },
+                rect: [rect[0] - left, rect[1] - top, rect[2], rect[3]],
+                degrees,
+                flip_horizontal,
+                flip_vertical,
+                turns: Vec::new(),
+                fill: None,
+                stroke: None,
+            })
+        })
+        .collect();
+    let mut drawing = picture_drawing(Shape {
+        style,
+        relationship_id: Some(String::new()),
+        wrap,
+        ..Shape::default()
+    })?;
+    let shapes = Box::new(crate::vml_shapes::VmlShapes {
+        items,
+        left_out: left_out.map(|(subject, reason)| (subject, reason.to_owned())),
+    });
+    match (&mut drawing.inline, &mut drawing.anchor) {
+        (Some(inline), _) => inline.vml = Some(shapes),
+        (_, Some(anchor)) => anchor.vml = Some(shapes),
+        _ => return None,
+    }
+    Some(drawing)
 }
 
 /// The drawing of a picture shape, or, when the shape holds a picture the
@@ -148,7 +370,7 @@ fn picture_or_note(shape: Shape) -> Option<CT_Drawing> {
                 style_length(&shape.style, name).is_none_or(|length| length <= 0.0)
             }) =>
         {
-            "its style gives no width and height in pt, in, cm, mm, pc or px"
+            NO_SIZE_REASON
         }
         Some(_) => return picture_drawing(shape),
     };
@@ -156,16 +378,27 @@ fn picture_or_note(shape: Shape) -> Option<CT_Drawing> {
         Some(id) => format!("VML picture ({id})"),
         None => "VML picture".to_owned(),
     };
+    Some(left_out_drawing(subject, reason))
+}
+
+/// A drawing of nothing that says what it leaves out and why, for the
+/// layout's left-out notes.
+pub(crate) fn left_out_drawing(subject: String, reason: &str) -> CT_Drawing {
     let mut inline = CT_Inline::new("", 0, 0);
     inline.vml = Some(Box::new(crate::vml_shapes::VmlShapes {
         items: Vec::new(),
         left_out: Some((subject, reason.to_owned())),
     }));
-    Some(CT_Drawing {
+    CT_Drawing {
         inline: Some(Box::new(inline)),
         anchor: None,
-    })
+    }
 }
+
+/// Why a style's size cannot be read: it gives none, or in a unit this does
+/// not convert (`em` and `%` depend on the text and the frame around).
+pub(crate) const NO_SIZE_REASON: &str =
+    "its style gives no width and height in pt, in, cm, mm, pc or px";
 
 /// The drawing a shape stands for: its extent and, for an absolutely
 /// positioned shape, its anchor, all from the CSS style string.
