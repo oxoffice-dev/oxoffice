@@ -114,7 +114,7 @@ fn rewrite_tag(tag: &[u8], wanted: fn(&[u8], &[u8]) -> bool) -> Option<Vec<u8>> 
 /// stay as they are.
 fn rewrite_names(xml: &[u8], wanted: fn(&[u8], &[u8]) -> bool) -> Option<Vec<u8>> {
     let marker = STRICT_PREFIX.as_bytes();
-    if !xml.windows(marker.len()).any(|window| window == marker) {
+    if !oxoffice_core::bytes::contains(xml, marker) {
         return None;
     }
     let mut reader = quick_xml::Reader::from_reader(xml);

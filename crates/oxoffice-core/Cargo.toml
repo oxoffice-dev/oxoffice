@@ -12,5 +12,6 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+memchr = { workspace = true }
 quick-xml = { workspace = true }
 thiserror = { workspace = true }

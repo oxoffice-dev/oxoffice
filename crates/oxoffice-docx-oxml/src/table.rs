@@ -90,7 +90,10 @@ impl TableScalar {
     }
 }
 
-pub(crate) const MAX_RECOGNIZED_TABLE_NESTING: usize = 32;
+/// How many tables may hold one another: the read, the comparison and the write recurse once per level, and a level
+/// holds about 16 KiB of stack in a release build, so 20 levels need 590 KiB of the 1 MiB that a Windows host gives a
+/// thread (`scripts/wheel_smoke.py`), where 32 needed 750 KiB. The deepest real file of the corpus nests 2.
+pub(crate) const MAX_RECOGNIZED_TABLE_NESTING: usize = 20;
 /// Known sequence boundaries for the concrete table, row and cell owners.
 /// Unknown preserved children do not change a modeled boundary.
 pub(crate) fn checked_owner_child_slot(parent: &[u8], child: &[u8]) -> Result<Option<(u8, bool)>> {

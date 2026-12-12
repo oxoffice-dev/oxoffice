@@ -96,7 +96,7 @@ pub(super) fn ref_note_reference_counts(
                 b"endnoteReference".as_slice(),
             ]
             .iter()
-            .any(|needle| xml.windows(needle.len()).any(|window| window == *needle))
+            .any(|needle| oxoffice_core::bytes::contains(xml, needle))
         {
             continue;
         }

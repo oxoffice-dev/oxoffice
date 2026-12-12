@@ -1,6 +1,7 @@
 //! Format-neutral OOXML primitives.
 
 pub mod app_properties;
+pub mod bytes;
 pub mod core_properties;
 pub mod custom_properties;
 pub mod error;

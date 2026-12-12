@@ -1204,6 +1204,33 @@ fn is_xml_entry(content_types: &ContentTypes, name: &str) -> bool {
             .is_some_and(|content_type| content_type.to_ascii_lowercase().ends_with("xml"))
 }
 
+/// The offset and code point of the first invalid character of UTF-8 `data`. Blocks of 64 bytes are tested without a
+/// branch per byte, which is several times faster than a test per byte on a part of many megabytes; only a block that
+/// holds a control character other than tab, line feed and carriage return, or the byte `0xEF` (the lead of U+FFFE and
+/// U+FFFF, and of the byte order mark), is read byte by byte.
+fn first_invalid_utf8_character(data: &[u8]) -> Option<(usize, u32)> {
+    let exact = |index: usize| match data[index] {
+        byte @ (0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F) => Some((index, u32::from(byte))),
+        0xEF if data.get(index + 1) == Some(&0xBF) => match data.get(index + 2) {
+            Some(0xBE) => Some((index, 0xFFFE)),
+            Some(0xBF) => Some((index, 0xFFFF)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut start = 0;
+    for block in data.chunks(64) {
+        let suspect = block.iter().fold(false, |found, &byte| {
+            found | ((byte < 0x20) & !matches!(byte, b'\t' | b'\n' | b'\r')) | (byte == 0xEF)
+        });
+        if suspect && let Some(found) = (start..start + block.len()).find_map(exact) {
+            return Some(found);
+        }
+        start += block.len();
+    }
+    None
+}
+
 /// The code point, line and column of the first character outside the XML
 /// 1.0 `Char` production in a UTF-8 or UTF-16 entry. The byte scan keeps
 /// producer XML available even when its decoder would reject that character.
@@ -1220,18 +1247,7 @@ fn first_invalid_xml_character(data: &[u8]) -> Option<(u32, usize, usize)> {
     if data.len() >= 4 && data[0] == 0 && data[2] == 0 {
         return first_invalid_utf16_character(data, false);
     }
-    let (offset, code_point) = data
-        .iter()
-        .enumerate()
-        .find_map(|(index, byte)| match byte {
-            0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F => Some((index, u32::from(*byte))),
-            0xEF if data.get(index + 1) == Some(&0xBF) => match data.get(index + 2) {
-                Some(0xBE) => Some((index, 0xFFFE)),
-                Some(0xBF) => Some((index, 0xFFFF)),
-                _ => None,
-            },
-            _ => None,
-        })?;
+    let (offset, code_point) = first_invalid_utf8_character(data)?;
     let body_start = if data.starts_with(&[0xEF, 0xBB, 0xBF]) {
         3
     } else {

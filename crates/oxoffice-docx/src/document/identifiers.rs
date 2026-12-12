@@ -1524,7 +1524,7 @@ impl DocumentIdentifiers {
         xml: &[u8],
         scope: &BTreeMap<String, String>,
     ) -> Result<Vec<(usize, usize, Vec<u8>)>> {
-        if !xml.windows(5).any(|window| window == b"docPr") {
+        if !oxoffice_core::bytes::contains(xml, b"docPr") {
             return Ok(Vec::new());
         }
         let mut wrapped = b"<oxoffice-scope".to_vec();

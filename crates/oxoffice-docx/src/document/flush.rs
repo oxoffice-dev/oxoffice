@@ -820,10 +820,12 @@ impl Document {
                     template.sources.read_note_count = self.footnotes.footnotes.len();
                     template.sources.put_related_source(part_name, xml, source);
                 } else {
-                    self.footnotes = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)?;
+                    self.footnotes = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)
+                        .map_err(|error| naming_truncated_part(error, part_name))?;
                 }
             } else {
-                self.footnotes = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)?;
+                self.footnotes = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)
+                    .map_err(|error| naming_truncated_part(error, part_name))?;
             }
             self.footnotes_dirty = false;
         }
@@ -839,7 +841,8 @@ impl Document {
                 writer.sources.put_related_source(part_name, xml, source);
                 comments
             } else {
-                oxoffice_docx_oxml::comments::CT_Comments::from_xml(xml)?
+                oxoffice_docx_oxml::comments::CT_Comments::from_xml(xml)
+                    .map_err(|error| naming_truncated_part(error, part_name))?
             });
             self.comments_dirty = false;
         }

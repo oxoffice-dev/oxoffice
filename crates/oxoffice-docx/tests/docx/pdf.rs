@@ -2187,7 +2187,7 @@ fn an_inline_group_of_shapes_is_not_drawn_as_one_text_box() {
     );
 }
 
-// Text boxes nested in text boxes weigh 16 each against the limit of 256 on
+// Text boxes nested in text boxes weigh 32 each against the limit of 256 on
 // nested Word owners, placed in line as when floating, wherever the inline
 // reader finds them: a file that nests more is refused when it opens, never
 // read until the stack runs out.
@@ -2209,11 +2209,11 @@ fn inline_text_boxes_nested_past_the_owner_limit_are_refused_on_open() {
         Document::from_bytes(&crate::support::docx_with_body(&content))
     };
     for (wrapper, depths) in [
-        (None, &[17, 400][..]),
-        (Some("wrapSquare"), &[17]),
-        (Some("positionH"), &[17]),
+        (None, &[9, 400][..]),
+        (Some("wrapSquare"), &[9]),
+        (Some("positionH"), &[9]),
     ] {
-        assert!(nested(15, wrapper).is_ok(), "{wrapper:?}");
+        assert!(nested(8, wrapper).is_ok(), "{wrapper:?}");
         for &depth in depths {
             let refused = nested(depth, wrapper).err().map(|error| error.to_string());
             assert!(

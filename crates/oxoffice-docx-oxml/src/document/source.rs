@@ -41,7 +41,7 @@ pub(crate) use constructors::{PartReaderKind, WordSourceReader, reader_input_ori
 pub use fragments::close_content_fragment_namespaces;
 pub(crate) use input::WordXmlInput;
 pub(crate) use model_guard::{
-    WordOwner, admit_word_model, admitted_word_child, word_model_children_maxima,
+    TEXT_BOX_WEIGHT, WordOwner, admit_word_model, admitted_word_child, word_model_children_maxima,
     word_model_maxima, word_owner_cost,
 };
 pub(crate) use qualification::control_has_property_measurement_failure_in;

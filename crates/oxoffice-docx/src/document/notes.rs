@@ -1254,7 +1254,8 @@ impl Document {
             .get_part(&part_name)
             .ok_or_else(|| Error::Other(format!("endnotes part {part_name} is missing")))?;
         let mut ids = HashSet::new();
-        for note in oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)?
+        for note in oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)
+            .map_err(|error| naming_truncated_part(error, &part_name))?
             .footnotes
             .iter()
             .filter(|note| note.note_type == oxoffice_docx_oxml::footnotes::NoteType::Normal)
@@ -1292,7 +1293,8 @@ impl Document {
                 .package
                 .get_part(&part_name)
                 .ok_or_else(|| Error::Other(format!("endnotes part {part_name} is missing")))?;
-            endnotes = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)?;
+            endnotes = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)
+                .map_err(|error| naming_truncated_part(error, &part_name))?;
             &endnotes
         };
         let normal = notes

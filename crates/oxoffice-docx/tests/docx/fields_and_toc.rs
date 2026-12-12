@@ -2726,3 +2726,82 @@ fn fields_nested_past_the_limit_are_refused_and_those_within_it_read() {
         "{error}"
     );
 }
+
+// The refusal names the part it came from, whichever story holds the fields.
+#[test]
+fn fields_nested_past_the_limit_in_a_header_a_note_or_a_comment_name_their_part() {
+    for (part, end_tag) in [
+        ("header", "</w:hdr>"),
+        ("footnotes", "</w:footnote>"),
+        ("comments", "</w:comment>"),
+    ] {
+        let mut doc = doc_with(&["body"]);
+        doc.set_header("h");
+        let id = doc.add_footnote("n");
+        doc.paragraph_mut(0).unwrap().add_footnote_ref(id);
+        doc.add_comment_on_text(
+            "body",
+            "me",
+            "CM",
+            oxoffice_docx::TextCommentOptions::default(),
+        )
+        .unwrap();
+        let bytes = doc.to_bytes().unwrap();
+        let name = crate::support::package_parts(&bytes)
+            .into_keys()
+            .find(|name| name.starts_with("word/") && name.contains(part))
+            .map(|name| format!("/{name}"))
+            .unwrap_or_else(|| panic!("a {part} part"));
+        let mut package =
+            oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).unwrap();
+        let xml = String::from_utf8(package.get_part(&name).unwrap().to_vec()).unwrap();
+        let end = xml.rfind(end_tag).expect("the end of the story");
+        let deep = format!("{}{}{}", &xml[..end], nested_if_fields(33), &xml[end..]);
+        package.set_part(&name, deep.into_bytes());
+        let mut out = std::io::Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        // A comment part is read when the document opens, the others when its fields are listed.
+        let error = Document::from_bytes(&out.into_inner())
+            .and_then(|doc| doc.fields())
+            .err()
+            .unwrap_or_else(|| panic!("33 nested fields in {part} are refused"))
+            .to_string();
+        assert!(
+            error.contains("nested more than 32 deep") && error.contains(&name),
+            "{error}"
+        );
+    }
+}
+
+// A document of table cells has one story per cell: the paragraph positions
+// are read in one pass over each part, not one pass per story. Four times the
+// cells cost about four times as much (about sixteen times when each story
+// scans the part again: 400 cells took 52 s against 2.5 s).
+#[test]
+fn rebuilding_the_generated_tables_of_a_document_of_table_cells_grows_with_its_cells() {
+    let rebuild = |cells: usize| {
+        let rows: String = (0..cells)
+            .map(|index| {
+                format!(
+                    r#"<w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>H{index}</w:t></w:r></w:p></w:tc></w:tr>"#
+                )
+            })
+            .collect();
+        let body = format!(
+            r#"<w:p><w:r><w:t>intro</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>{rows}</w:tbl><w:p/>"#
+        );
+        let mut doc = doc_with_body(&body);
+        doc.insert_toc(0, 1).unwrap();
+        let mut doc = reopen(&mut doc);
+        let start = std::time::Instant::now();
+        doc.rebuild_generated_tables().unwrap();
+        start.elapsed().as_secs_f64()
+    };
+    // The least of two runs of each: a loaded runner slows one run, not both.
+    let least = |cells| rebuild(cells).min(rebuild(cells));
+    let (small, large) = (least(50), least(200));
+    assert!(
+        large < 7.0 * small,
+        "50 cells took {small:.2} s, 200 cells {large:.2} s"
+    );
+}

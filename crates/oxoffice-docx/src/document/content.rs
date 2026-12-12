@@ -1097,7 +1097,8 @@ impl Document {
             };
             // Normal notes in part order, matched to their owners in the
             // same order, as `note_story` matches them.
-            let normal = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)?
+            let normal = oxoffice_docx_oxml::footnotes::CT_Footnotes::from_xml(xml)
+                .map_err(|error| naming_truncated_part(error, &part_name))?
                 .footnotes
                 .iter()
                 .filter(|note| note.note_type == oxoffice_docx_oxml::footnotes::NoteType::Normal)

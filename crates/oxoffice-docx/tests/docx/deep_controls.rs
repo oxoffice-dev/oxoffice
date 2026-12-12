@@ -68,6 +68,66 @@ fn controls_nested_past_the_limit_are_refused_at_read() {
     assert!(opens(10_000).is_err(), "ten thousand levels are refused");
 }
 
+/// `depth` tables, each in the only cell of the one around it, around a paragraph.
+fn nested_tables(depth: usize) -> String {
+    (0..depth).fold("<w:p><w:r><w:t>core</w:t></w:r></w:p>".to_owned(), |inner, _| {
+        format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"5000\"/></w:tblGrid><w:tr><w:tc>{inner}<w:p/></w:tc></w:tr></w:tbl>"
+        )
+    }) + "<w:p/>"
+}
+
+/// `depth` inline text boxes, each in the paragraph of the one around it.
+fn nested_text_boxes(depth: usize) -> String {
+    (1..=depth).fold("<w:p><w:r><w:t>core</w:t></w:r></w:p>".to_owned(), |inner, id| {
+        format!(
+            concat!(
+                r#"<w:p><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">"#,
+                r#"<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="914400" cy="914400"/>"#,
+                r#"<wp:docPr id="{id}" name="Box {id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+                r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/>"#,
+                r#"<wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>"#,
+                r#"<wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#,
+                r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+            ),
+            id = id,
+            inner = inner
+        )
+    })
+}
+
+/// Tables and text boxes nested to their limits read, compare and save within the stack of a test thread at opt-level
+/// 0 (a release build needs 590 KiB of the 1 MiB budget of the wheel for either), and one level more is refused at the
+/// read.
+#[test]
+fn tables_and_text_boxes_nested_to_their_limits_read_compare_and_save_and_one_more_is_refused() {
+    type Nest = fn(usize) -> String;
+    let cases: [(&str, Nest, usize); 2] = [
+        ("tables", nested_tables, 20),
+        ("text boxes", nested_text_boxes, 8),
+    ];
+    for (what, nest, limit) in cases {
+        let mut original = doc_with_body(&nest(limit));
+        let edited = doc_with_body("<w:p><w:r><w:t>one</w:t></w:r></w:p>");
+        original
+            .compare(&edited, AUTHOR, DATE)
+            .unwrap_or_else(|error| panic!("{limit} {what} compare: {error}"));
+        assert!(
+            !original
+                .to_bytes()
+                .expect("the compared document saves")
+                .is_empty(),
+            "{what}"
+        );
+        assert!(
+            Document::from_bytes(&docx_with_body(&nest(limit + 1))).is_err(),
+            "{} {what} are refused",
+            limit + 1
+        );
+    }
+}
+
 /// A paragraph that reads `AB` once its deleted run is left out: that run holds text, a tab and a break.
 const DELETED_RUN_BETWEEN: &str = concat!(
     "<w:p><w:r><w:t>A</w:t></w:r>",

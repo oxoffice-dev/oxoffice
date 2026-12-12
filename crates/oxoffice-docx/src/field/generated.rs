@@ -1,6 +1,7 @@
 //! Index, table of authorities and table of figures: inserting their fields and rebuilding their cached tables.
 
 use super::*;
+use crate::document::naming_truncated_part;
 
 /// A nonprinting index marker and its page-number formatting.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -647,8 +648,10 @@ pub(super) fn generated_story_inventory(
         let mut xml = wrapper.into_bytes();
         xml.extend_from_slice(&original[range.clone()]);
         xml.extend_from_slice(format!("</{word_prefix}:body></{word_prefix}:document>").as_bytes());
-        let mut parsed = CT_Document::from_xml(&xml)?;
-        prepare_physical_story_projection(&mut parsed.body, &mut [])?;
+        let mut parsed = CT_Document::from_xml(&xml)
+            .map_err(|error| naming_truncated_part(error, story.part_name()))?;
+        prepare_physical_story_projection(&mut parsed.body, &mut [])
+            .map_err(|error| naming_truncated_part(error, story.part_name()))?;
         let spans = scan_dynamic_table_spans(&xml, policy)?;
         result.push(GeneratedStorySource {
             story,
@@ -1131,7 +1134,7 @@ fn generated_table_sources(
     document: &Document,
     stories: &[GeneratedStorySource],
 ) -> Result<Vec<GeneratedTableSource>> {
-    let paragraphs = document.generated_table_paragraph_positions()?;
+    let paragraphs = document.story_paragraph_positions(false)?;
     let snapshot =
         oxoffice_docx_layout::engine::evaluate_sequence_fields(&document.build_layout_input()?)
             .map_err(|error| {
