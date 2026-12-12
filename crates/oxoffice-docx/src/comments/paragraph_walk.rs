@@ -64,9 +64,31 @@ pub(super) fn body_paragraph(content: &[BodyContent], index: usize) -> Option<&C
     }
 }
 
+/// Where a walk of the main story's paragraphs puts each paragraph: a vector
+/// that collects them, or [`EachParagraph`], which hands each to a closure
+/// and allocates nothing.
+pub(super) trait ParagraphSink<'a> {
+    fn push(&mut self, paragraph: &'a CT_P);
+}
+
+impl<'a> ParagraphSink<'a> for Vec<&'a CT_P> {
+    fn push(&mut self, paragraph: &'a CT_P) {
+        Vec::push(self, paragraph);
+    }
+}
+
+/// A [`ParagraphSink`] that calls its closure on each paragraph.
+pub(super) struct EachParagraph<F>(pub(super) F);
+
+impl<'a, F: FnMut(&'a CT_P)> ParagraphSink<'a> for EachParagraph<F> {
+    fn push(&mut self, paragraph: &'a CT_P) {
+        (self.0)(paragraph);
+    }
+}
+
 pub(super) fn collect_main_story_paragraphs<'a>(
     content: &'a [BodyContent],
-    output: &mut Vec<&'a CT_P>,
+    output: &mut impl ParagraphSink<'a>,
 ) {
     for item in content {
         match item {
@@ -80,7 +102,7 @@ pub(super) fn collect_main_story_paragraphs<'a>(
     }
 }
 
-fn collect_table_paragraphs<'a>(table: &'a CT_Tbl, output: &mut Vec<&'a CT_P>) {
+fn collect_table_paragraphs<'a>(table: &'a CT_Tbl, output: &mut impl ParagraphSink<'a>) {
     for boundary in 0..=table.rows.len() {
         for (_, _, control) in table
             .content_controls
@@ -95,7 +117,7 @@ fn collect_table_paragraphs<'a>(table: &'a CT_Tbl, output: &mut Vec<&'a CT_P>) {
     }
 }
 
-fn collect_row_paragraphs<'a>(row: &'a CT_Row, output: &mut Vec<&'a CT_P>) {
+fn collect_row_paragraphs<'a>(row: &'a CT_Row, output: &mut impl ParagraphSink<'a>) {
     for boundary in 0..=row.cells.len() {
         for (_, _, control) in row
             .content_controls
@@ -110,7 +132,7 @@ fn collect_row_paragraphs<'a>(row: &'a CT_Row, output: &mut Vec<&'a CT_P>) {
     }
 }
 
-fn collect_cell_paragraphs<'a>(cell: &'a CT_Tc, output: &mut Vec<&'a CT_P>) {
+fn collect_cell_paragraphs<'a>(cell: &'a CT_Tc, output: &mut impl ParagraphSink<'a>) {
     for item in &cell.content {
         match item {
             CellContent::Paragraph(paragraph) => output.push(paragraph),
@@ -133,7 +155,7 @@ enum BlockControlOwner {
 fn collect_control_paragraphs<'a>(
     control: &'a CT_Sdt,
     owner: BlockControlOwner,
-    output: &mut Vec<&'a CT_P>,
+    output: &mut impl ParagraphSink<'a>,
 ) {
     for item in &control.content {
         match (owner, item) {

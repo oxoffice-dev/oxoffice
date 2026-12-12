@@ -19,38 +19,37 @@ impl Document {
             name: Option<String>,
         }
 
+        // One walk of the paragraphs, which allocates for the markers it
+        // finds and nothing for a paragraph without any.
         let mut markers = Vec::new();
-        let mut paragraphs = Vec::new();
-        for (direct_index, item) in self.document.body.content.iter().enumerate() {
-            let mut item_paragraphs = Vec::new();
-            collect_main_story_paragraphs(std::slice::from_ref(item), &mut item_paragraphs);
-            let direct_index = matches!(item, BodyContent::Paragraph(_)).then_some(direct_index);
-            paragraphs.extend(
-                item_paragraphs
-                    .into_iter()
-                    .map(|paragraph| (paragraph, direct_index)),
-            );
-        }
         // A marker between blocks belongs to the paragraph it wraps.
         let block_markers =
             oxoffice_docx_oxml::text::BlockBookmarks::of_blocks(&self.document.body.content);
-        for (body_index, (paragraph, direct_index)) in paragraphs.into_iter().enumerate() {
-            for marker in block_markers.paragraph_projection(paragraph) {
-                let run_index = marker.projected_run_index();
-                markers.push(Marker {
-                    position: RunPosition {
-                        body_index,
-                        run_index,
-                    },
-                    direct_position: direct_index.map(|body_index| RunPosition {
-                        body_index,
-                        run_index,
-                    }),
-                    start: marker.is_start(),
-                    id: marker.id(),
-                    name: marker.name().map(str::to_owned),
-                });
-            }
+        let mut body_index = 0;
+        for (direct_index, item) in self.document.body.content.iter().enumerate() {
+            let direct_index = matches!(item, BodyContent::Paragraph(_)).then_some(direct_index);
+            collect_main_story_paragraphs(
+                std::slice::from_ref(item),
+                &mut EachParagraph(|paragraph| {
+                    for marker in block_markers.paragraph_projection(paragraph) {
+                        let run_index = marker.projected_run_index();
+                        markers.push(Marker {
+                            position: RunPosition {
+                                body_index,
+                                run_index,
+                            },
+                            direct_position: direct_index.map(|body_index| RunPosition {
+                                body_index,
+                                run_index,
+                            }),
+                            start: marker.is_start(),
+                            id: marker.id(),
+                            name: marker.name().map(str::to_owned),
+                        });
+                    }
+                    body_index += 1;
+                }),
+            );
         }
 
         let mut by_id: HashMap<i32, Vec<usize>> = HashMap::new();
@@ -187,11 +186,7 @@ impl Document {
     fn insert_bookmark(&mut self, name: &str, range: RunRange) -> Result<i32> {
         validate_bookmark_name(name)?;
         validate_bookmark_range(&self.document.body.content, range)?;
-        if self.bookmarks().iter().any(|bookmark| {
-            bookmark.name().is_some_and(|existing| {
-                oxoffice_docx_oxml::text::same_bookmark_name(existing, name)
-            })
-        }) {
+        if self.main_story_bookmark_name_taken(name) {
             return Err(Error::Other(format!("bookmark name {name} already exists")));
         }
         let savable_before = self.body_known_savable();
@@ -216,6 +211,32 @@ impl Document {
             }
         }
         Ok(id)
+    }
+}
+
+impl Document {
+    /// Whether a bookmark start of the main story already has `name`, in
+    /// any case: the names [`Self::bookmarks`] lists (and a start between
+    /// blocks no paragraph takes), read without their ranges and text, and
+    /// without allocating for a paragraph.
+    fn main_story_bookmark_name_taken(&self, name: &str) -> bool {
+        let same = |existing: &str| oxoffice_docx_oxml::text::same_bookmark_name(existing, name);
+        let content = &self.document.body.content;
+        if oxoffice_docx_oxml::text::BlockBookmarks::any_start_name(content, same) {
+            return true;
+        }
+        let mut taken = false;
+        collect_main_story_paragraphs(
+            content,
+            &mut EachParagraph(|paragraph: &CT_P| {
+                taken = taken
+                    || paragraph
+                        .bookmark_markers
+                        .iter()
+                        .any(|marker| marker.is_start() && marker.name().is_some_and(same));
+            }),
+        );
+        taken
     }
 }
 

@@ -928,11 +928,6 @@ def documents(tmp_path_factory):
 # Each route has a ceiling (bytes for each paragraph added, about 1.5 times its largest slope), so that a growing call
 # does not get worse unseen.
 GROWING_ROUTES = {
-    # A bookmark name checked against every bookmark: 347 to 423 bytes a paragraph adding a bookmark or a link to one
-    # (Document.bookmarks lists them all, with their text, to compare one name).
-    "checks the name against every bookmark": (1000, {
-        "Document.add_bookmark", "Paragraph.add_internal_hyperlink", "Document.add_heading_hyperlink",
-    }),
     # Adds to a header or a footer (0.8 to 4.6 KB a paragraph, tracked or not, and the text watermark, which is a
     # header's content): the publication of the story part reads it again from the package and gives every owner of
     # the document a new slot (traced 2026-12-12, not fixed).

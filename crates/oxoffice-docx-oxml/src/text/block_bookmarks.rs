@@ -34,16 +34,28 @@ impl BlockBookmarks {
 
     /// Add the block markers of another story's blocks.
     pub fn add_blocks(&mut self, content: &[BodyContent]) {
-        let mut items = Vec::new();
-        for block in content {
-            match block {
-                BodyContent::Paragraph(paragraph) => items.push(BlockItem::Paragraph(paragraph)),
-                BodyContent::Table(table) => push_table(table, &mut items),
-                BodyContent::ContentControl(control) => push_control(control, &mut items),
-                BodyContent::RawXml(raw) => push_raw(raw, &mut items),
-            }
+        // Most documents have no marker between blocks: a first walk that
+        // allocates nothing for a paragraph finds out.
+        let mut probe = MarkerProbe(false);
+        push_blocks(content, &mut probe);
+        if !probe.0 {
+            return;
         }
+        let mut items = Vec::new();
+        push_blocks(content, &mut items);
         self.paragraphs.extend(Self::attribute(items).paragraphs);
+    }
+
+    /// Whether a bookmark start between these blocks has a name `taken`
+    /// accepts, read in one walk that allocates nothing for a paragraph.
+    /// A start no paragraph takes counts too.
+    pub fn any_start_name(content: &[BodyContent], taken: impl FnMut(&str) -> bool) -> bool {
+        let mut probe = StartNameProbe {
+            taken,
+            found: false,
+        };
+        push_blocks(content, &mut probe);
+        probe.found
     }
 
     /// The names of the bookmark starts between blocks.
@@ -308,7 +320,51 @@ impl BookmarkMarker {
     }
 }
 
-fn push_table<'a>(table: &'a CT_Tbl, items: &mut Vec<BlockItem<'a>>) {
+/// Where a walk of blocks puts what it meets: a vector of items, or a probe
+/// that only records whether a marker sits between blocks.
+trait ItemSink<'a> {
+    fn push(&mut self, item: BlockItem<'a>);
+}
+
+impl<'a> ItemSink<'a> for Vec<BlockItem<'a>> {
+    fn push(&mut self, item: BlockItem<'a>) {
+        Vec::push(self, item);
+    }
+}
+
+struct MarkerProbe(bool);
+
+impl<'a> ItemSink<'a> for MarkerProbe {
+    fn push(&mut self, item: BlockItem<'a>) {
+        self.0 |= matches!(item, BlockItem::Marker(..));
+    }
+}
+
+struct StartNameProbe<F> {
+    taken: F,
+    found: bool,
+}
+
+impl<'a, F: FnMut(&str) -> bool> ItemSink<'a> for StartNameProbe<F> {
+    fn push(&mut self, item: BlockItem<'a>) {
+        if let BlockItem::Marker(true, _, Some(name)) = item {
+            self.found = self.found || (self.taken)(&name);
+        }
+    }
+}
+
+fn push_blocks<'a>(content: &'a [BodyContent], items: &mut impl ItemSink<'a>) {
+    for block in content {
+        match block {
+            BodyContent::Paragraph(paragraph) => items.push(BlockItem::Paragraph(paragraph)),
+            BodyContent::Table(table) => push_table(table, items),
+            BodyContent::ContentControl(control) => push_control(control, items),
+            BodyContent::RawXml(raw) => push_raw(raw, items),
+        }
+    }
+}
+
+fn push_table<'a>(table: &'a CT_Tbl, items: &mut impl ItemSink<'a>) {
     for boundary in 0..=table.rows.len() {
         push_slot(&table.extra_xml, &table.content_controls, boundary, items);
         if let Some(row) = table.rows.get(boundary) {
@@ -319,7 +375,7 @@ fn push_table<'a>(table: &'a CT_Tbl, items: &mut Vec<BlockItem<'a>>) {
 
 /// A row's cells with the raw children and controls between them, in a
 /// table or in a row-level content control alike.
-fn push_row<'a>(row: &'a CT_Row, items: &mut Vec<BlockItem<'a>>) {
+fn push_row<'a>(row: &'a CT_Row, items: &mut impl ItemSink<'a>) {
     for cell_boundary in 0..=row.cells.len() {
         push_slot(&row.extra_xml, &row.content_controls, cell_boundary, items);
         if let Some(cell) = row.cells.get(cell_boundary) {
@@ -334,18 +390,17 @@ fn push_slot<'a>(
     raw: &'a [(usize, Vec<u8>)],
     controls: &'a [(usize, usize, CT_Sdt)],
     boundary: usize,
-    items: &mut Vec<BlockItem<'a>>,
+    items: &mut impl ItemSink<'a>,
 ) {
     let raws = raw
         .iter()
         .filter(|(at, _)| *at == boundary)
-        .map(|(_, raw)| raw)
-        .collect::<Vec<_>>();
+        .map(|(_, raw)| raw);
     let mut controls = controls
         .iter()
         .filter(|(at, _, _)| *at == boundary)
         .peekable();
-    for (index, raw) in raws.iter().enumerate() {
+    for (index, raw) in raws.enumerate() {
         while let Some((_, _, control)) = controls.next_if(|(_, before, _)| *before <= index) {
             push_control(control, items);
         }
@@ -356,7 +411,7 @@ fn push_slot<'a>(
     }
 }
 
-fn push_cell<'a>(cell: &'a CT_Tc, items: &mut Vec<BlockItem<'a>>) {
+fn push_cell<'a>(cell: &'a CT_Tc, items: &mut impl ItemSink<'a>) {
     for (index, content) in cell.content.iter().enumerate() {
         for (_, raw) in cell.extra_xml.iter().filter(|(at, _)| *at == index) {
             push_raw(raw, items);
@@ -376,7 +431,7 @@ fn push_cell<'a>(cell: &'a CT_Tc, items: &mut Vec<BlockItem<'a>>) {
     }
 }
 
-fn push_control<'a>(control: &'a CT_Sdt, items: &mut Vec<BlockItem<'a>>) {
+fn push_control<'a>(control: &'a CT_Sdt, items: &mut impl ItemSink<'a>) {
     for content in &control.content {
         match content {
             SdtContent::Paragraph(paragraph) => items.push(BlockItem::Paragraph(paragraph)),
@@ -391,7 +446,7 @@ fn push_control<'a>(control: &'a CT_Sdt, items: &mut Vec<BlockItem<'a>>) {
 }
 
 /// A raw block child that is a Word bookmark start or end.
-fn push_raw(raw: &[u8], items: &mut Vec<BlockItem<'_>>) {
+fn push_raw<'a>(raw: &[u8], items: &mut impl ItemSink<'a>) {
     let mut reader = Reader::from_reader(raw);
     let element = loop {
         match reader.read_event() {
