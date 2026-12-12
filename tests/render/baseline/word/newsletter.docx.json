@@ -1,12 +1,11 @@
 {
   "file": "word/newsletter.docx",
-  "reason": "a fixed-size text box hides the lines that do not fit, and its text keeps its insets and paragraph spacing (newsletter)",
-  "resources": "0522baf33b0c317536f926d0fe7e5b503b13fb12b9ca427d74c023b09d98f31d",
-  "outline_and_tags": "c47235a872b7c7a7874eaea75ebf90e4953d49f6581890a055c8e568b4b287b4",
+  "reason": "continuous section breaks that change the columns keep the page and balance the columns",
+  "resources": "7d0f77d6f7f9d7116da93b082c38292479686239d3dbdc287c8aa46f6eec23d3",
+  "outline_and_tags": "35ba077d911b65f475c40b1abbb1202d8c8af88f1a948625399da09f85411b88",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "9fc90d6237d748d8d52a438ad75bc6cd15963c4e1d618cbaeacba46ef805d926", "content": "675717dc86406a3c0c71347aa1128341fbb6da732382d8e148ece4ae72930430", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
-    {"page": 2, "pixels": "d0c0dbf586621e8603cd11fe4ffa9d115cb861bede4da9280cf891bae0d25269", "content": "c22c5f27f004a50978a3cbe19907a4c02ababdcb98c921bec8dc5c06571a8d9d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
-    {"page": 3, "pixels": "5b9e6af15982a40181ee44837d152bd8a2bc97cabd1601650e27044cb18e8c4f", "content": "aa8c968f00c9a7bbe28759acd44257ead9aeb9c74899e4005af007de0e3d528b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"}
+    {"page": 1, "pixels": "983c944f951ac2fd1edd3268ec87288605ff7ab9968e7c09b0205fc072d33a62", "content": "127306400781f30e3730442fdaf8c9515e8a6cc42974c72f149dfd6c2af6da8b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
+    {"page": 2, "pixels": "0dc76bafa1f1c2fd01ead21147d4f69b5151834c3dd92ddc33300fbb25c4651c", "content": "2f8523d83c5e2f8e03640ea843b8fa7dadf0f54a3cf066bd9ec2f12b1246938b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"}
   ]
 }
