@@ -19,6 +19,10 @@ pub(super) struct TakenMark {
     /// after a table; 0 when it stood in a paragraph. It goes back between
     /// two blocks of a container at that depth, and not into a paragraph.
     block_depth: usize,
+    /// Whether no block follows it in its container: it stood after the
+    /// last paragraph of a table cell or control, and goes back there, not
+    /// before the first block of whatever follows.
+    trailing: bool,
 }
 
 /// One token of the walk of a main part, or a range mark on the way.
@@ -335,11 +339,15 @@ pub(super) fn take_comment_marks(
                     .parent
                     .filter(|&parent| is_block_container(&tree.elements, parent))
                     .map_or(0, |parent| block_depth(&tree.elements, parent));
+                let trailing = tree.elements[element]
+                    .parent
+                    .is_some_and(|parent| tree.elements[parent].children.last() == Some(&element));
                 taken.push(TakenMark {
                     start,
                     id,
                     offset,
                     block_depth,
+                    trailing,
                 });
                 let element = &tree.elements[element];
                 spans.push(element.start..element.end);
@@ -428,6 +436,8 @@ pub(super) fn place_comment_marks(
     order.sort_by_key(|&mark| marks[mark].offset);
     let mut pending = order.iter().peekable();
     let (mut offset, mut last_end) = (0, None);
+    // The blocks of the token before the one being read.
+    let mut previous_blocks: Vec<usize> = Vec::new();
     for step in &steps {
         let len = match step {
             Step::Text { len, .. } => *len,
@@ -449,6 +459,18 @@ pub(super) fn place_comment_marks(
             && marks[mark].offset < offset + len
         {
             let at = marks[mark].offset - offset;
+            // A mark after the last block of a cell or a control goes at the
+            // end of that container, not into the one that follows it.
+            if marks[mark].trailing
+                && marks[mark].block_depth > 1
+                && at == 0
+                && let Some(&block) = previous_blocks.get(marks[mark].block_depth - 1)
+                && let Some(container) = elements[block].parent
+            {
+                spots[mark] = Some(Spot::Before(elements[container].close_start));
+                pending.next();
+                continue;
+            }
             // A mark that stood between two blocks goes before the block,
             // in a container as deep as the one it stood in, whose first
             // token follows it.
@@ -481,6 +503,9 @@ pub(super) fn place_comment_marks(
             pending.next();
         }
         offset += len;
+        if len > 0 {
+            previous_blocks = token_blocks;
+        }
     }
     // A mark after the last token: at the end of the last paragraph, or for
     // one that stood between blocks, at the end of the body's blocks.

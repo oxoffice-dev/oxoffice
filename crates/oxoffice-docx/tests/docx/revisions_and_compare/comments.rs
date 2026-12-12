@@ -525,6 +525,38 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
             between,
         )
     };
+    // Two cells, the comment on the first, its range ending after the last
+    // paragraph of that cell when `trailing`.
+    let two_cells = |commented: bool, trailing: bool| {
+        let mut doc = doc_with_body(concat!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr>"#,
+            r#"<w:tc><w:p><w:r><w:t>A cell with a few words in it</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:p><w:r><w:t>The next cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:r><w:t>After.</w:t></w:r></w:p>"#,
+        ));
+        if commented {
+            doc.add_comment_on_text("few", "Ada", "Cell", Default::default())
+                .unwrap();
+        }
+        let mut doc = reopen(&mut doc);
+        if trailing {
+            let xml = doc.part_xml("/word/document.xml").unwrap();
+            let end = r#"<w:commentRangeEnd w:id="0"/>"#;
+            let reference = r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#;
+            let xml = xml.replacen(end, "", 1).replacen(reference, "", 1);
+            let xml = xml.replacen(
+                "</w:p></w:tc>",
+                &format!("{reference}</w:p>{end}</w:tc>"),
+                1,
+            );
+            doc = Document::from_bytes(&crate::support::with_main_part(
+                doc.to_bytes().unwrap(),
+                &xml,
+            ))
+            .unwrap();
+        }
+        doc
+    };
     let mut failed = Vec::new();
     for (row, original, edited, options, alone_ids, record) in [
         (
@@ -622,6 +654,22 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
             "removed, its range ending between two paragraphs of a block content control",
             control(true, true),
             control(false, false),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "added, its range ending after the last paragraph of a table cell",
+            two_cells(false, false),
+            two_cells(true, true),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending after the last paragraph of a table cell",
+            two_cells(true, true),
+            two_cells(false, false),
             &word,
             &[],
             false,

@@ -42,8 +42,9 @@ fn by(author: &str, kind: &str, id: i32, content: &str) -> String {
 
 /// What a reader sees of each story: every paragraph's text, and for the
 /// body each paragraph's style and alignment and each character with its
-/// bold and italic states.
-type View = (Vec<String>, Vec<(String, Vec<(char, bool, bool)>)>);
+/// bold and italic states, and each bookmark's name and the text it covers.
+type Reading = (Vec<String>, Vec<(String, Vec<(char, bool, bool)>)>);
+type View = (Reading, Vec<(String, String)>);
 
 fn view(doc: &Document) -> View {
     let texts = doc
@@ -70,7 +71,23 @@ fn view(doc: &Document) -> View {
             (format, characters)
         })
         .collect();
-    (texts, body)
+    let bookmarks = doc
+        .bookmarks()
+        .iter()
+        .map(|bookmark| {
+            (
+                bookmark.name().unwrap_or_default().to_owned(),
+                bookmark.text().to_owned(),
+            )
+        })
+        .collect();
+    ((texts, body), bookmarks)
+}
+
+/// The same without the bookmarks: an untracked edit does not keep a
+/// bookmark over the text it replaces as a tracked one does.
+fn view_without_bookmarks(doc: &Document) -> Reading {
+    view(doc).0
 }
 
 /// Every revision once: the `mc:Fallback` copy of a text box repeats the
@@ -1380,8 +1397,8 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
         let mut untracked_accepted = reopened(&untracked_bytes);
         untracked_accepted.accept_all().unwrap();
         assert_eq!(
-            view(&reopen(&mut accepted)),
-            view(&untracked_accepted),
+            view_without_bookmarks(&reopen(&mut accepted)),
+            view_without_bookmarks(&untracked_accepted),
             "{shape}: accept all"
         );
 
@@ -1427,6 +1444,66 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
     }
 }
 
+/// A bookmark over text a tracked edit replaces keeps its range over the
+/// replacement when the edit is accepted, and over the original when it is
+/// rejected: its name and the text it covers, not only the text of the story.
+#[test]
+fn a_bookmark_over_replaced_text_keeps_its_range_when_resolved() {
+    type Edit = fn(&mut TrackedDocument<'_>);
+    for (content, from, edit, accepted, rejected) in [
+        (
+            format!(
+                r#"{}<w:bookmarkStart w:id="0" w:name="tail"/>{}<w:bookmarkEnd w:id="0"/>"#,
+                run("Lead "),
+                run("old tail")
+            ),
+            "Lead old tail",
+            (|session| {
+                session
+                    .edit_body_paragraph(0, |p| p.set_text("new tail"))
+                    .unwrap();
+            }) as Edit,
+            "new tail",
+            "old tail",
+        ),
+        (
+            format!(
+                r#"{}<w:bookmarkStart w:id="0" w:name="due"/>{}<w:bookmarkEnd w:id="0"/>{}"#,
+                run("Pay 30 "),
+                run("days"),
+                run(" net.")
+            ),
+            "Pay 30 days net.",
+            (|session| {
+                session.try_replace_text("30 days", "45 days").unwrap();
+            }) as Edit,
+            "45 days",
+            "days",
+        ),
+    ] {
+        let mut doc = doc_with_body(&paragraph(&content));
+        let changes = changes();
+        let mut session = doc.track_changes(&changes);
+        edit(&mut session);
+        drop(session);
+        let bytes = doc.to_bytes().unwrap();
+        let mut resolved = Document::from_bytes(&bytes).unwrap();
+        resolved.accept_all().unwrap();
+        assert_eq!(
+            view(&reopen(&mut resolved)).1[0].1,
+            accepted,
+            "{from}: accept"
+        );
+        let mut resolved = Document::from_bytes(&bytes).unwrap();
+        resolved.reject_all().unwrap();
+        assert_eq!(
+            view(&reopen(&mut resolved)).1[0].1,
+            rejected,
+            "{from}: reject"
+        );
+    }
+}
+
 /// What a session cannot write yet is refused, the document left as it was
 /// and no revision id spent.
 #[test]
@@ -1450,7 +1527,6 @@ fn an_edit_a_session_cannot_write_is_refused_without_a_change() {
     }
     let field = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
     let not_yet = "is not recorded as a tracked change yet";
-    let cannot = "this edit cannot be written as a tracked change";
     let end = |p: &mut oxoffice_docx::Paragraph<'_>| {
         p.add_run(" End.");
         Ok(())

@@ -267,7 +267,7 @@ impl<'a> XmlTree<'a> {
 
     /// The bookmark markers that the revision `index`, whose content the
     /// resolution removes, leaves in a paragraph that keeps other content:
-    /// those whose other end is a direct child of that paragraph, outside the
+    /// those whose other end is elsewhere in that paragraph, outside the
     /// revision. The range then ends where the removed text collapses to,
     /// not nowhere; one whose two ends are both inside the revision goes
     /// with it, and so does every one in a paragraph that goes whole.
@@ -302,17 +302,25 @@ impl<'a> XmlTree<'a> {
             pending.extend(self.elements[node].children.iter().copied());
         }
         inside.sort_unstable_by_key(|(node, _)| *node);
+        // The markers of the paragraph outside this revision: a partner in
+        // another revision the resolution removes leaves its own marker, so
+        // the range still spans what stays between them.
+        let mut outside = Vec::new();
+        let mut pending = self.elements[owner].children.clone();
+        while let Some(node) = pending.pop() {
+            if node == index {
+                continue;
+            }
+            if let Some(found) = key(node) {
+                outside.push(found);
+            }
+            pending.extend(self.elements[node].children.iter().copied());
+        }
         inside
             .iter()
             .filter(|(_, (start, id))| {
-                let other = |found: Option<(bool, String)>| {
-                    found.is_some_and(|(s, i)| s != *start && i == *id)
-                };
-                !inside.iter().any(|(_, found)| other(Some(found.clone())))
-                    && self.elements[owner]
-                        .children
-                        .iter()
-                        .any(|&child| other(key(child)))
+                let other = |(s, i): &(bool, String)| s != start && i == id;
+                !inside.iter().any(|(_, found)| other(found)) && outside.iter().any(other)
             })
             .map(|(node, _)| *node)
             .collect()
