@@ -651,6 +651,11 @@ pub(super) fn compare_cell_from_xml(
             && (original.content.len() != edited.content.len()
                 || original.extra_xml != edited.extra_xml)
         {
+            refuse_changed_alternate_content(
+                raw_children(&original.extra_xml),
+                raw_children(&edited.extra_xml),
+                &format!("at {location}"),
+            )?;
             return Err(Error::Other(format!(
                 "comparison cannot revise cell boundary structures at {location}"
             )));
