@@ -483,11 +483,16 @@ impl Document {
                             .and_then(|input| input.related.and_then(|related| related.get(part)))
                     })
                     .cloned();
+                let name = comments_part_name.as_deref().unwrap_or_default();
                 Some(
                     if let (Some(input), Some(source)) = (scoped_source.as_mut(), paired) {
-                        input.operation.source_comments(&source)?
+                        input
+                            .operation
+                            .source_comments(&source)
+                            .map_err(|error| naming_truncated_part(error, name))?
                     } else {
-                        oxoffice_docx_oxml::comments::CT_Comments::from_xml(xml)?
+                        oxoffice_docx_oxml::comments::CT_Comments::from_xml(xml)
+                            .map_err(|error| naming_truncated_part(error, name))?
                     },
                 )
             }

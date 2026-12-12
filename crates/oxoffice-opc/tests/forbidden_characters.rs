@@ -52,6 +52,13 @@ fn a_forbidden_character_is_found_at_any_offset_and_a_valid_one_with_the_same_le
                 error.to_string().contains(&format!("U+{code_point:04X}")),
                 "{padding} {code_point}: {error}"
             );
+            // A byte order mark or a valid character before it do not hide it.
+            let after_valid = format!("\u{FEFF}\u{FF21}{xml}");
+            assert!(
+                OpcPackage::reject_part_xml_characters("/data/part.xml", after_valid.as_bytes())
+                    .is_err(),
+                "{padding} {code_point}"
+            );
         }
         let valid = format!("{}\u{FF21}\u{20AC}", " ".repeat(padding));
         OpcPackage::reject_part_xml_characters("/data/part.xml", valid.as_bytes())

@@ -2729,12 +2729,23 @@ fn fields_nested_past_the_limit_are_refused_and_those_within_it_read() {
 
 // The refusal names the part it came from, whichever story holds the fields.
 #[test]
-fn fields_nested_past_the_limit_in_a_header_or_a_note_name_their_part() {
-    for (part, end_tag) in [("header", "</w:hdr>"), ("footnotes", "</w:footnote>")] {
+fn fields_nested_past_the_limit_in_a_header_a_note_or_a_comment_name_their_part() {
+    for (part, end_tag) in [
+        ("header", "</w:hdr>"),
+        ("footnotes", "</w:footnote>"),
+        ("comments", "</w:comment>"),
+    ] {
         let mut doc = doc_with(&["body"]);
         doc.set_header("h");
         let id = doc.add_footnote("n");
         doc.paragraph_mut(0).unwrap().add_footnote_ref(id);
+        doc.add_comment_on_text(
+            "body",
+            "me",
+            "CM",
+            oxoffice_docx::TextCommentOptions::default(),
+        )
+        .unwrap();
         let bytes = doc.to_bytes().unwrap();
         let name = crate::support::package_parts(&bytes)
             .into_keys()
@@ -2749,9 +2760,9 @@ fn fields_nested_past_the_limit_in_a_header_or_a_note_name_their_part() {
         package.set_part(&name, deep.into_bytes());
         let mut out = std::io::Cursor::new(Vec::new());
         package.write_to(&mut out).unwrap();
+        // A comment part is read when the document opens, the others when its fields are listed.
         let error = Document::from_bytes(&out.into_inner())
-            .unwrap()
-            .fields()
+            .and_then(|doc| doc.fields())
             .err()
             .unwrap_or_else(|| panic!("33 nested fields in {part} are refused"))
             .to_string();
@@ -2786,7 +2797,9 @@ fn rebuilding_the_generated_tables_of_a_document_of_table_cells_grows_with_its_c
         doc.rebuild_generated_tables().unwrap();
         start.elapsed().as_secs_f64()
     };
-    let (small, large) = (rebuild(50), rebuild(200));
+    // The least of two runs of each: a loaded runner slows one run, not both.
+    let least = |cells| rebuild(cells).min(rebuild(cells));
+    let (small, large) = (least(50), least(200));
     assert!(
         large < 7.0 * small,
         "50 cells took {small:.2} s, 200 cells {large:.2} s"
