@@ -16,12 +16,16 @@ impl<'a> Pager<'a> {
             .iter()
             .filter(|a| a.wrap != WrapType::None)
             .map(|a| PlacedWrap {
-                rect: anchored_rect(
+                rect: below_top_margin(
                     a,
-                    &self.furniture_geometry,
+                    anchored_rect(
+                        a,
+                        &self.furniture_geometry,
+                        &self.geometry,
+                        para_top,
+                        indent_left,
+                    ),
                     &self.geometry,
-                    para_top,
-                    indent_left,
                 ),
                 wrap: a.wrap,
                 dist_top: a.dist_top,
@@ -144,12 +148,16 @@ impl<'a> Pager<'a> {
             return;
         }
         for (anchor_idx, a) in anchored.iter().enumerate() {
-            let rect = anchored_rect(
+            let rect = below_top_margin(
                 a,
-                &self.furniture_geometry,
+                anchored_rect(
+                    a,
+                    &self.furniture_geometry,
+                    &self.geometry,
+                    para_top,
+                    indent_left,
+                ),
                 &self.geometry,
-                para_top,
-                indent_left,
             );
 
             if a.wrap != WrapType::None {

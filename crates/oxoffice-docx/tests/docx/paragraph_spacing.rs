@@ -1019,6 +1019,53 @@ fn header_text_with_no_channel_left_beside_an_object_starts_below_it() {
     }
 }
 
+/// Word wraps the text of the body around the objects of a header that ask
+/// for it, and starts it below one as wide as the text.
+#[test]
+fn an_object_of_the_header_that_wraps_pushes_the_body_below_it() {
+    // A full width object 100 pt tall in the header, at its top.
+    let body_line = |wrap: &str| {
+        let header = format!(
+            r#"<w:p>{}<w:r><w:t>Head</w:t></w:r></w:p>"#,
+            floating_object(1, 7_000_000, 1_270_000, 0, 0, wrap),
+        );
+        baselines(&document_with(Story::Header, &header), &["Body"])[0]
+    };
+    let free = body_line("wp:wrapNone");
+    for wrap in [
+        r#"wp:wrapSquare wrapText="bothSides""#,
+        r#"wp:wrapThrough wrapText="bothSides""#,
+        "wp:wrapTopAndBottom",
+    ] {
+        let pushed = body_line(wrap);
+        // The header starts 36 pt down, the object is 100 pt tall.
+        assert!(pushed > 36.0 + 100.0, "{wrap}: the body is at {pushed}");
+        assert!(free < 100.0, "no wrap leaves the body at {free}");
+    }
+}
+
+/// An object in a band of its own across the text, 20 pt above its paragraph
+/// at the top of the page, is put at the top margin and not above it.
+#[test]
+fn a_top_and_bottom_object_is_not_placed_above_the_top_margin() {
+    let text_line = |y: i32| {
+        let body = format!(
+            r#"<w:p>{}<w:r><w:t>Below</w:t></w:r></w:p>"#,
+            floating_object(1, 914_400, 1_270_000, 0, y, "wp:wrapTopAndBottom"),
+        );
+        baselines(&doc_with_body(&body), &["Below"])[0]
+    };
+    let at_margin = text_line(0);
+    // Above the margin, 20 pt, it is brought down to it: the text is as low.
+    assert!(
+        (text_line(-254_000) - at_margin).abs() < 0.01,
+        "{} {at_margin}",
+        text_line(-254_000)
+    );
+    // Below the margin it keeps its place, 20 pt down: the line fits above it.
+    assert!(text_line(254_000) < at_margin - 20.0);
+}
+
 #[test]
 fn header_text_stays_beside_an_object_unless_its_channel_is_under_a_point() {
     // The text is 468 pt wide and the object keeps 9 pt of space on its right,

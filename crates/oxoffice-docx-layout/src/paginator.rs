@@ -55,8 +55,8 @@ mod table_rows;
 mod wraps;
 
 use anchors::{
-    AnchorPaintOwner, anchored_elements, anchored_rect, resolve_anchor_h, resolve_anchor_v,
-    translate_element_tree,
+    AnchorPaintOwner, anchored_elements, anchored_rect, below_top_margin, resolve_anchor_h,
+    resolve_anchor_v, translate_element_tree,
 };
 pub(crate) use anchors::{inline_shape_elements, shape_text_extent};
 use borders::{

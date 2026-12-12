@@ -569,3 +569,25 @@ pub(super) fn anchored_rect(
         height: anchor.height,
     }
 }
+
+/// An object that stands in a band of its own across the text, set relative
+/// to its paragraph, is not placed above the top margin: Word moves it down
+/// to the margin, where a negative offset in the first paragraph of a page
+/// would have it in the header's area.
+pub(super) fn below_top_margin(
+    anchor: &AnchoredDrawing,
+    mut rect: Rect,
+    body: &PageGeometry,
+) -> Rect {
+    if anchor.wrap == WrapType::TopAndBottom
+        && anchor.align_v.is_none()
+        && matches!(
+            anchor.rel_v,
+            ST_RelativeFromV::Paragraph | ST_RelativeFromV::Line
+        )
+        && rect.y < body.margin_top
+    {
+        rect.y = body.margin_top;
+    }
+    rect
+}

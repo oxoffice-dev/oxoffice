@@ -327,7 +327,7 @@ fn locate_furniture(
             .iter()
             .filter(|anchor| anchor.wrap != WrapType::None)
         {
-            wraps.push(PlacedWrap {
+            let placed = PlacedWrap {
                 rect: anchored_rect(
                     anchor,
                     geometry,
@@ -340,7 +340,11 @@ fn locate_furniture(
                 dist_bottom: anchor.dist_bottom,
                 dist_left: anchor.dist_left,
                 dist_right: anchor.dist_right,
-            });
+            };
+            wraps.push(placed);
+            // Word wraps the text of the body around the objects of a header
+            // or a footer that ask for it, as it does around its own.
+            body_frame_wraps.push(placed);
         }
         y += paragraph.content_height() + before_lines[index].iter().sum::<f64>();
         after = paragraph.space_after;

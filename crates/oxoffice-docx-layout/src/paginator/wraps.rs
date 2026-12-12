@@ -254,7 +254,7 @@ fn line_reservations(
                     Some(ForcedBreakKind::Line(clear)) if clear != LineClear::None => Some(clear),
                     _ => None,
                 });
-        if policy == WrapReflowPolicy::Furniture || clear.is_some() {
+        {
             let before = line_top;
             // Every sweep moves below at least one newly reached obstacle.
             // Reversed order and touching chains need at most this many sweeps.
@@ -286,13 +286,12 @@ fn line_reservations(
                     break;
                 }
             }
-            if policy == WrapReflowPolicy::Furniture {
-                line_top =
-                    below_closed_channel(wraps, line_top, line.height, text_left, text_right);
-            }
+            // A float that leaves no channel beside it keeps the text of the
+            // body off its band as it does that of a header.
+            line_top = below_closed_channel(wraps, line_top, line.height, text_left, text_right);
             let gap = line_top - before;
             if index == 0 {
-                offset_top = gap;
+                offset_top += gap;
             } else if gap > 0.0 {
                 before_lines.resize(index + 1, 0.0);
                 before_lines[index] = gap;
