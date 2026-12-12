@@ -856,10 +856,12 @@ pub(super) fn preserve_run_source(
                         || source_child_xml.starts_with("<!--")
                     {
                         output.push_str(&source_child_xml);
-                    } else if raw_ordinal.is_some() {
-                        output.push_str(&source_child(&content_source.scoped, source_span)?);
                     } else {
-                        output.push_str(&source_fragment(&source_child_xml, &context)?);
+                        output.push_str(&close_over_destination(
+                            &source_child_xml,
+                            &context,
+                            &destination,
+                        )?);
                     }
                     restored = true;
                 } else if !typed_authority {
@@ -888,4 +890,76 @@ pub(super) fn preserve_run_source(
     output.push_str(&generated[cursor..end]);
     output.push_str(&closing);
     retain_source_root_namespaces(&output, &shell_source.raw, destination_parent)
+}
+
+/// `xml`, a direct child of a run read under `context`, made correct under
+/// `destination`: only the bindings it references (by element or attribute
+/// name, or in a Markup Compatibility prefix list) that `destination` does
+/// not give the same namespace are declared on its root. Every other byte
+/// stays as written.
+pub(super) fn close_over_destination(
+    xml: &str,
+    context: &[(String, String)],
+    destination: &[(String, String)],
+) -> Result<String> {
+    fn map(bindings: &[(String, String)]) -> BTreeMap<String, String> {
+        bindings
+            .iter()
+            .filter_map(|(key, uri)| {
+                let prefix = if key == "xmlns" {
+                    ""
+                } else {
+                    key.strip_prefix("xmlns:")?
+                };
+                Some((prefix.to_owned(), uri.clone()))
+            })
+            .collect()
+    }
+    let context = map(context);
+    let destination = map(destination);
+    let mut needed = required_external_bindings(xml.as_bytes(), &context)?;
+    let mut reader = Reader::from_str(xml);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|error| Error::Other(error.to_string()))?
+        {
+            Event::Start(element) | Event::Empty(element) => {
+                for attribute in element.attributes().flatten() {
+                    if !matches!(
+                        attribute.key.local_name().as_ref(),
+                        b"Ignorable"
+                            | b"Requires"
+                            | b"ProcessContent"
+                            | b"MustUnderstand"
+                            | b"PreserveElements"
+                            | b"PreserveAttributes"
+                    ) {
+                        continue;
+                    }
+                    let value = oxoffice_core::xml::attribute_text(&attribute)
+                        .map_err(|error| Error::Other(error.to_string()))?;
+                    for token in value.split_ascii_whitespace() {
+                        let prefix = token.split_once(':').map_or(token, |(prefix, _)| prefix);
+                        if let Some(uri) = context.get(prefix) {
+                            needed
+                                .entry(prefix.to_owned())
+                                .or_insert_with(|| uri.clone());
+                        }
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    needed.retain(|prefix, uri| destination.get(prefix) != Some(uri));
+    if needed.is_empty() {
+        return Ok(xml.to_owned());
+    }
+    String::from_utf8(crate::document::close_content_fragment_namespaces(
+        xml.as_bytes(),
+        &needed,
+    )?)
+    .map_err(utf8_error)
 }
