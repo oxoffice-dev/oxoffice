@@ -250,10 +250,11 @@ impl<'a> Pager<'a> {
 
     /// Draw the rule between column tracks, when `w:sep` asked for one.
     fn draw_column_separators(&self, elements: &mut Vec<PositionedElement>) {
+        elements.extend(self.band_separators.iter().cloned());
         if !self.section_geometry.column_separator || self.tracks.len() < 2 {
             return;
         }
-        let top = self.page_geometry.margin_top;
+        let top = self.page_geometry.margin_top + self.band_top;
         let bottom = top + self.content_height;
         for pair in self.tracks.windows(2) {
             let x = (pair[0].x + pair[0].width + pair[1].x) / 2.0;

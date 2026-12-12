@@ -82,6 +82,11 @@ impl<'a> Pager<'a> {
             stop_at,
             stopped_at: None,
             trailing_run_page_break_before: None,
+            band_top: 0.0,
+            track_shift: 0.0,
+            band_fills: Vec::new(),
+            band_separators: Vec::new(),
+            balance_cap: None,
         };
         pager.begin_page();
         pager
@@ -95,6 +100,9 @@ impl<'a> Pager<'a> {
     pub(super) fn begin_page(&mut self) {
         self.next_repetition_scope = 1;
         self.track_index = 0;
+        self.band_top = 0.0;
+        self.band_fills.clear();
+        self.band_separators.clear();
         let mut page = self.section_geometry.without_columns();
         if self.section_geometry.mirror_margins && self.header_page_number.is_multiple_of(2) {
             std::mem::swap(&mut page.margin_left, &mut page.margin_right);
@@ -143,6 +151,7 @@ impl<'a> Pager<'a> {
         self.clear_header_and_footer(&mut page);
         self.content_height = page.content_height();
         let shift = page.margin_left - self.section_geometry.margin_left;
+        self.track_shift = shift;
         self.tracks = self
             .section_geometry
             .columns
@@ -189,7 +198,7 @@ impl<'a> Pager<'a> {
     }
 
     /// Narrow the body geometry to the active column track.
-    fn apply_active_track(&mut self) {
+    pub(super) fn apply_active_track(&mut self) {
         let Some(track) = self.tracks.get(self.track_index).copied() else {
             self.geometry = self.page_geometry.clone();
             self.transpose_body_band();
@@ -238,9 +247,10 @@ impl<'a> Pager<'a> {
         if self.track_index + 1 >= self.tracks.len() {
             return false;
         }
+        self.band_fills.push(self.cursor_y - self.band_top);
         self.track_index += 1;
         self.apply_active_track();
-        self.cursor_y = 0.0;
+        self.cursor_y = self.band_top;
         self.has_content_flag = false;
         true
     }
@@ -269,7 +279,14 @@ impl<'a> Pager<'a> {
     /// spacing can shrink the gap below that space after, which then gives
     /// back part of the cursor.
     pub(super) fn space_before(&self, para: &ParagraphBlock) -> f64 {
-        if self.cursor_y == 0.0 {
+        // A band of columns opened lower on the page starts its first column
+        // below the text before it, and its other columns at the band's top.
+        let column_top = if self.track_index > 0 {
+            self.band_top
+        } else {
+            0.0
+        };
+        if self.cursor_y == column_top {
             if self.page_number == 1 && self.track_index == 0 && !self.has_content() {
                 if para.auto_space_before {
                     0.0

@@ -251,6 +251,10 @@ pub struct LayoutInput {
     /// compatibility mode, so a paragraph that holds only the break leaves no
     /// empty line at the top of the next page.
     pub split_page_break_and_paragraph_mark: bool,
+    /// Whether `w:compat/w:noColumnBalance` is on, which keeps Word from
+    /// balancing the columns of a section that a continuous section break
+    /// ends. Word otherwise evens out their heights on the page of the break.
+    pub no_column_balance: bool,
     /// Document-wide OfficeMath defaults from the settings part.
     pub math_properties: Option<MathProperties>,
     /// Document-wide note policies from the settings part, footnotes then endnotes.

@@ -127,7 +127,17 @@ impl<'a> Pager<'a> {
 
     /// Content height still usable by body text on this page.
     pub(super) fn available_height(&self) -> f64 {
-        (self.content_height - self.reserved_height()).max(0.0)
+        self.column_bottom(self.reserved_height()).max(0.0)
+    }
+
+    /// Where the body's columns end, above a note area `notes_height` tall:
+    /// higher while the band of columns is being balanced.
+    pub(super) fn column_bottom(&self, notes_height: f64) -> f64 {
+        let bottom = self.content_height - notes_height;
+        match self.balance_cap {
+            Some((page, cap)) if page == self.page_number => bottom.min(self.band_top + cap),
+            _ => bottom,
+        }
     }
 
     /// What the note area would cost if `lines` were placed on this page,
@@ -152,7 +162,7 @@ impl<'a> Pager<'a> {
         let body_height = self.cursor_y + lines.iter().map(|line| line.height).sum::<f64>();
         let plan = self.note_fragments(&self.pending_notes, &fresh, body_height);
         if plan.accepts_fresh {
-            (self.content_height - plan.height).max(0.0)
+            self.column_bottom(plan.height).max(0.0)
         } else {
             0.0
         }
@@ -203,7 +213,7 @@ impl<'a> Pager<'a> {
 
             let body_height = start_y + used + line.height;
             let plan = self.note_fragments(&self.pending_notes, &fresh, body_height);
-            if !plan.accepts_fresh || body_height > self.content_height - plan.height + 0.01 {
+            if !plan.accepts_fresh || body_height > self.column_bottom(plan.height) + 0.01 {
                 let page_is_empty = !self.has_content() && used == 0.0 && index == 0;
                 if !page_is_empty {
                     return index;
