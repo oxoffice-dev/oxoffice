@@ -3310,15 +3310,20 @@ fn a_long_run_of_spaces_lays_out_in_linear_time() {
 // A font that is not installed is drawn by the bundled face that has its
 // metrics when there is one (Helvetica, Courier), and else by the face of the
 // class the font table gives it: serif for `w:family` roman, sans for swiss,
-// fixed pitch for `w:pitch` fixed. Arial Narrow has no bundled clone and no
-// wider face is closer than the old fallback.
+// fixed pitch for `w:pitch` fixed. Arial Narrow is Liberation Sans scaled to
+// 82 % of its width.
 #[test]
 fn a_missing_font_falls_back_to_a_face_of_its_class() {
     use oxoffice_docx::FontDefinition;
     // (font, its font table record, the face that draws it, its name in the note)
     let cases = [
         ("Helvetica", None, "LiberationSans", "Liberation Sans"),
-        ("Arial Narrow", None, "Carlito", "Carlito"),
+        (
+            "Arial Narrow",
+            None,
+            "LiberationSansNarrow",
+            "Liberation Sans Narrow",
+        ),
         ("Courier", None, "LiberationMono", "Liberation Mono"),
         (
             "Bookman Old Style",

@@ -6,6 +6,7 @@ pub mod font;
 pub mod font_embedding;
 pub mod glyph_coverage;
 pub mod line;
+mod narrow;
 mod outline;
 pub mod output;
 pub mod paint;
