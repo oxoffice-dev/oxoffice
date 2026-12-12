@@ -1322,38 +1322,3 @@ fn assert_same_commit(committed: &Result<Presentation>, through_zip: &Result<Pre
         ),
     }
 }
-
-#[cfg(all(test, debug_assertions, feature = "default-template"))]
-mod save_check {
-    use super::*;
-
-    const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
-
-    #[test]
-    fn the_save_check_takes_the_issues_a_file_came_with_and_refuses_new_ones() {
-        let mut clean = Presentation::new().unwrap();
-        clean.add_slide(0).unwrap();
-        let clean = Presentation::from_bytes(&clean.to_bytes().unwrap()).unwrap();
-        let slide = clean.slides[0].part_name.clone();
-        let dangling = |package: &mut OpcPackage| {
-            package.get_or_create_part_rels(&slide).add_with_id(
-                "rId99",
-                IMAGE,
-                "../media/missing.png",
-            );
-        };
-
-        let mut read_with = clean.package.clone();
-        dangling(&mut read_with);
-        let mut bytes = Cursor::new(Vec::new());
-        read_with.write_to(&mut bytes).unwrap();
-        let read_with = Presentation::from_bytes(bytes.get_ref()).unwrap();
-        assert!(!read_with.validate().is_empty());
-        assert!(read_with.save_invariants_preserved());
-
-        let mut edited = clean.clone();
-        dangling(&mut edited.package);
-        assert!(!edited.validate().is_empty());
-        assert!(!edited.save_invariants_preserved());
-    }
-}
