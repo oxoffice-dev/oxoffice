@@ -7,9 +7,9 @@ use std::io::Cursor;
 
 use oxoffice_opc::OpcPackage;
 use oxoffice_pptx::{
-    Comment, CommentAuthor, Emu, Error, Fill, HeaderFooter, HeaderFooterDate, ImportSlideOptions,
-    Presentation, Section, ShapeOwner, SlideRef, TransitionDirection, TransitionKind,
-    ValidationIssue,
+    ChartData, ChartKind, Comment, CommentAuthor, Emu, Error, Fill, HeaderFooter, HeaderFooterDate,
+    ImportSlideOptions, Presentation, Section, ShapeOwner, SlideRef, TransitionDirection,
+    TransitionKind, ValidationIssue,
 };
 
 use crate::support::{corpus_deck, new_deck, reopen};
@@ -2363,12 +2363,41 @@ const MISSING_IMAGE: &str = "../media/missing.png";
 const IMAGE_RELATIONSHIP: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
+/// Where the first slide of [`deck_with_a_missing_image`] relates to the
+/// missing image.
+#[derive(Clone, Copy, Debug)]
+enum MissingImage {
+    /// On the slide, named by nothing.
+    Unnamed,
+    /// On the slide, shown by a picture, its last shape.
+    Shown,
+    /// On a chart of the slide, its last shape, named by nothing.
+    OnChart,
+}
+
 /// A deck read from bytes whose first slide and its layout relate to an
 /// image part the package does not hold: on the layout nothing names it; on
-/// the slide, with `shown`, a picture (the last shape) shows it, else nothing
-/// names it either.
-fn deck_with_a_missing_image(shown: bool) -> Presentation {
+/// the slide as `place` says.
+fn deck_with_a_missing_image(place: MissingImage) -> Presentation {
+    let shown = matches!(place, MissingImage::Shown);
     let mut deck = deck_with_titles(&["First", "Second"]);
+    if let MissingImage::OnChart = place {
+        let data = ChartData {
+            categories: vec!["North".to_owned(), "South".to_owned()],
+            series: vec![("Sales".to_owned(), vec![1.0, 2.0])],
+            ..ChartData::default()
+        };
+        deck.add_chart(
+            0,
+            ChartKind::Bar,
+            Emu(0),
+            Emu(0),
+            Emu(914_400),
+            Emu(914_400),
+            &data,
+        )
+        .unwrap();
+    }
     if shown {
         let mut pixmap = tiny_skia::Pixmap::new(2, 2).unwrap();
         pixmap.fill(tiny_skia::Color::from_rgba8(200, 20, 20, 255));
@@ -2393,7 +2422,22 @@ fn deck_with_a_missing_image(shown: bool) -> Presentation {
         image.target = MISSING_IMAGE.to_owned();
         package.remove_part(&part);
     } else {
-        package.get_or_create_part_rels(slide).add_with_id(
+        let owner = match place {
+            MissingImage::OnChart => {
+                let chart = package
+                    .get_part_rels(slide)
+                    .unwrap()
+                    .items
+                    .iter()
+                    .find(|item| item.rel_type.ends_with("/chart"))
+                    .expect("the slide relates to its chart")
+                    .target
+                    .clone();
+                OpcPackage::resolve_rel_target(slide, &chart)
+            }
+            _ => slide.to_owned(),
+        };
+        package.get_or_create_part_rels(&owner).add_with_id(
             "rId99",
             IMAGE_RELATIONSHIP,
             MISSING_IMAGE,
@@ -2426,16 +2470,17 @@ type SlideCopy = fn(&mut Presentation, &Presentation);
 #[test]
 fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
     // Real files carry relationships to parts that are not there: a copy
-    // keeps them as they read, where it used to refuse the whole call.
-    // (path, inside the deck, relationships after it, unnamed and shown)
-    let rows: &[(&str, SlideCopy, bool, [usize; 2])] = &[
+    // keeps them as they read, where it used to refuse the whole call. A
+    // duplicate inside the deck shares its chart, an import copies it.
+    // (path, inside the deck, relationships after it, for each place)
+    let rows: &[(&str, SlideCopy, bool, [usize; 3])] = &[
         (
             "duplicate_slide",
             |deck, _| {
                 deck.duplicate_slide(0).unwrap();
             },
             true,
-            [3, 3],
+            [3, 3, 2],
         ),
         (
             "duplicate_layout",
@@ -2444,7 +2489,7 @@ fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
                     .unwrap();
             },
             true,
-            [3, 3],
+            [3, 3, 3],
         ),
         (
             "duplicate_shape onto another slide",
@@ -2454,7 +2499,7 @@ fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
                     .unwrap();
             },
             true,
-            [2, 3],
+            [2, 3, 3],
         ),
         (
             "import_slide",
@@ -2462,7 +2507,7 @@ fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
                 deck.import_slide(source, 0, None, None).unwrap();
             },
             false,
-            [1, 1],
+            [1, 1, 1],
         ),
         (
             "import_slides, keeping the source formatting",
@@ -2474,23 +2519,28 @@ fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
                 deck.import_slides(source, &[0, 1], &options, &[]).unwrap();
             },
             false,
-            [2, 2],
+            [2, 2, 2],
         ),
     ];
-    for (shown, column) in [(false, 0), (true, 1)] {
-        let source = deck_with_a_missing_image(shown);
+    let places = [
+        MissingImage::Unnamed,
+        MissingImage::Shown,
+        MissingImage::OnChart,
+    ];
+    for (column, place) in places.into_iter().enumerate() {
+        let source = deck_with_a_missing_image(place);
         for (path, copy, inside, expected) in rows {
             let mut deck = if *inside { source.clone() } else { new_deck() };
             copy(&mut deck, &source);
             assert_eq!(
                 missing_image_relationships(&deck),
                 expected[column],
-                "{path}, shown: {shown}"
+                "{path}, {place:?}"
             );
             assert_eq!(
                 missing_image_relationships(&reopen(&deck)),
                 expected[column],
-                "{path} reopened, shown: {shown}"
+                "{path} reopened, {place:?}"
             );
         }
     }
