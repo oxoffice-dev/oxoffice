@@ -88,7 +88,9 @@ The bound is a growth per unit added: `(large - small) / (units_large -
 units_small) <= SLOPE`, with `SLOPE = 256` bytes per added paragraph for the
 per-call docx tests (a call that edits its element allocates a few kilobytes
 whatever the body; one that copies the document allocates the document), a
-slope per row for the table setters, owner reads and long cells, per slide for
+slope per row for the table setters, owner reads and long cells, per header
+paragraph for the calls that write a header (`HEADER_SLOPE`, the part rewritten;
+the adds keep a band of 200 KB, the owners of the part read again), per slide for
 pptx, and per row for the single-cell calls of xlsx. A read that is expected to
 grow with the document (a whole-document read, a bulk read of cells) keeps a
 linear bound: its bytes at the large size stay under a few times those at the

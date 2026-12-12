@@ -2148,8 +2148,9 @@ impl Document {
         references.iter().find(|reference| {
             reference.hdr_ftr_type == hdr_type
                 && self
-                    .load_header_footer(&reference.rel_id, is_header)
-                    .is_some()
+                    .header_footer_part_name(&reference.rel_id, is_header)
+                    .and_then(|part_name| self.header_footer_root(&part_name, is_header))
+                    .is_some_and(|read| read.usable)
         })
     }
 }
@@ -2472,6 +2473,63 @@ pub(super) mod tests {
             document
                 .header_text()
                 .is_some_and(|text| text.contains("added"))
+        );
+    }
+
+    #[test]
+    fn appended_content_reports_the_item_index_of_its_first_block() {
+        let story_of = |document: &Document, kind| {
+            document
+                .stories()
+                .unwrap()
+                .into_iter()
+                .find(|story| story.kind() == kind)
+                .unwrap()
+        };
+        let mut document = with_header_picture();
+        // Twice, the second time on what the first one wrote.
+        for kind in [StoryKind::Header, StoryKind::Header] {
+            // The section story is looked up first, as the binding does.
+            let story = document
+                .section_story(0, HeaderFooterKind::Header, HdrFtrType::Default)
+                .unwrap()
+                .unwrap()
+                .story()
+                .clone();
+            assert_eq!(story, story_of(&document, kind));
+            let before = document.story_items(&story).unwrap().len();
+            let index = document.append_content(&story, paragraph("added")).unwrap();
+            assert_eq!(index, before);
+            // The insert kept the part's read for the bytes it wrote: the
+            // next section story lookup does not read the part again.
+            let xml = document.package.get_part(story.part_name()).unwrap();
+            let content = (xml.len(), structural_fingerprint(xml).unwrap());
+            assert!(
+                document.header_footer_roots.lock().unwrap().0[story.part_name()][1]
+                    .as_ref()
+                    .is_some_and(|(read, root)| *read == content && root.usable)
+            );
+            let items = document
+                .story_items(&story_of(&document, kind))
+                .unwrap()
+                .iter()
+                .map(|item| item.kind())
+                .collect::<Vec<_>>();
+            assert_eq!(items.len(), before + 1);
+            assert_eq!(items[index], StoryItemKind::Paragraph);
+        }
+        let body = story_of(&document, StoryKind::Body);
+        assert!(
+            document
+                .append_content(&body, paragraph("added"))
+                .is_err_and(|error| error.to_string().contains("other than the body"))
+        );
+        assert_eq!(
+            document
+                .section_story(0, HeaderFooterKind::Header, HdrFtrType::Default)
+                .unwrap()
+                .map(|story| story.story().clone()),
+            Some(story_of(&document, StoryKind::Header))
         );
     }
 

@@ -626,6 +626,7 @@ impl Document {
             bundled_fallback_layout_engine: Mutex::new(None),
             in_place: Box::default(),
             parsed,
+            header_footer_roots: Arc::default(),
             main_body_scans: Arc::new(Mutex::new(MainBodyScans {
                 serialized: serialized_blocks,
                 ..MainBodyScans::default()
