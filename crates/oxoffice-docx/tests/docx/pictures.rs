@@ -3786,6 +3786,25 @@ fn vml_shapes_are_drawn_with_their_fill_outline_turn_and_group_space() {
             ],
         ),
         (
+            "relative path commands move from the current point",
+            pict(&format!(
+                r##"<v:shape style="position:absolute;margin-left:100pt;margin-top:100pt;width:80pt;height:40pt;{page}" coordsize="100,100" path="m50,50r50,50"/>"##
+            )),
+            vec![(
+                "box",
+                [140, 120, 40, 20],
+                Some("FFFFFF@1.0".into()),
+                Some(0.75),
+            )],
+        ),
+        (
+            "a relative curve starts from the current point too",
+            pict(&format!(
+                r##"<v:shape style="position:absolute;margin-left:100pt;margin-top:100pt;width:80pt;height:40pt;{page}" coordsize="100,100" path="m50,50v10,0,20,0,50,50" filled="f"/>"##
+            )),
+            vec![("curve", [140, 120, 40, 20], None, Some(0.75))],
+        ),
+        (
             "a shape of an unknown preset type draws nothing",
             pict(
                 r##"<v:shape type="#_x0000_t9" style="width:60pt;height:40pt" fillcolor="#090909"/>"##,
@@ -3930,6 +3949,13 @@ fn a_drawingml_text_box_is_drawn_with_its_outline_gradient_and_dash() {
             Some(("none", Some((2.0, Some(vec![6.0, 2.0]))))),
         ),
         (
+            "a custom dash",
+            floating(
+                r#"<a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:custDash><a:ds d="300000" sp="100000"/></a:custDash></a:ln>"#,
+            ),
+            Some(("none", Some((2.0, Some(vec![6.0, 2.0]))))),
+        ),
+        (
             "gradient, floating",
             floating(gradient),
             Some(("linear", None)),
@@ -3968,6 +3994,221 @@ fn a_drawingml_text_box_is_drawn_with_its_outline_gradient_and_dash() {
         });
         assert_eq!(found, expected, "{name}");
     }
+}
+
+// The gradient a `v:fill` makes follows its angle, focus, `colors` and focus
+// position, and a dashed outline its `dashstyle`, a name or lengths in widths.
+#[test]
+fn vml_gradients_and_dashes_follow_the_attributes_of_the_fill_and_the_stroke() {
+    use oxoffice_layout::{Paint, PositionedElement};
+    let hex = |color: oxoffice_layout::Color| {
+        format!(
+            "{:02X}{:02X}{:02X}",
+            (color.r * 255.0).round() as u8,
+            (color.g * 255.0).round() as u8,
+            (color.b * 255.0).round() as u8
+        )
+    };
+    let sign = |value: f64| {
+        if value.abs() < 1e-6 {
+            0
+        } else {
+            value.signum() as i32
+        }
+    };
+    // The first fill paint (its kind, direction or centre, and stops) and the
+    // first stroke dash of a 100 by 40 pt box at (72, 72).
+    type Drawn = ((String, Vec<(f64, String)>), Option<Vec<f64>>);
+    let draw = |fill: &str, stroke: &str| -> Drawn {
+        let body = paragraph_with(&format!(
+            r##"<w:pict><v:rect style="width:100pt;height:40pt" fillcolor="#FF0000" strokecolor="#00AA00" strokeweight="2pt"><v:fill {fill}/>{stroke}</v:rect></w:pict>"##
+        ));
+        let result = doc_with_picture_body(&body).layout().unwrap();
+        let (mut paint, mut dash) = (None, None);
+        oxoffice_layout::walk(
+            &result.layout.pages[0].elements,
+            &mut |element, transform| {
+                let PositionedElement::Path(path) = element else {
+                    return;
+                };
+                if paint.is_none() {
+                    paint = path.fill.as_ref().map(|fill| match fill {
+                        Paint::Linear {
+                            start, end, stops, ..
+                        } => {
+                            let (start, end) = (transform.apply(*start), transform.apply(*end));
+                            (
+                                format!(
+                                    "linear {} {}",
+                                    sign(end.x - start.x),
+                                    sign(end.y - start.y)
+                                ),
+                                stops.iter().map(|s| (s.offset, hex(s.color))).collect(),
+                            )
+                        }
+                        Paint::Radial { center, stops, .. } => {
+                            let at = transform.apply(*center);
+                            (
+                                format!("radial {} {}", at.x.round(), at.y.round()),
+                                stops.iter().map(|s| (s.offset, hex(s.color))).collect(),
+                            )
+                        }
+                        Paint::Solid(color) => (format!("solid {}", hex(*color)), Vec::new()),
+                        _ => ("other".to_owned(), Vec::new()),
+                    });
+                }
+                dash = dash
+                    .take()
+                    .or(path.stroke.as_ref().and_then(|s| s.dash.clone()));
+            },
+        );
+        (paint.expect("a filled path"), dash)
+    };
+    let gradient = |attributes: &str| {
+        draw(
+            &format!(r##"type="gradient" color2="#0000FF" {attributes}"##),
+            "",
+        )
+        .0
+    };
+    // Angle 0 runs from the top, where the second colour is, to the bottom.
+    let two = |first: &str, second: &str| vec![(0.0, first.to_owned()), (1.0, second.to_owned())];
+    let rows = [
+        (
+            "angle 0",
+            r#"angle="0""#,
+            "linear 0 1",
+            two("0000FF", "FF0000"),
+        ),
+        (
+            "angle 90",
+            r#"angle="90""#,
+            "linear 1 0",
+            two("0000FF", "FF0000"),
+        ),
+        (
+            "angle 180",
+            r#"angle="180""#,
+            "linear 0 -1",
+            two("0000FF", "FF0000"),
+        ),
+        (
+            "a negative angle swaps the colours",
+            r#"angle="-45""#,
+            "linear -1 1",
+            two("FF0000", "0000FF"),
+        ),
+        (
+            "a focus of 100 % swaps them",
+            r#"focus="100%""#,
+            "linear 0 1",
+            two("FF0000", "0000FF"),
+        ),
+        (
+            "a focus of 50 % is axial",
+            r#"focus="50%""#,
+            "linear 0 1",
+            vec![
+                (0.0, "FF0000".into()),
+                (0.5, "0000FF".into()),
+                (1.0, "FF0000".into()),
+            ],
+        ),
+        (
+            "colors give the stops",
+            r#"colors="0 red;.5 yellow;1 blue""#,
+            "linear 0 1",
+            vec![
+                (0.0, "FF0000".into()),
+                (0.5, "FFFF00".into()),
+                (1.0, "0000FF".into()),
+            ],
+        ),
+    ];
+    for (name, attributes, direction, stops) in rows {
+        assert_eq!(
+            gradient(attributes),
+            (direction.to_owned(), stops),
+            "{name}"
+        );
+    }
+    // The point is a quarter in and three quarters down; the second colour is
+    // there, the first at the edge.
+    let radial = draw(
+        r##"type="gradientRadial" color2="#0000FF" focusposition=".25,.75""##,
+        "",
+    )
+    .0;
+    assert_eq!(
+        radial,
+        ("radial 97 102".to_owned(), two("0000FF", "FF0000"))
+    );
+    let dashes = [
+        (
+            "a named dash",
+            r#"<v:stroke dashstyle="dot"/>"#,
+            Some(vec![2.0, 6.0]),
+        ),
+        (
+            "lengths in widths",
+            r#"<v:stroke dashstyle="4 2"/>"#,
+            Some(vec![8.0, 4.0]),
+        ),
+        ("solid", r#"<v:stroke dashstyle="solid"/>"#, None),
+    ];
+    for (name, stroke, expected) in dashes {
+        assert_eq!(draw("", stroke).1, expected, "{name}");
+    }
+}
+
+// The text of a `v:textbox` keeps its tables, and its shape grows to the text
+// when either the shape or the text box says so (Word writes it on the text
+// box): then no line is hidden for want of room.
+#[test]
+fn a_vml_text_box_draws_its_tables_and_all_its_lines_when_it_fits_its_text() {
+    use oxoffice_layout::PositionedElement;
+    let page = "mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let lines = (1..=8)
+        .map(|n| format!("<w:p><w:r><w:t>Line{n}</w:t></w:r></w:p>"))
+        .collect::<String>();
+    let table = r#"<w:tbl><w:tblPr><w:tblW w:w="3000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="1500"/><w:gridCol w:w="1500"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>CellA</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>CellB</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"#;
+    let drawn = |shape_style: &str, text_box_style: &str, content: &str| {
+        let body = paragraph_with(&format!(
+            r##"<w:pict><v:shape type="#_x0000_t202" style="position:absolute;margin-left:100pt;margin-top:100pt;width:150pt;height:40pt;{shape_style};{page}" filled="f" stroked="f"><v:textbox style="{text_box_style}"><w:txbxContent>{content}</w:txbxContent></v:textbox></v:shape></w:pict>"##
+        ));
+        let result = doc_with_picture_body(&body).layout().unwrap();
+        let mut text = String::new();
+        oxoffice_layout::walk(&result.layout.pages[0].elements, &mut |element, _| {
+            if let PositionedElement::Text(run) = element {
+                text.push_str(&run.text);
+            }
+        });
+        text
+    };
+    let with_table = drawn(
+        "mso-fit-shape-to-text:t",
+        "",
+        &format!("<w:p><w:r><w:t>Before</w:t></w:r></w:p>{table}"),
+    );
+    assert!(
+        ["Before", "CellA", "CellB"]
+            .iter()
+            .all(|word| with_table.contains(word)),
+        "{with_table}"
+    );
+    let all = |text: &str| (1..=8).all(|n| text.contains(&format!("Line{n}")));
+    assert!(
+        !all(&drawn("", "", &lines)),
+        "a fixed box hides the lines that do not fit"
+    );
+    assert!(
+        all(&drawn("mso-fit-shape-to-text:t", "", &lines)),
+        "on the shape"
+    );
+    assert!(
+        all(&drawn("", "mso-fit-shape-to-text:t", &lines)),
+        "on the text box"
+    );
 }
 
 #[test]

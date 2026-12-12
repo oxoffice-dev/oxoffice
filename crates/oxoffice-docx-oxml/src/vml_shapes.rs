@@ -265,6 +265,8 @@ struct ShapeType {
 /// What a `v:textbox` of the shape being read said before its content.
 struct TextBox {
     inset: Option<String>,
+    /// The `style` of the `v:textbox`, where Word writes `mso-fit-shape-to-text`.
+    style: String,
 }
 
 /// The shapes `raw`, a `w:pict`, holds, as a drawing layout can place. `None`
@@ -302,13 +304,24 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
                     if is_start && skipped == 1 && is_text_content && text_box.is_some() {
                         // The content of the text box of the shape being
                         // read; it consumes through its own end tag.
-                        let body =
-                            crate::drawing::text_box_body(&mut reader, element, None, 0).ok()?;
-                        let inset = text_box.as_ref().and_then(|text| text.inset.clone());
-                        if let Some(pending) = open.last_mut()
+                        let Ok(body) = crate::drawing::text_box_body(&mut reader, element, None, 0)
+                        else {
+                            // The reader stands inside the text, so nothing
+                            // after it can be read: keep the shapes done.
+                            left_out.get_or_insert((
+                                open.last().map_or_else(
+                                    || "VML shape".to_owned(),
+                                    |pending| shape_subject(pending.kind),
+                                ),
+                                "its text box cannot be read".to_owned(),
+                            ));
+                            break;
+                        };
+                        if let Some(text) = text_box.as_ref()
+                            && let Some(pending) = open.last_mut()
                             && pending.kind != Kind::Group
                         {
-                            pending.text = Some(Box::new(text_shape(&body, inset, pending)));
+                            pending.text = Some(Box::new(text_shape(&body, text, pending)));
                         }
                         text_box = None;
                     } else if is_start {
@@ -335,6 +348,8 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
                         if local == b"textbox" && !open.is_empty() {
                             text_box = Some(TextBox {
                                 inset: unqualified_attribute(&reader, element, b"inset"),
+                                style: unqualified_attribute(&reader, element, b"style")
+                                    .unwrap_or_default(),
                             });
                         }
                     }
@@ -550,13 +565,9 @@ fn shape_subject(kind: Kind) -> String {
 
 /// The text box of a shape, as `body` holds it, in a shape whose style and
 /// `v:textbox` say how it fits and how far its text keeps from the edge.
-fn text_shape(
-    body: &crate::document::CT_Body,
-    inset: Option<String>,
-    pending: &Pending,
-) -> CT_Shape {
+fn text_shape(body: &crate::document::CT_Body, text_box: &TextBox, pending: &Pending) -> CT_Shape {
     let mut insets = TextInsets::default();
-    if let Some(inset) = inset {
+    if let Some(inset) = &text_box.inset {
         let sides: Vec<&str> = inset.split(',').collect();
         let side = |index: usize, default: Emu| {
             sides
@@ -573,10 +584,16 @@ fn text_shape(
             bottom: side(3, insets.bottom),
         };
     }
+    let fits = |style: &str| {
+        style_value(style, "mso-fit-shape-to-text")
+            .is_some_and(|value| value == "t" || value == "true")
+    };
     CT_Shape {
+        // The body keeps tables and controls; the paragraphs serve readers
+        // that know no more than those.
         text: body.paragraphs().cloned().collect(),
-        grows_to_fit_text: style_value(&pending.style, "mso-fit-shape-to-text")
-            .is_some_and(|value| value == "t" || value == "true"),
+        text_body: Some(body.clone()),
+        grows_to_fit_text: fits(&text_box.style) || fits(&pending.style),
         text_insets: insets,
         ..CT_Shape::default()
     }
