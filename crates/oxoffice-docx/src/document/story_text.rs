@@ -465,6 +465,8 @@ pub(super) fn bookmark_marker_spans(xml: &[u8]) -> Result<Vec<BookmarkMarkerSpan
                         word_prefixes,
                         opaque: !modeled,
                         typed_sdt_content_seen: false,
+                        sdt_ends: None,
+                        text_visible: std::cell::Cell::new(None),
                     });
                 }
             }
@@ -811,6 +813,8 @@ pub(super) fn story_item_text(
                     word_prefixes,
                     opaque,
                     typed_sdt_content_seen: false,
+                    sdt_ends: None,
+                    text_visible: std::cell::Cell::new(None),
                 });
             }
             Event::Empty(element) => {
@@ -1213,6 +1217,8 @@ pub(super) fn replace_story_item_text(
                     word_prefixes,
                     opaque,
                     typed_sdt_content_seen: false,
+                    sdt_ends: None,
+                    text_visible: std::cell::Cell::new(None),
                 });
             }
             Event::Empty(element) => {

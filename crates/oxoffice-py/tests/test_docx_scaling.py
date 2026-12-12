@@ -31,7 +31,7 @@ from PIL import ImageFont
 from oxoffice.docx import (WD_ALIGN_PARAGRAPH, WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT,
                    XL_CHART_TYPE, CategoryChartData, Inches, Pt, RGBColor)
 
-from builders import edit_cost_docx, noise_png, redline_docx
+from builders import edit_cost_docx, nested_controls_docx, noise_png, redline_docx
 from scaling_bytes import (CALLS, TIMED as TIMED_MODE, assert_time, check_first, check_growth, measure,
                            slope)
 
@@ -1020,6 +1020,47 @@ def test_redline_read_grows_no_faster_than_the_document(redline_documents, name)
     assert large.bytes < LINEAR * small.bytes, (
         f"{name}: {large.bytes} bytes at {LARGE * REDLINE} paragraphs, {small.bytes} at {REDLINE}")
     assert_time(name, small, large, TIME_LINEAR, FLOOR_MS, SLOW)
+
+
+# Reading content controls nested in one another costs each control once: the bytes grow with the depth, not with the
+# square or the cube of it, as a read that parses every control again from its own start does. Documents NESTED and 4
+# times NESTED deep (the reader refuses over 64); a read linear in the depth allocates 4 times the bytes, a quadratic
+# one 16. The call is the least of CALLS reads.
+NESTED, NESTED_RATIO = 16, 8
+
+
+def one_paragraph_document():
+    doc = oxdocx.Document()
+    doc.add_paragraph("other")
+    return doc
+
+
+NESTED_READS = {
+    "Document.open": lambda path: lambda: oxdocx.Document.open(path),
+    "Document.text_report": lambda path: oxdocx.Document.open(path).text_report,
+    "Document.fields": lambda path: (lambda doc: lambda: doc.fields)(oxdocx.Document.open(path)),
+    # Against a document of one paragraph, so that no block is equal and copied before the comparison reaches the
+    # controls. A document is compared once: a second comparison would read the first one's changes.
+    "Document.compare": lambda path: lambda: oxdocx.Document.open(path).compare(
+        one_paragraph_document(), "Reviewer", STAMP),
+}
+
+
+@pytest.fixture(scope="module", params=["block", "run", "cell", "row"])
+def nested_documents(request, tmp_path_factory):
+    folder = tmp_path_factory.mktemp(f"scaling-nested-{request.param}")
+    return request.param, [nested_controls_docx(folder / f"{depth}.docx", depth, request.param)
+                           for depth in (NESTED, 4 * NESTED)]
+
+
+@pytest.mark.parametrize("name", sorted(NESTED_READS))
+def test_nested_content_control_read_grows_no_faster_than_the_depth(nested_documents, name):
+    owner, paths = nested_documents
+    reads = [NESTED_READS[name](path) for path in paths]
+    small, large = measure([lambda k, read=read: read for read in reads])
+    assert large.bytes < NESTED_RATIO * small.bytes, (
+        f"{name} ({owner} controls): {large.bytes} bytes at {4 * NESTED} deep, {small.bytes} at {NESTED}")
+    assert_time(name, small, large, NESTED_RATIO, FLOOR_MS, SLOW)
 
 
 # Row and cell setters edit their row or cell, so their cost does not grow with the table, nor do the property edits of

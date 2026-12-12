@@ -113,6 +113,8 @@ pub(super) fn scoped_alternate_text_box_copies(xml: &[u8]) -> Result<Vec<PairedT
                         word_prefixes: Arc::clone(&empty_word_prefixes),
                         opaque: !modeled,
                         typed_sdt_content_seen: false,
+                        sdt_ends: None,
+                        text_visible: std::cell::Cell::new(None),
                     });
                 }
             }
@@ -316,6 +318,8 @@ pub(super) fn paired_text_box_projection(
                         word_prefixes,
                         opaque: !modeled,
                         typed_sdt_content_seen: false,
+                        sdt_ends: None,
+                        text_visible: std::cell::Cell::new(None),
                     });
                     paths.push(path);
                     children.push(0);

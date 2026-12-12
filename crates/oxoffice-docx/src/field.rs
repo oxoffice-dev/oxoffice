@@ -9,7 +9,7 @@ use oxoffice_core::custom_properties::CustomPropertyValue;
 use oxoffice_core::xml::{XmlLexicalError, is_xml_1_0_character, validate_strict_xml_1_0};
 use oxoffice_core::xml_reader::NsReader;
 use oxoffice_docx_oxml::comments::CT_Comments;
-use oxoffice_docx_oxml::content_control::{CT_Sdt, SdtContent};
+use oxoffice_docx_oxml::content_control::{CT_Sdt, SdtContent, StorySdtOwner};
 use oxoffice_docx_oxml::document::{BodyContent, CT_Body, CT_Document, CT_SectPr};
 use oxoffice_docx_oxml::drawing::{CT_Drawing, CT_Inline};
 use oxoffice_docx_oxml::footnotes::CT_Footnotes;

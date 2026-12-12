@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// How many content controls may hold one another: the read, the comparison and the write recurse once per level, and
+/// a level holds about 4 KiB of stack in a release build, so 64 levels fit the 1 MiB that a Windows host gives a thread
+/// (`scripts/wheel_smoke.py`), where 256 did not. The deepest real file nests 3.
+const MAX_NESTED_CONTROLS: usize = 64;
+
 fn restore_namespace_depths(
     depths: &mut std::collections::HashMap<Vec<u8>, WordNamespaceBinding>,
     undo: Vec<(Vec<u8>, Option<WordNamespaceBinding>)>,
@@ -670,9 +675,9 @@ pub(super) fn admit_word_input_classified(
                     }
                 }
                 let cost = usize::from(control) + 16 * usize::from(textbox);
-                if control && controls == 256 {
+                if control && controls == MAX_NESTED_CONTROLS {
                     return Err(WordSourceFailure::resource(
-                        "content-control nesting exceeds inclusive limit 256".into(),
+                        "content-control nesting exceeds inclusive limit 64".into(),
                     ));
                 }
                 let next_cost =

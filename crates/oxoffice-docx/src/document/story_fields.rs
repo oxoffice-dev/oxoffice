@@ -233,8 +233,22 @@ pub(super) fn modeled_story_event(
         let word_prefixes = story_word_prefixes_at(element, &inherited, true)?;
         let raw_end = if empty {
             after
-        } else {
+        } else if local_name != b"sdt" {
             story_element_end(xml, before)?
+        } else if let Some(end) = stack
+            .iter()
+            .rev()
+            .find_map(|frame| frame.sdt_ends.as_ref()?.get(&before).copied())
+        {
+            end
+        } else {
+            // The controls inside this one are asked for next, each with the same read of the rest.
+            let mut ends = HashMap::new();
+            let end = story_element_end_noting(xml, before, Some(&mut ends))?;
+            if let Some(parent) = stack.last_mut() {
+                parent.sdt_ends = Some(Arc::new(ends));
+            }
+            end
         };
         let raw = xml
             .get(before..raw_end)

@@ -1478,7 +1478,7 @@ fn clone_non_control_sdt_content(content: &SdtContent) -> SdtContent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SdtOwner {
     Standalone,
     Body,
@@ -2774,6 +2774,61 @@ impl CT_Sdt {
     #[doc(hidden)]
     pub fn story_raw_is_typed(raw: &[u8], inherited: &[String], owner: StorySdtOwner) -> bool {
         let owner = owner.into();
+        let key = typed_verdicts::Key::new(raw, inherited, owner);
+        if let Some(verdict) = typed_verdicts::lookup(&key) {
+            // A verdict taken from the parse of an enclosing control must be
+            // the one a parse of this control alone gives.
+            debug_assert_eq!(
+                verdict,
+                Self::story_raw_is_typed_alone(raw, inherited, owner)
+            );
+            return verdict;
+        }
+        let _recording = typed_verdicts::Recording::start();
+        let verdict = Self::story_raw_is_typed_alone(raw, inherited, owner);
+        typed_verdicts::store(key, verdict);
+        verdict
+    }
+
+    /// The verdict a parse of a control holding this one has already given,
+    /// when it parsed it: `raw` is the control as written.
+    #[doc(hidden)]
+    pub fn remembered_typed_verdict(
+        raw: &[u8],
+        owner: StorySdtOwner,
+        bindings: &std::collections::BTreeMap<String, String>,
+    ) -> Option<bool> {
+        typed_verdicts::lookup(&typed_verdicts::Key::new(
+            raw,
+            &scope_of_bindings(bindings),
+            owner.into(),
+        ))
+    }
+
+    /// Keeps `verdict` for `remembered_typed_verdict`.
+    #[doc(hidden)]
+    pub fn remember_typed_verdict(
+        raw: &[u8],
+        owner: StorySdtOwner,
+        bindings: &std::collections::BTreeMap<String, String>,
+        verdict: bool,
+    ) {
+        typed_verdicts::store(
+            typed_verdicts::Key::new(raw, &scope_of_bindings(bindings), owner.into()),
+            verdict,
+        );
+    }
+
+    /// Runs `read`, which parses a document holding controls: the verdicts of
+    /// the controls nested in the one it parses are kept for
+    /// `remembered_typed_verdict`.
+    #[doc(hidden)]
+    pub fn remembering_typed_verdicts<T>(read: impl FnOnce() -> T) -> T {
+        let _recording = typed_verdicts::Recording::start();
+        read()
+    }
+
+    fn story_raw_is_typed_alone(raw: &[u8], inherited: &[String], owner: SdtOwner) -> bool {
         let Ok(admitted) = crate::document::admit_word_source(raw, inherited, None, Some(owner))
         else {
             return false;
@@ -2808,6 +2863,40 @@ impl CT_Sdt {
     }
 
     pub(crate) fn from_raw_with_mapped_context_and_maps(
+        raw: &[u8],
+        inherited: &[String],
+        owner: SdtOwner,
+        parent_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+        captured_map: Option<std::sync::Arc<crate::document::WordSourceMap>>,
+        source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+    ) -> Option<Self> {
+        if !typed_verdicts::is_recording() {
+            return Self::parse_raw_control(
+                raw,
+                inherited,
+                owner,
+                parent_facts,
+                captured_map,
+                source_maps,
+            );
+        }
+        // Inside the check of an enclosing control: its nested controls are
+        // parsed here, so their verdicts are kept for the story scan, which
+        // asks for each of them next.
+        let key = typed_verdicts::Key::new(raw, inherited, owner);
+        let parsed = Self::parse_raw_control(
+            raw,
+            inherited,
+            owner,
+            parent_facts,
+            captured_map,
+            source_maps,
+        );
+        typed_verdicts::store(key, parsed.is_some());
+        parsed
+    }
+
+    fn parse_raw_control(
         raw: &[u8],
         inherited: &[String],
         owner: SdtOwner,
@@ -3181,15 +3270,33 @@ impl CT_Sdt {
         work: &mut crate::text::WordOperationWork,
         emission: Option<&crate::text::FieldXmlEmission>,
     ) -> Result<()> {
+        self.write_xml_role_checked(writer, role, source_context, work, emission, true)
+    }
+
+    /// `preflight` is off for a control written by the control holding it
+    /// directly, whose own admission and check have already covered the whole
+    /// subtree: a check at each level reads the controls below it again, depth
+    /// times over.
+    fn write_xml_role_checked<W: Write>(
+        &self,
+        writer: &mut Writer<W>,
+        role: XmlWriteRole,
+        source_context: Option<&[(&str, &str)]>,
+        work: &mut crate::text::WordOperationWork,
+        emission: Option<&crate::text::FieldXmlEmission>,
+        preflight: bool,
+    ) -> Result<()> {
         let _source_scope =
             (role == XmlWriteRole::Source).then(|| crate::text::root_binding_scope(0));
-        crate::document::admit_word_model(crate::document::WordOwner::Control(self))?;
+        if preflight {
+            crate::document::admit_word_model(crate::document::WordOwner::Control(self))?;
+        }
         let budget = if role == XmlWriteRole::Publication {
             self.publication_budget(work)?
         } else {
             0
         };
-        if role == XmlWriteRole::Publication {
+        if role == XmlWriteRole::Publication && preflight {
             self.preflight_publication(work)?;
         }
         let mut start = crate::text::FieldXmlStart::new("w:sdt", emission)?;
@@ -3287,7 +3394,7 @@ impl CT_Sdt {
                     )?;
                 }
                 SdtContent::ContentControl(sdt) => {
-                    sdt.write_xml_role_in(writer, role, source_context, work, emission)?
+                    sdt.write_xml_role_checked(writer, role, source_context, work, emission, false)?
                 }
                 SdtContent::RawXml(raw) => {
                     if let Some((_, revision)) = self
@@ -3435,6 +3542,7 @@ pub enum StorySdtOwner {
     Block,
     Table,
     Row,
+    Cell,
     Inline,
 }
 
@@ -3444,6 +3552,7 @@ impl From<StorySdtOwner> for SdtOwner {
             StorySdtOwner::Block => Self::Body,
             StorySdtOwner::Table => Self::Table,
             StorySdtOwner::Row => Self::Row,
+            StorySdtOwner::Cell => Self::Cell,
             StorySdtOwner::Inline => Self::Inline,
         }
     }
@@ -3814,6 +3923,78 @@ fn append_modeled_content_child(
 
 // Variant construction reserves space for the largest modeled leaf. Keep it
 // outside the recursive control parser even for retained and nested children.
+/// A control nested in the content of another, read on the reader that is
+/// reading the content: its source is read once, where capturing it and parsing
+/// the capture reads it again at every level, depth times over.
+struct NestedControl {
+    control: Option<CT_Sdt>,
+    raw: Vec<u8>,
+}
+
+/// `None` when the control has to be captured first: it is read with field
+/// origins, which are tied to a capture of it. `opening` is where
+/// its start tag begins in the reader, and `from_here` the source from there.
+fn nested_control_in_place(
+    reader: &mut Reader<&[u8]>,
+    start: &BytesStart<'_>,
+    prefixes: &[String],
+    owner: SdtOwner,
+    control_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+    opening: u64,
+    from_here: &[u8],
+) -> Result<Option<NestedControl>> {
+    let Some(parent) = control_facts else {
+        return Ok(None);
+    };
+    if !parent.projected_aliases() || parent.has_field_origins() {
+        return Ok(None);
+    }
+    let saved = Box::new(reader.clone());
+    let (raw_in_source, mut facts) = match parent.take(owner) {
+        Some((raw, children)) => (raw, children),
+        None => (false, parent.empty()),
+    };
+    let parsed = if raw_in_source {
+        None
+    } else {
+        CT_Sdt::from_xml_with_prefixes_and_maps(
+            reader,
+            start,
+            prefixes,
+            owner,
+            Some(&mut facts),
+            None,
+        )
+        .ok()
+    };
+    // The verdict a check of an enclosing control keeps for the story scan.
+    if typed_verdicts::is_recording() {
+        let source = if raw_in_source {
+            None
+        } else {
+            usize::try_from(reader.buffer_position() - opening)
+                .ok()
+                .and_then(|length| from_here.get(..length))
+        };
+        if let Some(source) = source {
+            typed_verdicts::store(
+                typed_verdicts::Key::new(source, prefixes, owner),
+                parsed.is_some(),
+            );
+        }
+    }
+    if parsed.is_some() {
+        return Ok(Some(NestedControl {
+            control: parsed,
+            raw: Vec::new(),
+        }));
+    }
+    // Kept as written: read again from the start tag, as a capture.
+    *reader = *saved;
+    let raw = capture_element(reader, start)?;
+    Ok(Some(NestedControl { control: None, raw }))
+}
+
 #[inline(never)]
 fn append_retained_sdt_content(
     content: &mut Vec<SdtContent>,
@@ -3986,6 +4167,159 @@ fn project_complete_inline_fields(
     Ok(())
 }
 
+/// An empty element of a control's content (see `retain_revision_child` on
+/// why it is out of line).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn retain_empty_child(
+    reader: &mut Reader<&[u8]>,
+    child: &BytesStart<'_>,
+    inherited: &[String],
+    owner: SdtOwner,
+    event_start: u64,
+    revisions: &mut Vec<(usize, CT_Revision)>,
+    inline_run_sources: &mut Vec<InlineRunSource>,
+    content: &mut Vec<SdtContent>,
+    mut control_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+    mut source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+) -> Result<()> {
+    let prefixes = word_prefixes_at(child, inherited)?;
+    let owned_word_child = [
+        b"p".as_slice(),
+        b"tbl".as_slice(),
+        b"tr".as_slice(),
+        b"tc".as_slice(),
+        b"r".as_slice(),
+        b"fldSimple".as_slice(),
+    ]
+    .into_iter()
+    .find(|local| is_word_element(child.name().as_ref(), local, &prefixes));
+    if owned_word_child.is_some_and(|local| !owner.owns(local)) {
+        append_retained_sdt_content(content, None, capture_empty(child, reader.empty_writing())?);
+    } else if owned_word_child.is_some() {
+        append_modeled_content_child(
+            reader,
+            child,
+            inherited,
+            true,
+            event_start,
+            content,
+            inline_run_sources,
+            control_facts.as_deref_mut(),
+            source_maps.as_deref_mut(),
+        )?;
+    } else {
+        let raw = capture_empty(child, reader.empty_writing())?;
+        retain_revision_child(
+            reader,
+            raw,
+            &prefixes,
+            event_start,
+            control_facts.as_deref(),
+            source_maps,
+            revisions,
+            content,
+        )?;
+    }
+    Ok(())
+}
+
+/// A nested control read from a capture of it, for what the read in place
+/// does not take (see `retain_revision_child` on why it is out of line).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn retain_captured_nested_control(
+    reader: &mut Reader<&[u8]>,
+    child: &BytesStart<'_>,
+    prefixes: &[String],
+    owner: SdtOwner,
+    event_start: u64,
+    content: &mut Vec<SdtContent>,
+    control_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+    source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+) -> Result<()> {
+    let raw = capture_element(reader, child)?;
+    let captured_map = control_facts
+        .as_deref()
+        .and_then(|facts| facts.captured_map(reader, event_start..reader.buffer_position(), &raw));
+    let mut child_maps = source_maps
+        .as_ref()
+        .map(|maps| crate::text::WordBlockSourceMaps {
+            collect_word_texts: maps.collect_word_texts,
+            collect_properties: maps.collect_properties,
+            ..Default::default()
+        });
+    let parsed = CT_Sdt::from_raw_with_mapped_context_and_maps(
+        &raw,
+        prefixes,
+        owner,
+        control_facts,
+        captured_map,
+        child_maps.as_mut(),
+    );
+    if parsed.is_some()
+        && let (Some(output), Some(parsed_maps)) = (source_maps, child_maps)
+    {
+        output.append(
+            crate::text::WordBlockComponent::SdtContent(content.len()),
+            parsed_maps,
+        );
+    }
+    append_retained_sdt_content(content, parsed, raw);
+    Ok(())
+}
+
+/// A child of a control's content that is neither modelled nor a control,
+/// kept as it was read and, when it is a revision, modelled too. Kept out of
+/// line: `parse_content` recurses once per nesting level, and what a level
+/// holds on the stack is what its frames add up to.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn retain_revision_child(
+    reader: &Reader<&[u8]>,
+    raw: Vec<u8>,
+    prefixes: &[String],
+    event_start: u64,
+    control_facts: Option<&crate::document::ControlSourceCursor<'_>>,
+    mut source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+    revisions: &mut Vec<(usize, CT_Revision)>,
+    content: &mut Vec<SdtContent>,
+) -> Result<()> {
+    let mapped = control_facts
+        .and_then(|facts| facts.field_input(reader, event_start..reader.buffer_position(), &raw));
+    let mut revision_maps = source_maps
+        .as_ref()
+        .filter(|maps| maps.collect_word_texts)
+        .map(|_| crate::text::WordBlockSourceMaps::default());
+    if let Some(revision) = CT_Revision::from_raw_with_read_output(
+        raw.clone(),
+        prefixes,
+        true,
+        mapped.as_ref(),
+        revision_maps.as_mut(),
+    )? {
+        if let (Some(output), Some(child)) = (source_maps.as_deref_mut(), revision_maps) {
+            output.append(
+                crate::text::WordBlockComponent::ControlRevision(revisions.len()),
+                child,
+            );
+        }
+        if let (Some(output), Some(mapped)) = (source_maps, mapped.as_ref())
+            && output.collect_word_texts
+        {
+            output.word_raws.push((
+                vec![crate::text::WordBlockComponent::ControlRevision(
+                    revisions.len(),
+                )],
+                std::sync::Arc::new(mapped.projection_parts().0.clone()),
+            ));
+        }
+        revisions.push((content.len(), revision));
+    }
+    append_retained_sdt_content(content, None, raw);
+    Ok(())
+}
+
 fn parse_content(
     reader: &mut Reader<&[u8]>,
     inherited: &[String],
@@ -4042,147 +4376,58 @@ fn parse_content(
                         control_facts.as_deref_mut(),
                         source_maps.as_deref_mut(),
                     )?;
-                } else if is_word_element(child.name().as_ref(), b"sdt", &prefixes) {
-                    let raw = capture_element(reader, &child)?;
-                    let captured_map = control_facts.as_deref().and_then(|facts| {
-                        facts.captured_map(reader, event_start..reader.buffer_position(), &raw)
-                    });
-                    let mut child_maps =
-                        source_maps
-                            .as_ref()
-                            .map(|maps| crate::text::WordBlockSourceMaps {
-                                collect_word_texts: maps.collect_word_texts,
-                                collect_properties: maps.collect_properties,
-                                ..Default::default()
-                            });
-                    let parsed = CT_Sdt::from_raw_with_mapped_context_and_maps(
-                        &raw,
-                        &prefixes,
-                        owner,
-                        control_facts.as_deref_mut(),
-                        captured_map,
-                        child_maps.as_mut(),
-                    );
-                    if parsed.is_some()
-                        && let (Some(output), Some(parsed_maps)) =
-                            (source_maps.as_deref_mut(), child_maps)
-                    {
-                        output.append(
-                            crate::text::WordBlockComponent::SdtContent(content.len()),
-                            parsed_maps,
-                        );
-                    }
-                    append_retained_sdt_content(&mut content, parsed, raw);
-                } else {
-                    let raw = capture_element(reader, &child)?;
-                    let mapped = control_facts.as_deref().and_then(|facts| {
-                        facts.field_input(reader, event_start..reader.buffer_position(), &raw)
-                    });
-                    let mut revision_maps = source_maps
-                        .as_ref()
-                        .filter(|maps| maps.collect_word_texts)
-                        .map(|_| crate::text::WordBlockSourceMaps::default());
-                    if let Some(revision) = CT_Revision::from_raw_with_read_output(
-                        raw.clone(),
-                        &prefixes,
-                        true,
-                        mapped.as_ref(),
-                        revision_maps.as_mut(),
-                    )? {
-                        if let (Some(output), Some(child)) =
-                            (source_maps.as_deref_mut(), revision_maps)
-                        {
-                            output.append(
-                                crate::text::WordBlockComponent::ControlRevision(revisions.len()),
-                                child,
-                            );
-                        }
-                        if let (Some(output), Some(mapped)) =
-                            (source_maps.as_deref_mut(), mapped.as_ref())
-                            && output.collect_word_texts
-                        {
-                            output.word_raws.push((
-                                vec![crate::text::WordBlockComponent::ControlRevision(
-                                    revisions.len(),
-                                )],
-                                std::sync::Arc::new(mapped.projection_parts().0.clone()),
-                            ));
-                        }
-                        revisions.push((content.len(), revision));
-                    }
-                    append_retained_sdt_content(&mut content, None, raw);
-                }
-            }
-            Ok(Event::Empty(child)) => {
-                let prefixes = word_prefixes_at(&child, inherited)?;
-                let owned_word_child = [
-                    b"p".as_slice(),
-                    b"tbl".as_slice(),
-                    b"tr".as_slice(),
-                    b"tc".as_slice(),
-                    b"r".as_slice(),
-                    b"fldSimple".as_slice(),
-                ]
-                .into_iter()
-                .find(|local| is_word_element(child.name().as_ref(), local, &prefixes));
-                if owned_word_child.is_some_and(|local| !owner.owns(local)) {
-                    append_retained_sdt_content(
-                        &mut content,
-                        None,
-                        capture_empty(&child, reader.empty_writing())?,
-                    );
-                } else if owned_word_child.is_some() {
-                    append_modeled_content_child(
+                } else if is_word_element(child.name().as_ref(), b"sdt", &prefixes)
+                    && let Some(parsed) = nested_control_in_place(
                         reader,
                         &child,
-                        inherited,
-                        true,
+                        &prefixes,
+                        owner,
+                        // Source maps are tied to a capture of the control.
+                        control_facts
+                            .as_deref_mut()
+                            .filter(|_| source_maps.is_none()),
+                        event_start,
+                        &physical_source[event_start as usize - source_origin..],
+                    )?
+                {
+                    append_retained_sdt_content(&mut content, parsed.control, parsed.raw);
+                } else if is_word_element(child.name().as_ref(), b"sdt", &prefixes) {
+                    retain_captured_nested_control(
+                        reader,
+                        &child,
+                        &prefixes,
+                        owner,
                         event_start,
                         &mut content,
-                        inline_run_sources,
                         control_facts.as_deref_mut(),
                         source_maps.as_deref_mut(),
                     )?;
                 } else {
-                    let raw = capture_empty(&child, reader.empty_writing())?;
-                    let mapped = control_facts.as_deref().and_then(|facts| {
-                        facts.field_input(reader, event_start..reader.buffer_position(), &raw)
-                    });
-                    let mut revision_maps = source_maps
-                        .as_ref()
-                        .filter(|maps| maps.collect_word_texts)
-                        .map(|_| crate::text::WordBlockSourceMaps::default());
-                    if let Some(revision) = CT_Revision::from_raw_with_read_output(
-                        raw.clone(),
+                    let raw = capture_element(reader, &child)?;
+                    retain_revision_child(
+                        reader,
+                        raw,
                         &prefixes,
-                        true,
-                        mapped.as_ref(),
-                        revision_maps.as_mut(),
-                    )? {
-                        if let (Some(output), Some(child)) =
-                            (source_maps.as_deref_mut(), revision_maps)
-                        {
-                            output.append(
-                                crate::text::WordBlockComponent::ControlRevision(revisions.len()),
-                                child,
-                            );
-                        }
-                        if let (Some(output), Some(mapped)) =
-                            (source_maps.as_deref_mut(), mapped.as_ref())
-                            && output.collect_word_texts
-                        {
-                            output.word_raws.push((
-                                vec![crate::text::WordBlockComponent::ControlRevision(
-                                    revisions.len(),
-                                )],
-                                std::sync::Arc::new(mapped.projection_parts().0.clone()),
-                            ));
-                        }
-                        revisions.push((content.len(), revision));
-                    }
-                    append_retained_sdt_content(&mut content, None, raw);
+                        event_start,
+                        control_facts.as_deref(),
+                        source_maps.as_deref_mut(),
+                        revisions,
+                        &mut content,
+                    )?;
                 }
             }
+            Ok(Event::Empty(child)) => retain_empty_child(
+                reader,
+                &child,
+                inherited,
+                owner,
+                event_start,
+                revisions,
+                inline_run_sources,
+                &mut content,
+                control_facts.as_deref_mut(),
+                source_maps.as_deref_mut(),
+            )?,
             Ok(Event::End(end)) if matches_local_name(end.name().as_ref(), b"sdtContent") => break,
             Ok(Event::Eof) => {
                 return Err(OxmlError::MissingElement("w:sdtContent end".to_owned()));
@@ -4698,5 +4943,106 @@ mod form_facts_tests {
     fn containers_and_pictures_have_no_form_payload() {
         assert_eq!(facts(r#"<w:group/>"#).payload, SdtFormPayload::Other);
         assert_eq!(facts(r#"<w:picture/>"#).payload, SdtFormPayload::Picture);
+    }
+}
+
+/// Whether a story control is admitted by the typed parser, remembered by its
+/// content. Checking a control parses every control nested in it, so the
+/// verdicts of those are known by then: the story scan asks for each nested
+/// control in turn, and parsing each again from its own start costs the depth
+/// again at every level.
+/// The scope a parse of a control sees once the namespaces `bindings` are declared on it, as
+/// `word_prefixes_at` reads them from its start tag, starting from the `w` of the candidate document: the key under which the
+/// parse of an enclosing control remembers the verdict of a control nested in it.
+fn scope_of_bindings(bindings: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    // The candidate document a control is checked in declares `w` itself.
+    let mut scope = vec![
+        crate::numbering::namespace_binding("w", W_NS),
+        "w".to_owned(),
+    ];
+    for (prefix, namespace) in bindings {
+        scope.retain(|candidate| {
+            candidate != prefix
+                && crate::numbering::split_namespace_binding(candidate)
+                    .is_none_or(|(bound, _)| bound != prefix)
+        });
+        scope.push(crate::numbering::namespace_binding(prefix, namespace));
+        if namespace == W_NS {
+            scope.push(prefix.clone());
+        }
+    }
+    scope
+}
+
+mod typed_verdicts {
+    use super::SdtOwner;
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::hash::{BuildHasher, RandomState};
+
+    /// Past this many entries the memory is dropped, whatever it holds.
+    const MAX_ENTRIES: usize = 1 << 16;
+
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    pub(super) struct Key {
+        content: u64,
+        length: usize,
+        scope: u64,
+        owner: SdtOwner,
+    }
+
+    thread_local! {
+        static HASHER: RandomState = RandomState::new();
+        static VERDICTS: RefCell<HashMap<Key, bool>> = RefCell::new(HashMap::new());
+        static RECORDING: Cell<usize> = const { Cell::new(0) };
+    }
+
+    impl Key {
+        pub(super) fn new(raw: &[u8], inherited: &[String], owner: SdtOwner) -> Self {
+            // The prefixes in scope, whatever the order they were found in.
+            let mut scope = inherited.to_vec();
+            scope.sort_unstable();
+            scope.dedup();
+            HASHER.with(|hasher| Self {
+                content: hasher.hash_one(raw),
+                length: raw.len(),
+                scope: hasher.hash_one(&scope),
+                owner,
+            })
+        }
+    }
+
+    pub(super) fn lookup(key: &Key) -> Option<bool> {
+        VERDICTS.with(|verdicts| verdicts.borrow().get(key).copied())
+    }
+
+    pub(super) fn store(key: Key, verdict: bool) {
+        VERDICTS.with(|verdicts| {
+            let mut verdicts = verdicts.borrow_mut();
+            if verdicts.len() >= MAX_ENTRIES {
+                verdicts.clear();
+            }
+            verdicts.insert(key, verdict);
+        });
+    }
+
+    pub(super) fn is_recording() -> bool {
+        RECORDING.with(|depth| depth.get() > 0)
+    }
+
+    /// Nested parses store their verdicts while this is alive.
+    pub(super) struct Recording;
+
+    impl Recording {
+        pub(super) fn start() -> Self {
+            RECORDING.with(|depth| depth.set(depth.get() + 1));
+            Self
+        }
+    }
+
+    impl Drop for Recording {
+        fn drop(&mut self) {
+            RECORDING.with(|depth| depth.set(depth.get() - 1));
+        }
     }
 }
