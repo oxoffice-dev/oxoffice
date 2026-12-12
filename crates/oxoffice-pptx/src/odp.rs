@@ -1068,7 +1068,7 @@ fn attach_notes(presentation: &mut Presentation, slide_index: usize, text: &str)
     presentation
         .package
         .part_rels
-        .insert(part_name.clone(), notes_relationships);
+        .insert(part_name.clone(), notes_relationships.into());
     presentation
         .package
         .content_types

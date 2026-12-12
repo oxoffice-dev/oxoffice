@@ -48,7 +48,12 @@ fn made_strict(bytes: Vec<u8>, parts: Option<&[&str]>, strict_relationships: boo
         package.set_part(&name, strict_name(&xml).into_bytes());
     }
     if strict_relationships {
-        let all = std::iter::once(&mut package.package_rels).chain(package.part_rels.values_mut());
+        let all = std::iter::once(&mut package.package_rels).chain(
+            package
+                .part_rels
+                .values_mut()
+                .map(|relationships| &mut **relationships),
+        );
         for relationships in all {
             for item in &mut relationships.items {
                 item.rel_type = strict_name(&item.rel_type);

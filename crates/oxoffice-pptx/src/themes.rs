@@ -250,7 +250,7 @@ impl Presentation {
                         candidate
                             .package
                             .part_rels
-                            .insert(slide.part_name.clone(), changed);
+                            .insert(slide.part_name.clone(), changed.into());
                     }
                 }
             }

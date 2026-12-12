@@ -1595,7 +1595,7 @@ impl Document {
                     self.package
                         .part_rels
                         .iter()
-                        .map(|(source, relationships)| (source.as_str(), relationships)),
+                        .map(|(source, relationships)| (source.as_str(), &**relationships)),
                 )
                 .any(|(source, relationships)| {
                     relationships.items.iter().any(|candidate| {

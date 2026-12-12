@@ -632,27 +632,26 @@ def deck_16n(tmp_path_factory):
 # an issue and leaves it when a fix makes it flat, which the test reports. The calls of a band have nearly the same
 # slope (measured 2026-12-12, 5 to 20 slides) and the band has a ceiling, about 1.5 times its largest slope, so that a
 # call does not get worse unseen. Their causes (traced 2026-12-12 with an allocation profile, not fixed): an edit that
-# writes the package copies, at its first write, the package map it writes (the relationships of every part, about
-# 1.4 KB a slide, the content type overrides, the part names), which clones share until then; a commit then stages the
+# writes the package copies, at its first write, the package map it writes (the content type overrides, the part names;
+# the relationships are shared owner by owner, so a write copies the owner it writes and the map's pointers, about 140
+# bytes a slide), which clones share until then; a commit then stages the
 # package and opens it again (Presentation::reopen), which validates every part name and relationship, hashes the
 # media again and lists the field identities of every part.
 GROWING_BANDS = {
-    # 0.3 to 1.4 KB a slide (3 calls: 266 to 1419 bytes for each slide added from 5 to 20 slides).
-    "0.3 to 1.4 KB a slide": (2500, {
-        "Hyperlink.address",
-        "Hyperlink.target_slide",
+    # 0.3 KB a slide (1 call: 266 bytes for each slide added from 5 to 20 slides).
+    "0.3 KB a slide": (400, {
         "SlideCollection.move",
     }),
-    # 2 to 3.4 KB a slide (5 calls: 1988 to 3397 bytes for each slide added from 5 to 20 slides).
-    "2 to 3.4 KB a slide": (5500, {
+    # 0.7 to 2 KB a slide (5 calls: 711 to 1956 bytes for each slide added from 5 to 20 slides).
+    "0.7 to 2 KB a slide": (3000, {
         "ShapeCollection.add_chart",
         "ShapeCollection.add_picture",
         "SlideCollection.add_slide",
         "SlideCollection.add_slide_at",
         "SlideCollection.duplicate",
     }),
-    # 3.5 to 8.3 KB a slide (72 calls: 3540 to 8264 bytes for each slide added from 5 to 20 slides).
-    "3.5 to 8.3 KB a slide": (12500, {
+    # 3.5 to 7.7 KB a slide (72 calls: 3540 to 7678 bytes for each slide added from 5 to 20 slides).
+    "3.5 to 7.7 KB a slide": (12500, {
         "AppProperties.application",
         "AppProperties.application_version",
         "AppProperties.characters",
@@ -726,8 +725,8 @@ GROWING_BANDS = {
         "ThemeFontSet.east_asian",
         "ThemeFontSet.latin",
     }),
-    # 9.3 to 22.4 KB a slide (36 calls: 9304 to 22415 bytes for each slide added from 5 to 20 slides).
-    "9.3 to 22.4 KB a slide": (34000, {
+    # 7.7 to 21.2 KB a slide (36 calls: 7730 to 21155 bytes for each slide added from 5 to 20 slides).
+    "7.7 to 21.2 KB a slide": (34000, {
         "Chart.has_legend",
         "Chart.legend_overlay",
         "Chart.legend_position",

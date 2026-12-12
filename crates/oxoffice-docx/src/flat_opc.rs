@@ -10,7 +10,7 @@ use oxoffice_core::xml::validate_strict_xml_1_0;
 use oxoffice_core::xml_reader::NsReader;
 use oxoffice_opc::content_types::{self, ContentTypes};
 use oxoffice_opc::relationship::{Relationships, rel_types};
-use oxoffice_opc::{OpcPackage, PackageReadLimits, write_atomic_file};
+use oxoffice_opc::{OpcPackage, PackageReadLimits, Shared, write_atomic_file};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::{Writer, XmlVersion};
@@ -404,7 +404,7 @@ fn parts_to_package(parts: Vec<FlatPart>) -> Result<OpcPackage> {
         } else if let Some(owner) = relationship_owner(&part.name) {
             require_relationship_part(&part)?;
             if part_rels
-                .insert(owner, parse_relationships(&part.data)?)
+                .insert(owner, Shared::new(parse_relationships(&part.data)?))
                 .is_some()
             {
                 return Err(invalid("duplicate relationship owner"));
@@ -1093,7 +1093,7 @@ fn namespace_is(namespace: ResolveResult<'_>, expected: &[u8]) -> bool {
 }
 
 fn alternative_format_targets(
-    part_relationships: &HashMap<String, Relationships>,
+    part_relationships: &HashMap<String, Shared<Relationships>>,
 ) -> HashSet<String> {
     part_relationships
         .iter()

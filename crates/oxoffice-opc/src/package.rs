@@ -73,8 +73,10 @@ pub struct OpcPackage {
     pub package_rels: Relationships,
     /// Part-level relationships keyed by the part they belong to.
     /// Key is the part name (e.g. "/word/document.xml"),
-    /// value is the parsed relationships.
-    pub part_rels: Shared<HashMap<String, Relationships>>,
+    /// value is the parsed relationships. Each owner's relationships are
+    /// shared on their own, so the first write after a clone copies the
+    /// relationships it writes and the map's pointers, not every owner's.
+    pub part_rels: Shared<HashMap<String, Shared<Relationships>>>,
     /// All parts keyed by their URI (e.g. "/word/document.xml"). The bytes
     /// are shared, so cloning a package copies pointers, not part content.
     pub parts: Shared<HashMap<String, Arc<Vec<u8>>>>,
@@ -96,7 +98,7 @@ pub struct PartJournal {
     /// The relationships of each owner recorded before the edit changed
     /// them, at the first record of that owner.
     relationships_written: std::collections::HashSet<String>,
-    relationships_before: Vec<(String, Option<Relationships>)>,
+    relationships_before: Vec<(String, Option<Shared<Relationships>>)>,
     /// The relationships removed one by one
     /// ([`OpcPackage::remove_relationships_where`]), in removal order: the
     /// stored owner, the position the item held when it was removed, and
@@ -624,7 +626,7 @@ impl OpcPackage {
                 // Convert rels path to the part name it belongs to.
                 // e.g. "word/_rels/document.xml.rels" → "/word/document.xml"
                 let part_name = rels_path_to_part_name(&rels_path);
-                part_rels.insert(part_name, rels);
+                part_rels.insert(part_name, Shared::new(rels));
             }
         }
 
@@ -757,17 +759,16 @@ impl OpcPackage {
         self.validate_graph()?;
         let content_types = self.content_types_bytes()?;
         let package_relationships = self.package_rels.to_xml()?;
-        let mut owners = self
-            .part_rels
-            .iter()
-            .filter(|(owner, relationships)| {
-                !read
-                    .part_rels
-                    .get(*owner)
-                    .is_some_and(|read| read.same_as(relationships))
-            })
-            .map(|(owner, _)| owner.clone())
-            .collect::<Vec<_>>();
+        let mut owners =
+            self.part_rels
+                .iter()
+                .filter(|(owner, relationships)| {
+                    !read.part_rels.get(*owner).is_some_and(|read| {
+                        read.ptr_eq(relationships) || read.same_as(relationships)
+                    })
+                })
+                .map(|(owner, _)| owner.clone())
+                .collect::<Vec<_>>();
         owners.sort();
         let mut part_relationships = Vec::with_capacity(owners.len());
         for owner in owners {
@@ -839,7 +840,8 @@ impl OpcPackage {
         }
         for (owner, xml) in part_relationships {
             if !self.part_rels[&owner].is_as_read() {
-                self.part_rels.insert(owner, Relationships::from_xml(&xml)?);
+                self.part_rels
+                    .insert(owner, Shared::new(Relationships::from_xml(&xml)?));
             }
         }
         self.trusted_baseline = true;
@@ -1021,13 +1023,17 @@ impl OpcPackage {
     /// Get the relationships for a specific part.
     pub fn get_part_rels(&self, part_name: &str) -> Option<&Relationships> {
         let key = deterministic_part_key(&self.part_rels, part_name)?;
-        self.part_rels.get(key)
+        self.part_rels
+            .get(key)
+            .map(|relationships| &**relationships)
     }
 
     /// Get mutable relationships for a case-equivalent normalized owner.
     pub fn get_part_rels_mut(&mut self, part_name: &str) -> Option<&mut Relationships> {
         let key = deterministic_part_key(&self.part_rels, part_name)?.clone();
-        self.part_rels.get_mut(&key)
+        self.part_rels
+            .get_mut(&key)
+            .map(|relationships| &mut **relationships)
     }
 
     #[cfg(feature = "digital-signatures")]
@@ -1049,14 +1055,14 @@ impl OpcPackage {
         let key = deterministic_part_key(&self.part_rels, part_name)
             .cloned()
             .unwrap_or_else(|| part_name.to_owned());
-        self.part_rels.insert(key, relationships);
+        self.part_rels.insert(key, Shared::new(relationships));
     }
 
     /// Remove and return relationships for a case-equivalent normalized owner.
     pub fn remove_part_rels(&mut self, part_name: &str) -> Option<Relationships> {
         let key = deterministic_part_key(&self.part_rels, part_name)?.clone();
         self.record_part_rels(&key);
-        self.part_rels.remove(&key)
+        self.part_rels.remove(&key).map(Shared::into_inner)
     }
 
     /// Resolve the target URI of a relationship relative to its source part.

@@ -640,7 +640,7 @@ impl IdentifierSummary {
                 .package
                 .part_rels
                 .iter()
-                .map(|(owner, relationships)| (part_name_identity(owner), relationships)),
+                .map(|(owner, relationships)| (part_name_identity(owner), &**relationships)),
         );
         Self {
             main: main.map(|xml| {
@@ -823,7 +823,7 @@ impl DocumentIdentifiers {
                 live_package
                     .part_rels
                     .iter()
-                    .map(|(owner, relationships)| (owner.as_str(), relationships)),
+                    .map(|(owner, relationships)| (owner.as_str(), &**relationships)),
             )
             .flat_map(|(owner, relationships)| {
                 relationships.items.iter().map(move |relationship| {

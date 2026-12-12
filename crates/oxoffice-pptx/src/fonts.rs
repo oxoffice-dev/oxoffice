@@ -355,7 +355,7 @@ fn font_incoming_relationship_count(package: &OpcPackage, target: &str) -> usize
             package
                 .part_rels
                 .iter()
-                .map(|(source, rels)| (source.as_str(), rels)),
+                .map(|(source, rels)| (source.as_str(), &**rels)),
         )
         .flat_map(|(source, rels)| rels.items.iter().map(move |rel| (source, rel)))
         .filter(|(source, rel)| {

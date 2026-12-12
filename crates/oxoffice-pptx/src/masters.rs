@@ -682,7 +682,7 @@ impl Presentation {
         candidate
             .package
             .part_rels
-            .insert(master_part.clone(), edited_relationships);
+            .insert(master_part.clone(), edited_relationships.into());
         let master_source = required_part(&source_package, &master_part)?;
         let edited_master = Arc::make_mut(&mut candidate.masters[master_index])
             .master
@@ -780,7 +780,7 @@ impl Presentation {
         candidate
             .package
             .part_rels
-            .insert(master_part.clone(), edited_relationships);
+            .insert(master_part.clone(), edited_relationships.into());
         candidate.package.remove_part(&record.part_name);
         candidate.package.remove_part_rels(&record.part_name);
         candidate

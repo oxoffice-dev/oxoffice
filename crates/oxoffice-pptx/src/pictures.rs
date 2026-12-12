@@ -720,7 +720,7 @@ impl Presentation {
                     .part_rels
                     .iter()
                     .filter(|(source, _)| **source != slide_part)
-                    .map(|(source, items)| (source.as_str(), items)),
+                    .map(|(source, items)| (source.as_str(), &**items)),
             )
             .chain(std::iter::once((slide_part.as_str(), &relationships)))
             .flat_map(|(source, items)| items.items.iter().map(move |item| (source, item)))
