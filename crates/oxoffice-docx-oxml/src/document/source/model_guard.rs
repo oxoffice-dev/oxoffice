@@ -55,10 +55,16 @@ pub(crate) fn admitted_word_child(parent: &[u8], child: &[u8]) -> bool {
     }
 }
 
+/// What a text box weighs against the limit of 256 of [`word_owner_cost`]: the read, the comparison and the write
+/// recurse once per box, and a level holds about 44 KiB of stack in a release build, so 8 boxes need 590 KiB of the
+/// 1 MiB that a Windows host gives a thread (`scripts/wheel_smoke.py`), where 16 needed 900 KiB. The deepest real file
+/// of the corpus nests 1.
+pub(crate) const TEXT_BOX_WEIGHT: usize = 32;
+
 pub(crate) fn word_owner_cost(path_cost: usize, increment: usize) -> Result<usize> {
     path_cost.checked_add(increment).filter(|cost| *cost <= 256).ok_or_else(|| {
         OxmlError::InvalidValue(
-            "Word owner nesting exceeds weighted limit 256 (content control 1, typed text box 16)".into(),
+            "Word owner nesting exceeds weighted limit 256 (content control 1, typed text box 32)".into(),
         )
     })
 }
@@ -106,7 +112,7 @@ impl<'a> WordOwner<'a> {
                     .as_ref()
                     .is_some_and(|shape| shape.text_body.is_some() || !shape.text.is_empty()) =>
             {
-                (16, 0)
+                (TEXT_BOX_WEIGHT, 0)
             }
             Self::Drawing(drawing)
                 if drawing
@@ -115,7 +121,7 @@ impl<'a> WordOwner<'a> {
                     .and_then(|inline| inline.shape.as_ref())
                     .is_some_and(|shape| shape.text_body.is_some() || !shape.text.is_empty()) =>
             {
-                (16, 0)
+                (TEXT_BOX_WEIGHT, 0)
             }
             _ => (0, 0),
         }

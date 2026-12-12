@@ -674,7 +674,7 @@ pub(super) fn admit_word_input_classified(
                         }
                     }
                 }
-                let cost = usize::from(control) + 16 * usize::from(textbox);
+                let cost = usize::from(control) + TEXT_BOX_WEIGHT * usize::from(textbox);
                 if control && controls == MAX_NESTED_CONTROLS {
                     return Err(WordSourceFailure::resource(
                         "content-control nesting exceeds inclusive limit 64".into(),
