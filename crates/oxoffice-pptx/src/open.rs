@@ -92,7 +92,7 @@ impl Presentation {
     }
 
     pub(super) fn from_package(package: OpcPackage) -> Result<Self> {
-        Self::from_package_reusing(package, None)
+        Self::from_package_reusing(package, None, None)
     }
 
     /// Opens `package`, taking from `earlier` each record still parsed from
@@ -102,6 +102,7 @@ impl Presentation {
     pub(super) fn from_package_reusing(
         package: OpcPackage,
         earlier: Option<(&Parsed, &MediaStore)>,
+        written: Option<(&Arc<Vec<u8>>, &oxoffice_opc::Shared<CT_Presentation>)>,
     ) -> Result<Self> {
         let parsed = earlier.map(|(parsed, _)| parsed);
         let package_signatures_invalidated =
@@ -110,6 +111,7 @@ impl Presentation {
             Some((_, media)) => media.rescan(&package),
             None => MediaStore::scan(&package),
         };
+
         let main_relationship = package
             .package_rels
             .get_by_type(rel_types::DOCUMENT)
@@ -124,16 +126,26 @@ impl Presentation {
             .ok_or(Error::UnsupportedPackageClass {
                 content_type: main_content_type,
             })?;
-        let presentation =
-            match parsed.and_then(|parsed| parsed.presentation(&package, &presentation_part)) {
-                Some(presentation) => presentation.clone(),
-                None => CT_Presentation::from_xml(required_part(&package, &presentation_part)?)
-                    .map(oxoffice_opc::Shared::new)
-                    .map_err(|error| Error::MalformedPart {
-                        part_name: presentation_part.clone(),
-                        message: error.to_string(),
-                    })?,
-            };
+        let presentation = match parsed
+            .and_then(|parsed| parsed.presentation(&package, &presentation_part))
+            .or_else(|| {
+                // The model a staging wrote the part from, while the
+                // part holds what it wrote.
+                written
+                    .filter(|(bytes, _)| {
+                        (package.parts.get(&presentation_part))
+                            .is_some_and(|now| Arc::ptr_eq(now, bytes))
+                    })
+                    .map(|(_, presentation)| presentation)
+            }) {
+            Some(presentation) => presentation.clone(),
+            None => CT_Presentation::from_xml(required_part(&package, &presentation_part)?)
+                .map(oxoffice_opc::Shared::new)
+                .map_err(|error| Error::MalformedPart {
+                    part_name: presentation_part.clone(),
+                    message: error.to_string(),
+                })?,
+        };
         let core_properties_relationship =
             package.package_rels.get_by_type(rel_types::CORE_PROPERTIES);
         if let Some(relationship) = core_properties_relationship {
@@ -185,7 +197,7 @@ impl Presentation {
 
         let presentation_relationships = package.get_part_rels(&presentation_part);
         let mut slides = Vec::with_capacity(presentation.slide_ids.len());
-        for slide_id in &presentation.slide_ids {
+        for (at, slide_id) in presentation.slide_ids.iter().enumerate() {
             let relationship = presentation_relationships
                 .and_then(|relationships| relationships.get_by_id(&slide_id.relationship_id))
                 .ok_or_else(|| Error::MissingRelationship {
@@ -194,14 +206,29 @@ impl Presentation {
                 })?;
             require_relationship_type(&presentation_part, relationship, rel_types::SLIDE)?;
             reject_external(&presentation_part, relationship)?;
-            let slide_part =
-                OpcPackage::resolve_rel_target(&presentation_part, &relationship.target);
+            // The part the slide parsed at this place was read from, when the
+            // relationship still names it alike: nothing to resolve.
+            let slide_part = match parsed.and_then(|parsed| {
+                parsed.slide_part_named(
+                    &presentation_part,
+                    &slide_id.relationship_id,
+                    relationship,
+                    at,
+                )
+            }) {
+                Some(part) => std::borrow::Cow::Borrowed(part),
+                None => std::borrow::Cow::Owned(OpcPackage::resolve_rel_target(
+                    &presentation_part,
+                    &relationship.target,
+                )),
+            };
             if let Some(record) =
-                parsed.and_then(|parsed| parsed.slide(&package, &slide_part, slide_id.id))
+                parsed.and_then(|parsed| parsed.slide(&package, &slide_part, slide_id.id, at))
             {
                 slides.push(record);
                 continue;
             }
+            let slide_part = slide_part.into_owned();
             let slide_xml = required_part(&package, &slide_part)?;
             let slide = CT_Slide::from_xml(slide_xml).map_err(|error| Error::MalformedPart {
                 part_name: slide_part.clone(),

@@ -323,7 +323,7 @@ impl Presentation {
                     record
                         .notes
                         .as_ref()
-                        .is_some_and(|notes| !notes.notes.notes_text().trim().is_empty())
+                        .is_some_and(|notes| !notes.notes.notes_text_is_blank())
                 })
             });
         }
