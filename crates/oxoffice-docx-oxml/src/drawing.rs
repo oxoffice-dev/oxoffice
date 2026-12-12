@@ -494,6 +494,13 @@ pub struct CT_Shape {
     /// outline. `None` covers both `a:noFill` and a fill we cannot resolve,
     /// such as a theme colour.
     pub solid_fill: Option<String>,
+    /// A gradient fill (`a:gradFill`) of the shape's own, never of its
+    /// outline. Only colours written as `a:srgbClr` are read.
+    pub gradient: Option<ShapeGradient>,
+    /// The outline (`a:ln`) when it is drawn: a solid colour, its width and
+    /// dash. `None` for `a:noFill`, for none written, and for a colour this
+    /// does not resolve, such as a theme colour.
+    pub outline: Option<ShapeOutline>,
     /// Paragraphs of the shape's text box, from `wps:txbx/w:txbxContent`.
     pub text: Vec<crate::text::CT_P>,
     /// Whether the shape grows to fit its text (`a:spAutoFit` in
@@ -515,6 +522,35 @@ pub struct CT_Shape {
     /// Physical selected text-box owner ordinal in the source OPC part.
     /// Assigned by the document projection, never by renderer traversal order.
     pub source_text_box_owner: Option<usize>,
+}
+
+/// A gradient fill, its stops from the start of the gradient to its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapeGradient {
+    pub kind: ShapeGradientKind,
+    /// Offset in `0..=1` and `RRGGBB`, in order.
+    pub stops: Vec<(f64, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShapeGradientKind {
+    /// Along a line at this angle in degrees, clockwise from the x axis (90
+    /// runs from the top to the bottom), the first stop at its start.
+    Linear { degrees: f64 },
+    /// From the point of the box (fractions of its width and height) out to
+    /// its farthest corner, the first stop at the point.
+    Radial { centre: (f64, f64) },
+}
+
+/// A shape's outline.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapeOutline {
+    /// `RRGGBB`.
+    pub color: String,
+    pub width: Emu,
+    /// Painted and unpainted lengths in turn, in widths of the line; empty
+    /// for a solid one.
+    pub dash: Vec<f64>,
 }
 
 /// Space between a shape's edges and its text (`lIns`, `tIns`, `rIns` and
@@ -818,6 +854,132 @@ fn parse_shape_props(raw: &[u8]) -> (Option<String>, Option<String>) {
     }
 
     (preset, fill)
+}
+
+/// Read the gradient fill and the outline out of a captured `wps:spPr`.
+fn parse_shape_look(raw: &[u8]) -> (Option<ShapeGradient>, Option<ShapeOutline>) {
+    let mut reader = Reader::from_reader(raw);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+    let attribute = |e: &BytesStart<'_>, name: &[u8]| -> Option<String> {
+        e.attributes().flatten().find_map(|attr| {
+            (attr.key.local_name().as_ref() == name)
+                .then(|| {
+                    oxoffice_core::xml::attribute_text(&attr)
+                        .ok()
+                        .map(|v| v.into_owned())
+                })
+                .flatten()
+        })
+    };
+    let number = |e: &BytesStart<'_>, name: &[u8]| attribute(e, name)?.parse::<f64>().ok();
+    // Inside `a:ln`, and which of its children.
+    let mut in_line = false;
+    let mut line_solid = false;
+    let mut line_no_fill = false;
+    let mut line_color: Option<String> = None;
+    let mut line_width = Emu(9525);
+    let mut dash: Vec<f64> = Vec::new();
+    let mut custom_dash = false;
+    // Inside `a:gradFill`, outside the line.
+    let mut in_gradient = false;
+    let mut stops: Vec<(f64, String)> = Vec::new();
+    let mut stop_offset = 0.0;
+    let mut linear: Option<f64> = None;
+    let mut radial: Option<(f64, f64)> = None;
+    let mut in_path = false;
+    loop {
+        let event = reader.read_event_into(&mut buf);
+        let (element, is_start) = match &event {
+            Ok(Event::Start(e)) => (Some(e.clone()), true),
+            Ok(Event::Empty(e)) => (Some(e.clone()), false),
+            Ok(Event::End(e)) => {
+                let local = e.local_name();
+                match local.as_ref() {
+                    b"ln" => in_line = false,
+                    b"solidFill" => line_solid = false,
+                    b"gradFill" => in_gradient = false,
+                    b"path" => in_path = false,
+                    _ => {}
+                }
+                (None, false)
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => (None, false),
+        };
+        if let Some(e) = element {
+            let local = e.local_name();
+            match local.as_ref() {
+                b"ln" => {
+                    in_line = is_start;
+                    if let Some(width) = number(&e, b"w") {
+                        line_width = Emu(width as i64);
+                    }
+                }
+                b"noFill" if in_line => line_no_fill = true,
+                b"solidFill" if in_line => line_solid = is_start,
+                b"srgbClr" if in_line && line_solid && line_color.is_none() => {
+                    line_color = attribute(&e, b"val");
+                }
+                b"prstDash" if in_line && !custom_dash => {
+                    dash = attribute(&e, b"val")
+                        .and_then(|name| {
+                            oxoffice_drawing::line::ST_PresetLineDashVal::from_name(&name)
+                        })
+                        .map(|preset| preset.dash_array().iter().map(|&n| f64::from(n)).collect())
+                        .unwrap_or_default();
+                }
+                b"ds" if in_line => {
+                    custom_dash = true;
+                    if let (Some(d), Some(sp)) = (number(&e, b"d"), number(&e, b"sp")) {
+                        dash.extend([d / 100_000.0, sp / 100_000.0]);
+                    }
+                }
+                b"gradFill" if !in_line => in_gradient = is_start,
+                b"gs" if in_gradient => {
+                    stop_offset = number(&e, b"pos").unwrap_or(0.0) / 100_000.0;
+                }
+                b"srgbClr" if in_gradient && !in_line => {
+                    if let Some(color) = attribute(&e, b"val") {
+                        stops.push((stop_offset.clamp(0.0, 1.0), color));
+                    }
+                }
+                b"lin" if in_gradient => linear = number(&e, b"ang").map(|a| a / 60_000.0),
+                b"path" if in_gradient => in_path = is_start,
+                b"fillToRect" if in_gradient && in_path => {
+                    let side = |name: &[u8]| number(&e, name).unwrap_or(0.0) / 100_000.0;
+                    radial = Some((
+                        (side(b"l") + 1.0 - side(b"r")) / 2.0,
+                        (side(b"t") + 1.0 - side(b"b")) / 2.0,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        buf.clear();
+    }
+    let gradient = (stops.len() >= 2).then(|| ShapeGradient {
+        stops,
+        kind: match radial {
+            Some(centre) => ShapeGradientKind::Radial { centre },
+            None => ShapeGradientKind::Linear {
+                degrees: linear.unwrap_or(0.0).rem_euclid(360.0),
+            },
+        },
+    });
+    let outline = (!line_no_fill)
+        .then_some(line_color)
+        .flatten()
+        .map(|color| ShapeOutline {
+            color,
+            width: line_width,
+            dash: if dash.iter().all(|n| n.is_finite() && *n >= 0.0) {
+                dash
+            } else {
+                Vec::new()
+            },
+        });
+    (gradient, outline)
 }
 
 impl CT_Anchor {
@@ -1285,9 +1447,12 @@ impl CT_Anchor {
                         // not confused with the outline colour.
                         let raw = capture_ns_element(reader, e)?;
                         let (preset, solid_fill) = parse_shape_props(&raw);
+                        let (gradient, outline) = parse_shape_look(&raw);
                         let s = shape.get_or_insert_with(CT_Shape::default);
                         s.preset = preset;
                         s.solid_fill = solid_fill;
+                        s.gradient = gradient;
+                        s.outline = outline;
                     } else if action == DrawingChildAction::TextBox {
                         let body = text_box_body(reader, e, cursor.as_ref(), event_start)?;
                         let shape = shape.get_or_insert_with(CT_Shape::default);
@@ -1685,9 +1850,12 @@ impl CT_Inline {
                     if action == DrawingChildAction::ShapeProperties {
                         let raw = capture_ns_element(reader, e)?;
                         let (preset, solid_fill) = parse_shape_props(&raw);
+                        let (gradient, outline) = parse_shape_look(&raw);
                         let s = shape.get_or_insert_with(CT_Shape::default);
                         s.preset = preset;
                         s.solid_fill = solid_fill;
+                        s.gradient = gradient;
+                        s.outline = outline;
                     } else if action == DrawingChildAction::TextBox {
                         let body = text_box_body(reader, e, None, 0)?;
                         shape.get_or_insert_with(CT_Shape::default).text_body = Some(body);

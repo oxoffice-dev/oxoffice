@@ -144,6 +144,11 @@ impl ST_PresetLineDashVal {
         Self::SystemDashDotDot,
     ];
 
+    /// The preset a DrawingML `prstDash` value names.
+    pub fn from_name(value: &str) -> Option<Self> {
+        Self::parse(value)
+    }
+
     fn parse(value: &str) -> Option<Self> {
         match value {
             "solid" => Some(Self::Solid),

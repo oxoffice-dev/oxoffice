@@ -450,6 +450,10 @@ pub(super) fn collect_anchored_drawings(
                     block::AnchoredContent::Shape {
                         preset: block::ShapePreset::from_prst(shape.preset.as_deref()),
                         fill: shape.solid_fill.as_deref().map(Color::from_hex),
+                        look: block::ShapeLook {
+                            gradient: shape.gradient.clone(),
+                            outline: shape.outline.clone(),
+                        },
                         text,
                         // Text turned by a right angle is measured against the
                         // box in its own frame. The other vertical forms are

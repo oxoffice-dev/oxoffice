@@ -3,12 +3,8 @@
 //! one group at the size and place of the outermost shape.
 
 use super::*;
-use oxoffice_docx_oxml::vml_shapes::{
-    VmlFill, VmlGeometry, VmlGradient, VmlGradientKind, VmlItem, VmlPathCommand, VmlShapes,
-};
-use oxoffice_layout::{
-    FillRule, GradientStop, Paint, Path, PathCommand, PathElement, Point, Stroke,
-};
+use oxoffice_docx_oxml::vml_shapes::{VmlFill, VmlGeometry, VmlItem, VmlPathCommand, VmlShapes};
+use oxoffice_layout::{FillRule, Paint, Path, PathCommand, PathElement, Point, Stroke};
 
 /// What laying out the text of a shape needs.
 pub(super) struct TextContext<'a> {
@@ -62,7 +58,7 @@ fn item_elements(
     };
     let stroke = item.stroke.as_ref().map(|stroke| {
         let mut paint = Stroke::new(Paint::Solid(color(&stroke.color, 1.0)), stroke.weight);
-        paint.dash = dash_lengths(&stroke.dash, stroke.weight);
+        paint.dash = crate::shape_paint::dash_lengths(&stroke.dash, stroke.weight);
         paint
     });
     let fill = item.fill.as_ref().map(|fill| fill_paint(fill, rect));
@@ -95,7 +91,7 @@ fn item_elements(
                     },
                     width: stroke.weight,
                     color: color(&stroke.color, 1.0),
-                    dash_pattern: dash_lengths(&stroke.dash, stroke.weight)
+                    dash_pattern: crate::shape_paint::dash_lengths(&stroke.dash, stroke.weight)
                         .and_then(|dash| Some((*dash.first()?, *dash.get(1)?))),
                 });
             }
@@ -178,12 +174,6 @@ fn item_elements(
     })
 }
 
-/// The dash of a stroke `weight` wide whose pattern is in widths: lengths in
-/// points. `None` for a solid one, and for one with no width to scale by.
-fn dash_lengths(dash: &[f64], weight: f64) -> Option<Vec<f64>> {
-    (!dash.is_empty() && weight > 0.0).then(|| dash.iter().map(|length| length * weight).collect())
-}
-
 /// The path of a freeform whose box has its top-left corner at (`x`, `y`).
 fn freeform_path(commands: &[VmlPathCommand], x: f64, y: f64) -> Path {
     let point = |(px, py): (f64, f64)| Point {
@@ -210,61 +200,12 @@ fn freeform_path(commands: &[VmlPathCommand], x: f64, y: f64) -> Path {
 
 /// The paint of a fill in `rect`: its flat colour, or its gradient.
 fn fill_paint(fill: &VmlFill, rect: Rect) -> Paint {
-    let color = |hex: &str| Color {
-        a: fill.opacity,
-        ..Color::from_hex(hex)
-    };
-    let Some(VmlGradient { kind, stops }) = &fill.gradient else {
-        return Paint::Solid(color(&fill.color));
-    };
-    let stops: Vec<GradientStop> = stops
-        .iter()
-        .map(|(offset, hex)| GradientStop {
-            offset: *offset,
-            color: color(hex),
-        })
-        .collect();
-    match kind {
-        VmlGradientKind::Linear { degrees } => {
-            let (sin, cos) = degrees.to_radians().sin_cos();
-            // The line through the centre that reaches the corners.
-            let half = (rect.width * cos.abs() + rect.height * sin.abs()) / 2.0;
-            let centre = Point {
-                x: rect.x + rect.width / 2.0,
-                y: rect.y + rect.height / 2.0,
-            };
-            Paint::Linear {
-                start: Point {
-                    x: centre.x - cos * half,
-                    y: centre.y - sin * half,
-                },
-                end: Point {
-                    x: centre.x + cos * half,
-                    y: centre.y + sin * half,
-                },
-                stops,
-                extend: (true, true),
-            }
-        }
-        VmlGradientKind::Radial { centre } => {
-            let at = Point {
-                x: rect.x + centre.0 * rect.width,
-                y: rect.y + centre.1 * rect.height,
-            };
-            let far = |from: f64, low: f64, high: f64| (from - low).abs().max((from - high).abs());
-            let radius = far(at.x, rect.x, rect.x + rect.width).hypot(far(
-                at.y,
-                rect.y,
-                rect.y + rect.height,
-            ));
-            Paint::Radial {
-                center: at,
-                radius,
-                focal: at,
-                stops,
-                extend: (true, true),
-            }
-        }
+    match &fill.gradient {
+        Some(gradient) => crate::shape_paint::gradient_paint(gradient, fill.opacity, rect),
+        None => Paint::Solid(Color {
+            a: fill.opacity,
+            ..Color::from_hex(&fill.color)
+        }),
     }
 }
 

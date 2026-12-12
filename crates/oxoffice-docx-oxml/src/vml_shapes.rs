@@ -16,7 +16,9 @@ use std::collections::HashMap;
 use oxoffice_core::xml_reader::NsReader;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::drawing::{CT_Drawing, CT_Shape, SourceRect, TextInsets};
+use crate::drawing::{
+    CT_Drawing, CT_Shape, ShapeGradient, ShapeGradientKind, SourceRect, TextInsets,
+};
 use crate::numbering::namespace_bindings;
 use crate::units::Emu;
 use crate::vml_picture::{
@@ -118,25 +120,7 @@ pub struct VmlFill {
     pub color: String,
     pub opacity: f64,
     /// What a `v:fill` of type `gradient` or `gradientRadial` says.
-    pub gradient: Option<VmlGradient>,
-}
-
-/// A gradient fill, its stops from the start of the gradient to its end.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VmlGradient {
-    pub kind: VmlGradientKind,
-    /// Offset in `0..=1` and `RRGGBB`, in order.
-    pub stops: Vec<(f64, String)>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum VmlGradientKind {
-    /// Along a line at this angle in degrees, clockwise from the x axis
-    /// (90 runs from the top to the bottom), the first stop at its start.
-    Linear { degrees: f64 },
-    /// From the point of the box (fractions of its width and height) out to
-    /// its farthest corner, the first stop at the point.
-    Radial { centre: (f64, f64) },
+    pub gradient: Option<ShapeGradient>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1013,7 +997,7 @@ fn fill_of(pending: &Pending) -> Option<VmlFill> {
 /// the bottom, so 0 runs from the top (`color2`) to the bottom (`color`); a
 /// focus beyond a half, or an angle below zero, swaps the colours (both swap
 /// them back); a focus near a half makes an axial gradient.
-fn gradient_of(pending: &Pending, color: &str) -> Option<VmlGradient> {
+fn gradient_of(pending: &Pending, color: &str) -> Option<ShapeGradient> {
     let attributes = &pending.gradient;
     let radial = attributes.kind?;
     let color2 = attributes
@@ -1023,7 +1007,7 @@ fn gradient_of(pending: &Pending, color: &str) -> Option<VmlGradient> {
     if let Some(colors) = &attributes.colors
         && let Some(stops) = stops_of(colors)
     {
-        return Some(VmlGradient {
+        return Some(ShapeGradient {
             kind: kind_of(radial, attributes),
             stops,
         });
@@ -1054,19 +1038,19 @@ fn gradient_of(pending: &Pending, color: &str) -> Option<VmlGradient> {
         };
         vec![(0.0, start), (1.0, end)]
     };
-    Some(VmlGradient {
+    Some(ShapeGradient {
         kind: kind_of(radial, attributes),
         stops,
     })
 }
 
-fn kind_of(radial: bool, attributes: &GradientAttributes) -> VmlGradientKind {
+fn kind_of(radial: bool, attributes: &GradientAttributes) -> ShapeGradientKind {
     if radial {
-        VmlGradientKind::Radial {
+        ShapeGradientKind::Radial {
             centre: attributes.focus_position,
         }
     } else {
-        VmlGradientKind::Linear {
+        ShapeGradientKind::Linear {
             degrees: (90.0 - attributes.angle.rem_euclid(360.0)).rem_euclid(360.0),
         }
     }

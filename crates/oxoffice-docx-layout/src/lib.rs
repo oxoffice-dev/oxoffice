@@ -11,6 +11,7 @@ pub mod input;
 mod math;
 pub mod notes;
 pub mod paginator;
+mod shape_paint;
 pub mod style_resolver;
 pub mod table;
 mod table_edges;

@@ -3889,6 +3889,87 @@ fn vml_gradients_dashes_and_text_boxes_are_drawn_and_what_is_not_is_named() {
     );
 }
 
+// A DrawingML text box paints what its shape properties say: an outline with
+// its width and dash, a gradient fill; one with neither is the filled
+// rectangle it was, and `a:noFill` in `a:ln` is no outline. It does in line
+// with the text as it does floating.
+#[test]
+fn a_drawingml_text_box_is_drawn_with_its_outline_gradient_and_dash() {
+    use oxoffice_layout::{Paint, PositionedElement};
+    let extent = r#"<wp:extent cx="1270000" cy="635000"/>"#;
+    let graphic = |properties: &str| {
+        format!(
+            r#"<wp:docPr id="1" name="Text Box 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{properties}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Inside</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>"#
+        )
+    };
+    let namespaces = r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#;
+    let floating = |properties: &str| {
+        format!(
+            r#"<w:p {{ns}}><w:r><w:drawing {namespaces}><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionV>{extent}<wp:wrapNone/>{}</wp:anchor></w:drawing></w:r></w:p>"#,
+            graphic(properties)
+        )
+    };
+    let inline = |properties: &str| {
+        format!(
+            r#"<w:p {{ns}}><w:r><w:drawing {namespaces}><wp:inline distT="0" distB="0" distL="0" distR="0">{extent}{}</wp:inline></w:drawing></w:r></w:p>"#,
+            graphic(properties)
+        )
+    };
+    let outline = r#"<a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="sysDash"/></a:ln>"#;
+    let gradient = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="00FF00"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>"#;
+    type Look = (&'static str, Option<(f64, Option<Vec<f64>>)>);
+    let rows: Vec<(&str, String, Option<Look>)> = vec![
+        (
+            "outline and dash, floating",
+            floating(outline),
+            Some(("none", Some((2.0, Some(vec![6.0, 2.0]))))),
+        ),
+        (
+            "outline and dash, in line",
+            inline(outline),
+            Some(("none", Some((2.0, Some(vec![6.0, 2.0]))))),
+        ),
+        (
+            "gradient, floating",
+            floating(gradient),
+            Some(("linear", None)),
+        ),
+        (
+            "gradient and outline",
+            floating(&format!("{gradient}{outline}")),
+            Some(("linear", Some((2.0, Some(vec![6.0, 2.0]))))),
+        ),
+        ("no outline", floating(r#"<a:ln><a:noFill/></a:ln>"#), None),
+        (
+            "outline of a theme colour is not drawn",
+            floating(
+                r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln>"#,
+            ),
+            None,
+        ),
+    ];
+    for (name, body, expected) in rows {
+        let doc = doc_with_picture_body(&body);
+        let result = doc.layout().unwrap();
+        let mut found: Option<Look> = None;
+        oxoffice_layout::walk(&result.layout.pages[0].elements, &mut |element, _| {
+            if let PositionedElement::Path(path) = element {
+                let fill = match &path.fill {
+                    Some(Paint::Linear { .. }) => "linear",
+                    _ => "none",
+                };
+                found = Some((
+                    fill,
+                    path.stroke
+                        .as_ref()
+                        .map(|stroke| (stroke.width, stroke.dash.clone())),
+                ));
+            }
+        });
+        assert_eq!(found, expected, "{name}");
+    }
+}
+
 #[test]
 fn a_floating_vml_picture_may_start_before_the_page_edge() {
     let style = "position:absolute;margin-left:-20pt;margin-top:-10pt;width:100pt;height:50pt;\

@@ -232,6 +232,10 @@ pub(super) fn inline_shape_group(
     let children = paginator::inline_shape_elements(
         block::ShapePreset::from_prst(shape.preset.as_deref()),
         shape.solid_fill.as_deref().map(Color::from_hex),
+        &block::ShapeLook {
+            gradient: shape.gradient.clone(),
+            outline: shape.outline.clone(),
+        },
         &text,
         (width, height),
         [

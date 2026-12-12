@@ -76,6 +76,9 @@ pub enum AnchoredContent {
         /// Fill colour, or `None` for `a:noFill` and for fills we cannot
         /// resolve. An unfilled shape draws no body, only its text.
         fill: Option<Color>,
+        /// What else the shape's own properties paint: a gradient in place
+        /// of the fill, and an outline.
+        look: ShapeLook,
         /// Laid-out paragraphs of the shape's text box.
         text: Vec<ParagraphBlock>,
         /// Whether the shape keeps its extent whatever its text: then the
@@ -89,6 +92,13 @@ pub enum AnchoredContent {
         /// height and turned about its centre, as a rotated cell's is.
         text_rotation: Option<f64>,
     },
+}
+
+/// A shape's gradient fill and outline, which its colour fill leaves out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShapeLook {
+    pub gradient: Option<oxoffice_docx_oxml::drawing::ShapeGradient>,
+    pub outline: Option<oxoffice_docx_oxml::drawing::ShapeOutline>,
 }
 
 /// The preset geometries we can draw.
