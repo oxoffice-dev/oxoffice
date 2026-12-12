@@ -55,17 +55,22 @@ read the section.
    [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#known-limitations).
 9. **An independent review before every merge**, posted on the pull request;
    every finding answered first (fixed, or why it is not a defect; a major
-   is fixed unless the maintainer waives it). One review, sized by risk:
-   light (read only) for about 150 lines or fewer away from the core edit
-   path, docs, CI and pure moves; full (builds, tests, mutation checks)
-   otherwise. A major's fix is proved (a test that fails without it, suite
-   and clippy green, the fix diff read) and merges; a delta review only when
-   the fix is a redesign (over about 150 lines) or something unasked can
-   change behaviour (new code, a conflict resolved by hand). A minor is fixed in the pull request when the fix is cheap,
-   with its proof (a test that fails without it, or a mutation check), and
-   not re-reviewed; a follow-up issue only for a
-   real defect the pull request cannot carry, at most one per pull request,
-   grouping its findings. See
+   is fixed unless the maintainer waives it), in one follow-up push. Sized
+   by reach, not only by lines: read by a non-author (about 100 product
+   lines or fewer, local reach, with a test that fails without the fix;
+   docs; tests-only rows; pure moves), light (a fresh agent, read only:
+   about 250 lines or fewer away from the core edit path, CI, and any small
+   change with a wide reach: package readers and writers, open and save of
+   every file, limits and refusals, identifier allocation) or full (a fresh
+   agent, builds only its own tests, at most three mutation checks: larger
+   changes and the core edit path). The author runs the loop and launches
+   the reviewer with the review brief and the pull request's number only.
+   No delta review, except when a major's fix is a redesign (over about 150
+   product lines); otherwise a major's fix merges on its proof (a test that
+   fails without it, suite and clippy green, the fix diff read). A minor is
+   fixed in the pull request when the fix is cheap, with its proof, and not
+   re-reviewed; a follow-up issue only for a real defect the pull request
+   cannot carry, at most one per pull request, grouping its findings. See
    [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#independent-review).
 10. **Issues and fixes: finish what you start.** Fix the class, not the
     instance; a pull request closes its issue, and what it leaves stays

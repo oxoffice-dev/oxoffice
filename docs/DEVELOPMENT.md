@@ -51,30 +51,38 @@ or wants to merge it runs that review or asks for one.
   (and its proof for a minor), in the pull request's follow-up issue, or
   why it is not a defect. A major finding is fixed unless the maintainer
   waives it.
-- **The review is sized by risk**, by whoever asks for it; the reviewer may
-  ask for a full one. A **light** review reads the diff and the spec,
-  without building: a change of about 150 lines or fewer outside tests and
-  away from the core edit path, documentation (links, anchors, text agrees
-  with the code and the other docs), CI, and pure code moves anywhere
-  (nothing but location changed, shown by `git range-diff`). A **full**
-  review may build, run the tests and mutation checks: anything larger,
-  tests-only changes (they need mutation checks), and any other change to
-  the core edit path (owner inventories and snapshots, splices and in-place
-  edits, the redliner, comparison, identifier allocation, readers and
-  writers).
-- **One review per pull request, then a delta review only when needed.** A
-  major is fixed with its proof, stated in the answer: for code, a test that
-  fails without the fix (the mutation result), the crate's suite and clippy
-  green; for docs or CI, what the fix changes and why it is right; in every
-  case the author's own reading of the fix diff. Then it merges without
-  another review. A **delta review**, the second and last, runs when the
-  fix is a redesign (more than about 150 lines outside tests), or when
-  something no finding asked for can change behaviour (new code, a conflict
-  resolved by hand in code, tests or workflows). It judges the delta only:
-  defects the new commits bring, or majors they fail to fix, no new finding
-  on code the delta does not touch. A third review needs the maintainer's
-  agreement; beyond that the maintainer decides from the evidence (mutation
-  checks, `git range-diff`).
+- **Sized by reach, not only by lines.** Bench run of 2026-12-11: of 29
+  first reviews, 10 found a major that CI and the author missed (17 majors:
+  a regression on an existing listing, content rewritten too wide, a
+  package-wide budget bypass, render and compare defects). Every one came
+  from a full review of a change over about 250 product lines, or from a
+  small change with a wide reach (a byte rewrite applied to every opened
+  package). Four delta reviews and five light reviews of small local fixes
+  found no major. So three sizes:
+  - **Read by a non-author** (the maintainer or the orchestrating agent, no
+    separate reviewer): about 100 product lines or fewer, local reach (one
+    feature or function), with a test that fails without the fix;
+    documentation; tests-only changes that add rows; pure moves (shown by
+    `git range-diff`).
+  - **Light** (a fresh agent, read only): about 250 product lines or fewer
+    away from the core edit path, CI changes, and any small change with a
+    wide reach (package readers and writers, open and save of every file,
+    limits and refusals, identifier allocation).
+  - **Full** (a fresh agent; builds only the pull request's own tests and
+    at most three mutation checks, never reruns the suites CI runs):
+    anything larger, and the core edit path (compare, redline, splices and
+    in-place edits, the layout pager).
+- **The author runs the loop**: opens the pull request, launches the fresh
+  reviewer with the review brief and the pull request's number only, answers
+  every finding in one follow-up push.
+- **No delta review**, except when a major's fix is a redesign (more than
+  about 150 product lines): then one delta review of the fix only. Otherwise
+  the fix merges on its proof: for code, a test that fails without it (the
+  mutation result), the crate's suite and clippy green; for docs or CI, what
+  the fix changes and why it is right; in every case the fix diff read by
+  the author and by whoever merges. New code no finding asked for is read by
+  whoever merges. A delta review judges the delta only; a third review needs
+  the maintainer's agreement.
 - **Minors never trigger a review.** A minor found in review is fixed in
   the pull request when the fix is cheap, with its proof stated in the
   answer (a test that fails without it, or a mutation check). A follow-up
