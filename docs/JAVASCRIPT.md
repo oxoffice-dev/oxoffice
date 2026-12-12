@@ -63,9 +63,11 @@ python3 scripts/js_demo_check.py --channel chrome   # open it in a browser and u
   render. The size cost of resvg was not measured; turn the feature on there only after measuring.
 - CI builds the package, runs the smoke test against the CLI and the browser
   checks in four jobs (see [CI.md](CI.md)). A pull request runs them
-  when its change touches a crate the bindings are built from (the list is
-  `scripts/js_package_inputs.py`: the three `*-wasm` crates and the workspace
-  crates they depend on), `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
+  when its change touches the package or the page directly (the list is
+  `scripts/js_package_inputs.py`: the three `*-wasm` crates, `oxoffice-wasm-support` and the font files),
+  `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
   `scripts/*js*`, `site/`, the `js-tools` or `pinned-rust` action, or `ci.yml`, `pages.yml` or
-  `release.yml`; every push to `main` and every dispatch runs them, and the
+  `release.yml`; any other pull request only compiles the bindings for wasm32 (the `checks` job), so a change to a
+  crate they depend on is run through the module on `main`;
+  every push to `main` and every dispatch runs them, and the
   release runs the same checks in one job ([RELEASE.md](RELEASE.md)).
