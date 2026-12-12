@@ -2761,3 +2761,34 @@ fn fields_nested_past_the_limit_in_a_header_or_a_note_name_their_part() {
         );
     }
 }
+
+// A document of table cells has one story per cell: the paragraph positions
+// are read in one pass over each part, not one pass per story. Four times the
+// cells cost about four times as much (about sixteen times when each story
+// scans the part again: 400 cells took 52 s against 2.5 s).
+#[test]
+fn rebuilding_the_generated_tables_of_a_document_of_table_cells_grows_with_its_cells() {
+    let rebuild = |cells: usize| {
+        let rows: String = (0..cells)
+            .map(|index| {
+                format!(
+                    r#"<w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>H{index}</w:t></w:r></w:p></w:tc></w:tr>"#
+                )
+            })
+            .collect();
+        let body = format!(
+            r#"<w:p><w:r><w:t>intro</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>{rows}</w:tbl><w:p/>"#
+        );
+        let mut doc = doc_with_body(&body);
+        doc.insert_toc(0, 1).unwrap();
+        let mut doc = reopen(&mut doc);
+        let start = std::time::Instant::now();
+        doc.rebuild_generated_tables().unwrap();
+        start.elapsed().as_secs_f64()
+    };
+    let (small, large) = (rebuild(50), rebuild(200));
+    assert!(
+        large < 7.0 * small,
+        "50 cells took {small:.2} s, 200 cells {large:.2} s"
+    );
+}

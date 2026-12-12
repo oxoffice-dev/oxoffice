@@ -37,53 +37,9 @@ fn assert_main_story_layout(xml: &[u8], layout: &MainStoryLayout, items: bool) {
 }
 
 impl Document {
-    pub(crate) fn generated_table_paragraph_positions(
-        &self,
-    ) -> Result<Vec<(ContentLocation, std::ops::Range<usize>)>> {
-        let mut result = Vec::new();
-        for story in self.stories()? {
-            if story.kind == StoryKind::Comment {
-                continue;
-            }
-            let (source, _) = self.story_source_and_owner(&story)?;
-            let xml = self
-                .package
-                .get_part(&source.part_name)
-                .unwrap_or(source.xml.as_ref());
-            let owner = scan_story_owners(xml, source.root_kind)?
-                .into_iter()
-                .find(|owner| owner.kind == story.kind && owner.owner_index == story.owner_index)
-                .ok_or_else(|| {
-                    Error::Other(
-                        "generated paragraph owner disappeared from retained source".into(),
-                    )
-                })?;
-            for (index, item) in scan_story_items(xml, &owner, None)?.iter().enumerate() {
-                let spans = match item.kind {
-                    StoryItemKind::Paragraph => vec![(vec![index], item.full.clone())],
-                    StoryItemKind::ContentControl => scan_story_control_paragraphs(xml, item)?
-                        .into_iter()
-                        .enumerate()
-                        .map(|(paragraph, span)| (vec![index, paragraph], span))
-                        .collect(),
-                    _ => continue,
-                };
-                for (path, range) in spans {
-                    let location =
-                        ContentLocation::new(story.clone(), StoryItemKind::Paragraph, path);
-                    self.story_range_paragraph_source(&location)?;
-                    result.push((location, range));
-                }
-            }
-        }
-        result.sort_by_key(|(location, range)| {
-            (location.story().part_name().to_owned(), range.start)
-        });
-        Ok(result)
-    }
-
-    /// [`Self::generated_table_paragraph_positions`] in one pass over each
-    /// source instead of one per story, for a read of a large document.
+    /// The position of every paragraph of every story, in one pass over each
+    /// source: a scan per story is quadratic in a document whose table cells
+    /// are stories.
     pub(crate) fn story_paragraph_positions(
         &self,
         with_comments: bool,

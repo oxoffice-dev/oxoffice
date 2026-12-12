@@ -1134,7 +1134,7 @@ fn generated_table_sources(
     document: &Document,
     stories: &[GeneratedStorySource],
 ) -> Result<Vec<GeneratedTableSource>> {
-    let paragraphs = document.generated_table_paragraph_positions()?;
+    let paragraphs = document.story_paragraph_positions(false)?;
     let snapshot =
         oxoffice_docx_layout::engine::evaluate_sequence_fields(&document.build_layout_input()?)
             .map_err(|error| {
