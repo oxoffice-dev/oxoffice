@@ -85,6 +85,18 @@ both ways at every granularity (marker ` />`, two `w:pPr` inserted and
 replaced, a mark gaining fonts). Each fails on main. Bench: the 16 pairs of
 #961 item 8 and 3 of the 4 bookmark pairs compare.
 
+## Follow-up: the two pairs left
+
+Two more causes kept two bookmark pairs from comparing. Both are fixed for their class:
+
+- **A paragraph holding a comment range, a bookmark or a link** is compared whole at run granularity.
+  That route kept the original paragraph properties as written, so a change of its `w:pPr` or of its mark's run properties (an `eastAsia` hint) was neither tracked nor refused.
+  It now writes them like the other two routes do (`pPrChange`, mark `rPrChange`), with or without a change of its text.
+- **An unmodelled run child under roots that declare other namespaces.**
+  The writer declared the whole edited scope on each child of a changed run; it now declares only the bindings the child references and its destination lacks.
+
+All 4 bookmark pairs and the 16 pairs of item 8 compare.
+
 ## Links
 
 - #961 (items 1-3 of "State after the bench fix run"), #968.
