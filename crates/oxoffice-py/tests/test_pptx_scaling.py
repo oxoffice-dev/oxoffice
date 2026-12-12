@@ -631,27 +631,14 @@ def deck_16n(tmp_path_factory):
 # Calls whose bytes grow with the deck: over SLOPE, none over LINEAR times their bytes at N. A call enters GROWING with
 # an issue and leaves it when a fix makes it flat, which the test reports. The calls of a band have nearly the same
 # slope (measured 2026-12-12, 5 to 20 slides) and the band has a ceiling, about 1.5 times its largest slope, so that a
-# call does not get worse unseen. Their causes (traced 2026-12-12 with an allocation profile, not fixed): an edit that
-# writes the package copies, at its first write, the package map it writes (the content type overrides, the part names;
-# the relationships are shared owner by owner, so a write copies the owner it writes and the map's pointers, about 140
-# bytes a slide), which clones share until then; a commit then stages the
-# package and opens it again (Presentation::reopen), which validates every part name and relationship, hashes the
-# media again and lists the field identities of every part.
+# call does not get worse unseen. A commit no longer validates or parses again what it did not write (the incremental
+# commit, specs/2026-12-12-pptx-incremental-commit.md); what is left (traced 2026-12-12 with an allocation profile,
+# issue #999): an edit that writes the package copies, at its first write, the package maps it writes (the
+# relationships of every part, the parts, the content type overrides), which clones share until then, about 200 bytes
+# a slide for the parts map alone and 2.7 KB a slide for a notes edit; the calls that add or remove parts pay it on more maps.
 GROWING_BANDS = {
-    # 0.3 KB a slide (1 call: 266 bytes for each slide added from 5 to 20 slides).
-    "0.3 KB a slide": (400, {
-        "SlideCollection.move",
-    }),
-    # 0.7 to 2 KB a slide (5 calls: 711 to 1956 bytes for each slide added from 5 to 20 slides).
-    "0.7 to 2 KB a slide": (3000, {
-        "ShapeCollection.add_chart",
-        "ShapeCollection.add_picture",
-        "SlideCollection.add_slide",
-        "SlideCollection.add_slide_at",
-        "SlideCollection.duplicate",
-    }),
-    # 3.5 to 7.7 KB a slide (72 calls: 3540 to 7678 bytes for each slide added from 5 to 20 slides).
-    "3.5 to 7.7 KB a slide": (12500, {
+    # 0.3 to 0.9 KB a slide (66 calls: 269 to 877 bytes for each slide added from 5 to 20 slides).
+    "0.3 to 0.9 KB a slide": (1400, {
         "AppProperties.application",
         "AppProperties.application_version",
         "AppProperties.characters",
@@ -691,32 +678,26 @@ GROWING_BANDS = {
         "CustomProperties.delete",
         "CustomProperties.set",
         "Element.replace_xml (slide)",
-        "FillFormat.picture",
+        "FillFormat.background (table cell)",
+        "FillFormat.solid (slide background)",
+        "FillFormat.solid (table cell)",
         "Font.size (master text style)",
-        "HeaderFooter.date_format",
         "NotesTextFrame.text",
-        "Paragraph.add_field",
         "Presentation.add_comment_author",
-        "Presentation.apply_theme",
-        "Presentation.slide_number_start",
-        "Shape.replace_image",
-        "ShapeClickAction.target_slide",
-        "ShapeCollection.add_movie",
         "ShapeCollection.duplicate",
-        "ShapeCollection.remove",
-        "ShapeHyperlink.address",
         "Slide.move_comment",
         "Slide.move_reply",
         "Slide.remove_comment",
-        "Slide.remove_media",
-        "Slide.replace_media",
         "Slide.reply_to_comment",
         "Slide.resolve_comment",
-        "SlideLayout.follow_master_background",
+        "Slide.show_master_shapes",
         "SlideLayout.name",
         "SlideLayout.show_master_shapes",
+        "SlideTransition.advance_after",
+        "SlideTransition.advance_on_click",
         "SlideTransition.direction",
         "SlideTransition.duration",
+        "SlideTransition.type",
         "TextFrame.auto_size (shrink)",
         "TextFrame.fit_text",
         "Theme.name",
@@ -725,44 +706,63 @@ GROWING_BANDS = {
         "ThemeFontSet.east_asian",
         "ThemeFontSet.latin",
     }),
-    # 7.7 to 21.2 KB a slide (36 calls: 7730 to 21155 bytes for each slide added from 5 to 20 slides).
-    "7.7 to 21.2 KB a slide": (34000, {
-        "Chart.has_legend",
-        "Chart.legend_overlay",
-        "Chart.legend_position",
-        "Chart.replace_data",
-        "FillFormat.background (table cell)",
-        "FillFormat.solid (slide background)",
-        "FillFormat.solid (table cell)",
+    # 1.3 to 2.8 KB a slide (29 calls: 1281 to 2774 bytes for each slide added from 5 to 20 slides).
+    "1.3 to 2.8 KB a slide": (4200, {
         "HeaderFooter.date",
+        "HeaderFooter.date_format",
         "HeaderFooter.footer",
         "HeaderFooter.slide_number",
-        "Presentation.embed_font",
+        "Hyperlink.address",
+        "Hyperlink.target_slide",
+        "Paragraph.add_field",
+        "Presentation.apply_theme",
         "Presentation.embed_true_type_fonts",
-        "Presentation.remove_embedded_font",
-        "Presentation.remove_font",
         "Presentation.save_subset_fonts",
+        "Presentation.slide_number_start",
         "Shape.begin_connect",
         "Shape.end_connect",
         "Shape.flip_h",
         "Shape.flip_v",
-        "Shape.insert_picture",
+        "ShapeClickAction.target_slide",
+        "ShapeCollection.add_chart",
+        "ShapeCollection.add_movie",
+        "ShapeCollection.add_picture",
         "ShapeCollection.align",
         "ShapeCollection.distribute",
+        "ShapeCollection.remove",
+        "ShapeHyperlink.address",
         "Slide.add_comment",
-        "Slide.follow_master_background",
         "Slide.notes_text",
-        "Slide.show_master_shapes",
+        "Slide.replace_media",
         "Slide.slide_layout",
+        "SlideLayout.follow_master_background",
+        "SlideLayoutCollection.duplicate",
+    }),
+    # 2.9 to 6 KB a slide (17 calls: 2883 to 5976 bytes for each slide added from 5 to 20 slides).
+    "2.9 to 6 KB a slide": (9000, {
+        "Chart.has_legend",
+        "Chart.legend_overlay",
+        "Chart.legend_position",
+        "Chart.replace_data",
+        "FillFormat.picture",
+        "Presentation.embed_font",
+        "Presentation.remove_embedded_font",
+        "Presentation.remove_font",
+        "Shape.insert_picture",
+        "Shape.replace_image",
+        "Slide.follow_master_background",
+        "Slide.remove_media",
+        "SlideCollection.add_slide",
+        "SlideCollection.add_slide_at",
+        "SlideCollection.duplicate",
+        "SlideCollection.remove",
+        "SlideLayoutCollection.remove",
+    }),
+    # 12.8 KB a slide (3 calls: 12811 bytes for each slide added from 5 to 20 slides).
+    "12.8 KB a slide": (19500, {
         "SlideCollection.import_slide",
         "SlideCollection.import_slide_with_diagnostics",
         "SlideCollection.import_slides",
-        "SlideCollection.remove",
-        "SlideLayoutCollection.duplicate",
-        "SlideLayoutCollection.remove",
-        "SlideTransition.advance_after",
-        "SlideTransition.advance_on_click",
-        "SlideTransition.type",
     }),
 }
 GROWING = {name: ceiling for ceiling, names in GROWING_BANDS.values() for name in names}

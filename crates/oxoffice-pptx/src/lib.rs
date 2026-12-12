@@ -591,16 +591,25 @@ struct ThemeRecord {
 struct Parsed {
     package: OpcPackage,
     presentation: (String, oxoffice_opc::Shared<CT_Presentation>),
-    slides: HashMap<String, Arc<SlideRecord>>,
+    // The slide records in slide order, as the presentation held them,
+    // looked up first at the place a caller expects, else by name: a commit
+    // copies one pointer a slide.
+    slides: Vec<Arc<SlideRecord>>,
     layouts: HashMap<String, Arc<LayoutRecord>>,
     masters: HashMap<String, Arc<MasterRecord>>,
     notes_master: Option<(String, Arc<CT_NotesMaster>)>,
     handout_master: Option<(String, Arc<CT_HandoutMaster>)>,
-    // The text field identities of each XML part the package holds, but a
-    // part whose XML a scan refuses, carried from what the last opening
-    // parsed while the part bytes are the same.
-    field_ids: HashMap<String, Vec<String>>,
+    // The text field identities of the XML parts the opening scanned, but a
+    // part whose XML a scan refuses, each with the bytes it was found in:
+    // they hold for a part while it holds those bytes. A commit carries
+    // them unchanged, so a part it wrote is scanned again when the
+    // identities are asked for, not at every commit.
+    field_ids: Arc<HashMap<String, ScannedFieldIds>>,
 }
+
+/// The bytes a part held when its text field identities were listed, and
+/// those identities.
+type ScannedFieldIds = (Arc<Vec<u8>>, Vec<String>);
 
 impl Parsed {
     fn of(presentation: &Presentation, earlier: Option<&Parsed>) -> Self {
@@ -616,7 +625,7 @@ impl Parsed {
                 presentation.presentation_part.clone(),
                 presentation.presentation.clone(),
             ),
-            slides: by_part(&presentation.slides, |record| &record.part_name),
+            slides: presentation.slides.clone(),
             layouts: by_part(&presentation.layouts, |record| &record.part_name),
             masters: by_part(&presentation.masters, |record| &record.part_name),
             notes_master: presentation
@@ -627,33 +636,28 @@ impl Parsed {
                 .handout_master_part
                 .clone()
                 .zip(presentation.handout_master.clone()),
-            field_ids: presentation
-                .package
-                .parts
-                .iter()
-                .filter(|(name, _)| name.ends_with(".xml"))
-                .filter_map(|(name, bytes)| {
-                    let carried = earlier.and_then(|earlier| {
-                        earlier
-                            .field_ids
-                            .get(name)
-                            .filter(|_| earlier.same_bytes(&presentation.package, name))
-                    });
-                    let ids = match carried {
-                        Some(ids) => ids.clone(),
-                        None => part_field_identities(name, bytes).ok()?,
-                    };
-                    Some((name.clone(), ids))
-                })
-                .collect(),
+            field_ids: match earlier {
+                Some(earlier) => Arc::clone(&earlier.field_ids),
+                None => Arc::new(
+                    (presentation.package.parts.iter())
+                        .filter(|(name, _)| name.ends_with(".xml"))
+                        .filter_map(|(name, bytes)| {
+                            let ids = part_field_identities(name, bytes).ok()?;
+                            Some((name.clone(), (Arc::clone(bytes), ids)))
+                        })
+                        .collect(),
+                ),
+            },
         }
     }
 
     /// The text field identities of `part` of `package`, when it holds the
-    /// bytes read here.
+    /// bytes they were found in.
     fn field_ids(&self, package: &OpcPackage, part: &str) -> Option<&[String]> {
-        let ids = self.field_ids.get(part)?;
-        self.same_bytes(package, part).then_some(ids.as_slice())
+        let (bytes, ids) = self.field_ids.get(part)?;
+        (package.parts.get(part))
+            .is_some_and(|now| Arc::ptr_eq(now, bytes))
+            .then_some(ids.as_slice())
     }
 
     /// Whether `package` holds for `part` the very bytes read for it here.
@@ -677,18 +681,58 @@ impl Parsed {
         (parsed == part && self.same_bytes(package, part)).then_some(presentation)
     }
 
-    /// Whether `record` is the slide record parsed here for its part.
-    fn holds_slide(&self, record: &Arc<SlideRecord>) -> bool {
-        self.slides
-            .get(&record.part_name)
+    /// The slide record parsed here for `part`, looked up first at `at`.
+    fn slide_record(&self, part: &str, at: usize) -> Option<&Arc<SlideRecord>> {
+        match self.slides.get(at) {
+            Some(record) if record.part_name == part => Some(record),
+            // A slide added, moved or renamed since: found by its name,
+            // without an index, which would cost every slide.
+            _ => self.slides.iter().find(|record| record.part_name == part),
+        }
+    }
+
+    /// The part of the slide parsed here at `at`, when the presentation part
+    /// `presentation_part` names its slide `at` through relationship
+    /// `relationship_id`, which is `relationship`, as it named the slide
+    /// parsed there: the same identifier and the same target resolve to the
+    /// same part.
+    fn slide_part_named(
+        &self,
+        presentation_part: &str,
+        relationship_id: &str,
+        relationship: &oxoffice_opc::Relationship,
+        at: usize,
+    ) -> Option<&str> {
+        let (parsed_part, presentation) = &self.presentation;
+        let record = self.slides.get(at)?;
+        let parsed_id = presentation.slide_ids.get(at)?;
+        let parsed = (self.package.part_rels.get(presentation_part))?
+            .get_by_id(&parsed_id.relationship_id)?;
+        (parsed_part == presentation_part
+            && parsed_id.relationship_id == relationship_id
+            && parsed.target == relationship.target
+            && parsed.target_mode == relationship.target_mode)
+            .then_some(record.part_name.as_str())
+    }
+
+    /// Whether `record`, slide `at` of a presentation, is the slide record
+    /// parsed here for its part.
+    fn holds_slide(&self, record: &Arc<SlideRecord>, at: usize) -> bool {
+        self.slide_record(&record.part_name, at)
             .is_some_and(|parsed| Arc::ptr_eq(parsed, record))
     }
 
     /// The record that opening slide `id` at `part` of `package` gives,
     /// when its part, relationships, notes and comments are those it was
-    /// parsed from here.
-    fn slide(&self, package: &OpcPackage, part: &str, id: u32) -> Option<Arc<SlideRecord>> {
-        let record = self.slides.get(part)?;
+    /// parsed from here. `at` is where the slide is expected.
+    fn slide(
+        &self,
+        package: &OpcPackage,
+        part: &str,
+        id: u32,
+        at: usize,
+    ) -> Option<Arc<SlideRecord>> {
+        let record = self.slide_record(part, at)?;
         let relationships = package.part_rels.get(part)?;
         (record.id == id
             && self.same_bytes(package, part)

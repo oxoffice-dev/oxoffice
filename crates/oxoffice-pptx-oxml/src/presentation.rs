@@ -1230,9 +1230,12 @@ impl PresentationParseState {
         let notes_size = self
             .notes_size
             .ok_or_else(|| OxmlError::MissingElement("p:notesSz".to_owned()))?;
+        // Only a list with unmodelled children needs where each child stood
+        // among the slides read, to write it back beside the same slide.
         let original_slide_relationship_ids = self
             .slide_ids
             .as_ref()
+            .filter(|_| !self.slide_id_list_raw_children.is_empty())
             .map(|slides| {
                 slides
                     .iter()
@@ -1804,6 +1807,68 @@ impl CT_Presentation {
             validate_size("sldSz", size)?;
         }
         validate_size("notesSz", &self.notes_size)
+    }
+
+    /// Whether reading back what [`Self::to_xml`] writes gives this model
+    /// again, field for field, given that `read` is a model read from a
+    /// part (or one this answered true for): this model differs from `read`
+    /// in its slide list alone, neither list holds an unmodelled child
+    /// (whose place among the slides a write and a read may move), and each
+    /// slide entry is `read`'s or holds no unmodelled attribute or child. A
+    /// commit then keeps this model instead of parsing the part it wrote.
+    /// Every field is named, so that a new one has to be decided here.
+    pub fn rereads_alike(&self, read: &CT_Presentation) -> bool {
+        let CT_Presentation {
+            slide_master_ids,
+            slide_ids,
+            slide_size,
+            notes_size,
+            default_text_style,
+            embedded_font_list,
+            embedded_font_list_ambiguous,
+            sections,
+            extension_list_raw,
+            section_list_range,
+            section_list_namespaces,
+            sections_dirty,
+            raw_attributes,
+            slide_master_list_present,
+            slide_master_list_attributes,
+            slide_master_list_raw_children,
+            slide_id_list_present,
+            slide_id_list_attributes,
+            slide_id_list_raw_children,
+            original_slide_relationship_ids,
+            raw_children,
+        } = self;
+        let plain = |slide: &CT_SlideId| {
+            slide.raw_attributes.is_empty() && slide.raw_children.is_empty()
+                || read.slide_ids.contains(slide)
+        };
+        slide_id_list_raw_children.is_empty()
+            && read.slide_id_list_raw_children.is_empty()
+            && original_slide_relationship_ids.is_empty()
+            && read.original_slide_relationship_ids.is_empty()
+            && slide_ids.iter().all(plain)
+            && *slide_master_ids == read.slide_master_ids
+            && *slide_size == read.slide_size
+            && *notes_size == read.notes_size
+            && *default_text_style == read.default_text_style
+            && *embedded_font_list == read.embedded_font_list
+            && *embedded_font_list_ambiguous == read.embedded_font_list_ambiguous
+            && *sections == read.sections
+            && *extension_list_raw == read.extension_list_raw
+            && *section_list_range == read.section_list_range
+            && *section_list_namespaces == read.section_list_namespaces
+            && !*sections_dirty
+            && !read.sections_dirty
+            && *raw_attributes == read.raw_attributes
+            && *slide_master_list_present == read.slide_master_list_present
+            && *slide_master_list_attributes == read.slide_master_list_attributes
+            && *slide_master_list_raw_children == read.slide_master_list_raw_children
+            && *slide_id_list_present == read.slide_id_list_present
+            && *slide_id_list_attributes == read.slide_id_list_attributes
+            && *raw_children == read.raw_children
     }
 
     /// Writes fixed `p`, `a`, and `r` prefixes in presentation schema order.
@@ -3386,6 +3451,18 @@ fn write_identifier<W: Write>(
     raw_children: &OrderedRawChildren,
     writer: &mut Writer<W>,
 ) -> Result<()> {
+    // The plain entry every list holds, written as the event below writes
+    // it without building one: a slide list costs its XML, nothing more.
+    if raw_attributes.is_empty() && raw_children.is_empty() {
+        let out = writer.get_mut();
+        write!(out, "<{tag}")?;
+        if let Some(id) = id {
+            write!(out, " id=\"{id}\"")?;
+        }
+        let relationship_id = quick_xml::escape::escape(relationship_id);
+        write!(out, " r:id=\"{relationship_id}\"/>")?;
+        return Ok(());
+    }
     let mut start = BytesStart::new(tag);
     let id_value = id.map(|value| value.to_string());
     if let Some(id_value) = &id_value {

@@ -425,6 +425,9 @@ impl MediaStore {
     /// The store [`MediaStore::scan`] gives for `package`, hashing only the
     /// media whose bytes this store does not hold.
     pub(super) fn rescan(&self, package: &OpcPackage) -> Self {
+        if let Some(store) = self.carried(package) {
+            return store;
+        }
         let known = self
             .by_id
             .iter()
@@ -442,26 +445,50 @@ impl MediaStore {
         })
     }
 
+    /// This store, as [`MediaStore::scan`] gives it for `package`, when
+    /// `package` holds the very media it holds: the same parts with the same
+    /// bytes and content types, none inserted since. Only the namers are
+    /// scanned again, so an edit that leaves the media alone does not copy
+    /// the store.
+    fn carried(&self, package: &OpcPackage) -> Option<Self> {
+        let mut held = 0;
+        for entry in self.by_id.values().flatten() {
+            let bytes = package.parts.get(&entry.part_name)?;
+            let content_type = package.content_types.content_type_for(&entry.part_name)?;
+            if entry.newly_inserted
+                || !Arc::ptr_eq(bytes, &entry.bytes)
+                || content_type != entry.content_type
+            {
+                return None;
+            }
+            held += 1;
+        }
+        let media = package.parts.keys().filter(|name| is_media_part(name));
+        (media.count() == held).then(|| {
+            let (namer, media_namer) = Self::namers(package);
+            Self {
+                by_id: self.by_id.clone(),
+                namer,
+                media_namer,
+            }
+        })
+    }
+
+    fn namers(package: &OpcPackage) -> (MediaNamer, MediaNamer) {
+        let names = || package.parts.keys().map(String::as_str);
+        (
+            MediaNamer::scan("/ppt/media", "image", names()),
+            MediaNamer::scan("/ppt/media", "media", names()),
+        )
+    }
+
     fn scan_hashing(package: &OpcPackage, id_of: impl Fn(&Arc<Vec<u8>>) -> MediaId) -> Self {
-        let namer = MediaNamer::scan(
-            "/ppt/media",
-            "image",
-            package.parts.keys().map(String::as_str),
-        );
-        let media_namer = MediaNamer::scan(
-            "/ppt/media",
-            "media",
-            package.parts.keys().map(String::as_str),
-        );
+        let (namer, media_namer) = Self::namers(package);
         let mut by_id: HashMap<MediaId, Vec<MediaEntry>> = HashMap::new();
         let mut parts = package
             .parts
             .iter()
-            .filter(|(part_name, _)| {
-                part_name
-                    .get(.."/ppt/media/".len())
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("/ppt/media/"))
-            })
+            .filter(|(part_name, _)| is_media_part(part_name))
             .collect::<Vec<_>>();
         parts.sort_unstable_by_key(|(part_name, _)| part_name.as_str());
         for (part_name, bytes) in parts {
@@ -1126,4 +1153,12 @@ fn add_media_relationships(
             ))
         }
     }
+}
+
+/// Whether `part_name` is under `/ppt/media/`, where the media store keeps
+/// its parts.
+fn is_media_part(part_name: &str) -> bool {
+    part_name
+        .get(.."/ppt/media/".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("/ppt/media/"))
 }

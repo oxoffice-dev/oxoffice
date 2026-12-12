@@ -723,6 +723,85 @@ impl Relationships {
         self.items == other.items && self.next_id == other.next_id && self.source == other.source
     }
 
+    /// Whether writing these relationships and reading them back gives their
+    /// items unchanged, given that `read` (the relationships they were
+    /// edited from, which a read or a reread gave, or none for a new owner)
+    /// does. Only the items between the longest common head and tail are
+    /// checked: their identifiers against every other item, and their XML
+    /// through a write and a read of those items alone, so the cost follows
+    /// what changed. False, never an error, for any item that may fail or
+    /// change: the caller then writes and reads the whole set.
+    pub(crate) fn reread_alike(&self, read: Option<&Relationships>) -> bool {
+        let read_items = read.map_or(&[][..], |read| read.items.as_slice());
+        let head = self
+            .items
+            .iter()
+            .zip(read_items)
+            .take_while(|(now, then)| now == then)
+            .count();
+        let tail = self.items[head..]
+            .iter()
+            .rev()
+            .zip(read_items[head..].iter().rev())
+            .take_while(|(now, then)| now == then)
+            .count();
+        let changed = &self.items[head..self.items.len() - tail];
+        let unique = changed.iter().enumerate().all(|(at, item)| {
+            self.items
+                .iter()
+                .enumerate()
+                .all(|(other, next)| other == head + at || next.id != item.id)
+        });
+        if !unique {
+            return false;
+        }
+        if changed.is_empty() {
+            return true;
+        }
+        let alone = Relationships {
+            items: changed.to_vec(),
+            next_id: 1,
+            source: None,
+        };
+        alone.to_xml().is_ok_and(|xml| {
+            crate::OpcPackage::reject_part_xml_characters("_rels/.rels", &xml).is_ok()
+                && Relationships::from_xml(&xml).is_ok_and(|back| back.items == alone.items)
+        })
+    }
+
+    /// Whether the identifier counter is the one reading these items sets.
+    pub(crate) fn counter_as_read(&self) -> bool {
+        self.next_id == self.counter_reading_sets()
+    }
+
+    /// Sets the identifier counter reading these items sets.
+    pub(crate) fn set_counter_as_read(&mut self) {
+        self.next_id = self.counter_reading_sets();
+    }
+
+    fn counter_reading_sets(&self) -> u32 {
+        let mut maximum = 0;
+        for item in &self.items {
+            update_max_relationship_id(&item.id, &mut maximum);
+        }
+        next_relationship_number(maximum)
+    }
+
+    /// Whether these relationships and `other` hold the same items and
+    /// identifier counter and write the same bytes, their sources aside: a
+    /// set whose items left its source writes them anew, as a set read
+    /// back from those bytes writes its source.
+    pub(crate) fn writes_as(&self, other: &Relationships) -> bool {
+        self.same_as(other)
+            || self.items == other.items
+                && self.next_id == other.next_id
+                && match (self.to_xml(), other.to_xml()) {
+                    (Ok(left), Ok(right)) => left == right,
+                    (Err(left), Err(right)) => left.to_string() == right.to_string(),
+                    _ => false,
+                }
+    }
+
     /// Whether these relationships still hold the items their source bytes
     /// were read into, with the identifier counter reading them sets, so
     /// that writing and reading them back gives them unchanged.
