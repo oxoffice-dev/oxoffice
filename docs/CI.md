@@ -17,19 +17,23 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     WebAssembly, PowerPoint without render" (the WebAssembly bindings build
     the facade, so an edit must not need the rendering crates).
   - **Linux runs the whole suites**, each split into shards that run side by
-    side. The Rust tests run with cargo-nextest in 4 shards (`--partition
-    hash:N/4`, by test name, the tests of one binary included;
+    side. The Rust tests run with cargo-nextest in 5 shards (`--partition
+    hash:N/5`, by test name, the tests of one binary included;
     `.config/nextest.toml`) and a `render` leg: the `render::` tests run
     together in one libtest process that renders the corpus once, not once
-    per test. The Python tests run in 5 shards (`OXOFFICE_SHARD=N/5`,
-    `conftest.py`: a test goes to the shard its id's checksum picks) and a
-    leg for each of the two guide files (`GUIDES` in the `plan` job), which
-    the shards leave out: they are a few long tests, one runs every block of
-    a guide, and in a shard one of them would be that shard's floor. Python
+    per test. The Python tests run in 6 shards (`OXOFFICE_SHARD=N/6`,
+    `conftest.py`: a test goes to the shard its id's checksum picks) and
+    three legs for the two guide files, which the shards leave out: they
+    are a few long tests, one runs every block of a guide, and in a shard
+    one of them would be that shard's floor. The Word examples are a leg,
+    the rest of that file another, the output page the third. Python
     legs run `pytest -n auto --dist worksteal`
     (pytest-xdist, one worker per CPU, an idle worker taking the tests
     queued behind a long one). Every Python shard builds the wheel itself.
-    The number of shards is the `LINUX` tuple of the `plan` job.
+    The legs are written in the `matrix` of the `rust` and `python` jobs,
+    so that they start with the run and wait for no job;
+    `scripts/check_ci_legs.py`, a step of the lint job, refuses shards
+    that are not whole and a guide file with no leg.
   - **macOS and Windows run the system tests on every commit**, on a build
     made there: the Rust tests in `mod system` blocks plus the stack tests
     (`cargo nextest run --profile system`, in `.config/nextest.toml`; the
@@ -46,16 +50,17 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   - **`whole`** (a dispatch input, also how `full-checks.yml` calls
     `ci.yml`) runs only the whole Rust and Python suites on macOS and
     Windows, in shards (2 and 3 on macOS, 3 and 4 on Windows, each platform
-    with the two guide legs), and nothing else. For a change to platform
+    with the guide legs), and nothing else. For a change to platform
     code:
     `gh workflow run ci.yml --ref BRANCH -f whole=true`.
-  - **The JavaScript package and the demo page** run when the `plan` job's
+  - **The JavaScript package and the demo page** run when the `scope` job's
     `js` output says so (the paths in [JAVASCRIPT.md](JAVASCRIPT.md), every
-    push to `main`): two builds side by side, `js-package` (the three
+    push to `main`): three builds side by side, `js-package` (the three
     WebAssembly modules, post-processed side by side in
-    `scripts/build_js_package.py`; its own cache) and `js-native` (the CLI
-    for the reference PDFs, the font list, the wheel and the samples of the
-    page, on the `test` cache it only reads), then two checks side by side:
+    `scripts/build_js_package.py`; its own cache), `js-reference` (the CLI
+    for the reference PDFs and the font list) and `js-samples` (the wheel
+    and the samples of the page), both on the `test` cache they only read,
+    then two checks side by side:
     the smoke test of the packed tarball against that CLI, and the demo
     page in Chrome. The builds hand their output on as artifacts; the CLI
     and the wheel share one job because together they are shorter than the
@@ -78,7 +83,7 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   [the spec](../specs/2026-11-28-faster-pull-request-ci.md) and
   [the earlier one](../specs/2026-11-22-one-ci-for-pull-requests-and-main.md).
 - **The suite stays under five minutes a job.** When the budget job warns
-  for a job on several runs, add a shard (the `LINUX` tuple of the `plan`
+  for a job on several runs, add a shard (the `matrix` of its
   job) or make the tests cheaper. A test leaves the per-commit suite only
   with a spec that says what replaces it.
 - **The full checks** (`full-checks.yml`, "Full checks", about 25 minutes,
