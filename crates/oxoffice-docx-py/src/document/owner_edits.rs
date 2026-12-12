@@ -3401,10 +3401,13 @@ impl PyDocument {
     }
 }
 
-/// Put `next` in place of `owners`, keeping the allocation of `owners`: a
-/// vector the size of its owners would make the next owner born, by any
-/// edit after this one, copy every owner to a larger one.
+/// Put `next` in place of `owners`, keeping the allocation of `owners` and
+/// room for an eighth more: a vector the size of its owners would make the
+/// next owner born, by any edit after this one, copy every owner to a larger
+/// one (the first header or footer add after opening copied 4.6 KB a body
+/// paragraph).
 fn replace_owners(owners: &mut Vec<WordOwner>, next: Vec<WordOwner>) {
     owners.clear();
+    owners.reserve(next.len() + next.len() / 8 + 64);
     owners.extend(next);
 }
