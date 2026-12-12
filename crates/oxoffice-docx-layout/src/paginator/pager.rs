@@ -265,6 +265,19 @@ impl<'a> Pager<'a> {
         self.finish_page();
     }
 
+    /// Where the column being filled starts, measured like `cursor_y`.
+    ///
+    /// A band of columns opened lower on the page starts its first column
+    /// below the text before it, so only its other columns start at the
+    /// band's top; the first column of a page starts at the top.
+    pub(super) fn column_top(&self) -> f64 {
+        if self.track_index > 0 {
+            self.band_top
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn has_content(&self) -> bool {
         self.has_content_flag
     }
@@ -279,14 +292,7 @@ impl<'a> Pager<'a> {
     /// spacing can shrink the gap below that space after, which then gives
     /// back part of the cursor.
     pub(super) fn space_before(&self, para: &ParagraphBlock) -> f64 {
-        // A band of columns opened lower on the page starts its first column
-        // below the text before it, and its other columns at the band's top.
-        let column_top = if self.track_index > 0 {
-            self.band_top
-        } else {
-            0.0
-        };
-        if self.cursor_y == column_top {
+        if self.cursor_y == self.column_top() {
             if self.page_number == 1 && self.track_index == 0 && !self.has_content() {
                 if para.auto_space_before {
                     0.0

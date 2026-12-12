@@ -145,7 +145,9 @@ pub(super) fn paginate_paragraph<B: LayoutBlockLike>(
 
     // Paragraph fits OR we're at the top of a page
     // If it doesn't fit and we're at the top, we must split line by line
-    if total_needed > pager.available_height_for(&para.lines) && pager.cursor_y == 0.0 {
+    if pager.cursor_y + total_needed > pager.available_height_for(&para.lines)
+        && pager.cursor_y == pager.column_top()
+    {
         // Paragraph is taller than a page; split line by line
         let lines_that_fit =
             pager.count_lines_that_fit_with_notes(&para.lines, para.content_offset_top);
@@ -172,7 +174,7 @@ pub(super) fn paginate_paragraph<B: LayoutBlockLike>(
 
     // Render the paragraph. The ordinary collapsed spacing remains outside
     // line metrics, but the grouped sides must bridge that priced gap.
-    let border_gap = if para.border_group_before && pager.cursor_y > 0.0 {
+    let border_gap = if para.border_group_before && pager.cursor_y > pager.column_top() {
         pager.previous_space_after() + pager.space_before(para.block)
     } else {
         0.0
@@ -319,7 +321,7 @@ fn render_para_split(
     block_idx: usize,
 ) {
     // Render lines before split on current page.
-    let border_gap = if para.border_group_before && pager.cursor_y > 0.0 {
+    let border_gap = if para.border_group_before && pager.cursor_y > pager.column_top() {
         pager.previous_space_after() + space_before
     } else {
         0.0
@@ -377,6 +379,9 @@ fn render_para_split(
     pager.ink_bottom = pager.cursor_y
         + para.content_offset_top
         + para.lines[..split_at].iter().map(|l| l.height).sum::<f64>();
+    // The column the first part fills ends below it: a band of columns
+    // records that height when the flow moves on to its next column.
+    pager.cursor_y = pager.ink_bottom;
     pager.mark_content();
     pager.finish_page();
 
