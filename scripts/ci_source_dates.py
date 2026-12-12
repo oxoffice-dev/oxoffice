@@ -19,6 +19,7 @@ Without a manifest nothing is touched: every crate is rebuilt, which is slow and
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -42,28 +43,71 @@ def parents(path):
         d = os.path.dirname(d)
 
 
+def dep_info(path, root, target):
+    """The files of the checkout (outside `target`) that one dependency file (`*.d`) lists."""
+    found = set()
+    with open(path, errors="replace") as f:
+        text = f.read()
+    # Makefile syntax: `target: dep dep ...` (a space in a path is escaped by a backslash), then rustc's
+    # `dep:` lines and `# env-dep` comments, which carry nothing more.
+    text = text.replace("\\\n", " ").replace("\\ ", "\0")
+    for line in text.splitlines():
+        if line.startswith("#") or line.endswith(":") or ": " not in line:
+            continue
+        for dep in line.split(": ", 1)[1].split():
+            full = os.path.abspath(dep.replace("\0", " "))
+            if full.startswith(root + os.sep) and not full.startswith(target + os.sep):
+                found.add(os.path.relpath(full, root).replace(os.sep, "/"))
+    return found
+
+
+def units(target):
+    """(dependency file, fingerprint folders of its unit) for every unit of every profile folder under `target`."""
+    for base, dirs, files in os.walk(target):
+        if os.path.basename(base) != "deps":
+            continue
+        fingerprints = os.path.join(os.path.dirname(base), ".fingerprint")
+        if not os.path.isdir(fingerprints):
+            continue
+        folders = os.listdir(fingerprints)
+        for name in files:
+            if name.endswith(".d"):
+                suffix = "-" + name[: -len(".d")].rsplit("-", 1)[-1]
+                yield os.path.join(base, name), [os.path.join(fingerprints, d) for d in folders if d.endswith(suffix)]
+
+
 def dep_info_inputs(target):
     """Every file the dependency files (`*.d`) under `target` list that lies inside the checkout, outside `target`."""
-    root = os.getcwd()
-    target = os.path.abspath(target)
+    root, target = os.getcwd(), os.path.abspath(target)
     found = set()
     for base, _dirs, files in os.walk(target):
         for name in files:
-            if not name.endswith(".d"):
-                continue
-            with open(os.path.join(base, name), errors="replace") as f:
-                text = f.read()
-            # Makefile syntax: `target: dep dep ...` (a space in a path is escaped by a backslash), then rustc's
-            # `dep:` lines and `# env-dep` comments, which carry nothing more.
-            text = text.replace("\\\n", " ").replace("\\ ", "\0")
-            for line in text.splitlines():
-                if line.startswith("#") or line.endswith(":") or ": " not in line:
-                    continue
-                for dep in line.split(": ", 1)[1].split():
-                    path = os.path.abspath(dep.replace("\0", " "))
-                    if path.startswith(root + os.sep) and not path.startswith(target + os.sep):
-                        found.add(os.path.relpath(path, root).replace(os.sep, "/"))
+            if name.endswith(".d"):
+                found |= dep_info(os.path.join(base, name), root, target)
     return found
+
+
+def sweep_stale_units(target):
+    """Forget the units this run did not build or check: a source file of theirs is newer than their artifact.
+
+    A restore dates a changed file now. Cargo, asked to build a unit, rebuilds it and so settles the question. A
+    unit that no command of the run asked for (a leg that stopped building it) keeps its artifact from older sources;
+    the manifest written below says the files are now what they are, so a later run would call that artifact fresh.
+    Its fingerprint folder is removed here: cargo then builds the unit again, from whatever its sources are then.
+    """
+    root, target = os.getcwd(), os.path.abspath(target)
+    removed = 0
+    for dep_file, folders in units(target):
+        inputs = dep_info(dep_file, root, target)
+        for folder in folders:
+            stamp = os.path.join(folder, "invoked.timestamp")
+            if not os.path.exists(stamp):
+                continue
+            built = os.stat(stamp).st_mtime
+            if any(os.path.exists(p) and os.stat(p).st_mtime > built for p in inputs):
+                shutil.rmtree(folder)
+                removed += 1
+    return removed
 
 
 def save(manifest, target):
@@ -71,10 +115,11 @@ def save(manifest, target):
     untracked = sorted(p for p in dep_info_inputs(target) if os.path.exists(p) and p not in files)
     if untracked:
         sys.exit(f"::error::the build reads files that git does not track, so the cache cannot vouch for them: {untracked[:10]}")
+    removed = sweep_stale_units(target)
     os.makedirs(os.path.dirname(manifest) or ".", exist_ok=True)
     with open(manifest, "w") as f:
         json.dump(files, f)
-    print(f"manifest: {len(files)} files")
+    print(f"manifest: {len(files)} files; {removed} units that this run did not build are forgotten")
 
 
 def restore(manifest):

@@ -41,7 +41,8 @@ a change does not reach.
    wheel, saved by the filling Python leg of a run on `main` after both
    builds (`.github/actions/workspace-cache`). It replaces the
    `Swatinem/rust-cache` caches `test` and `system`. Its name holds the OS,
-   the architecture, the toolchain and `Cargo.lock`, the crates of the
+   the architecture, the toolchain, `Cargo.lock` and every `Cargo.toml`, the
+   workflow, the crates of the
    workspace and the crates with system tests (a different selection means
    different features of the third-party crates), the leg and the commit; a
    restore takes the newest cache of the same name up to the commit.
@@ -70,6 +71,17 @@ a change does not reach.
    - A deleted or renamed source file stays in the dependency file of its
      crate, and cargo rebuilds the crate (checked: `E0583`, not a stale
      build).
+   - A unit that a run did not ask for (a leg that stopped building it) keeps
+     its artifact from older sources while the manifest records the new
+     files, which a later run would call fresh. Two guards. The name of the
+     cache holds `Cargo.lock`, every `Cargo.toml`, the workflow and the
+     crates of the legs, so the graph of units a lineage of caches builds
+     never changes: every run that saves asks for every unit. And the save
+     step removes the fingerprint of a unit whose source file is newer than
+     its build stamp (cargo's own test), so that it is built again
+     (`test_a_unit_that_this_run_did_not_build_is_forgotten...`, and on a real
+     checkout: media changed while only another crate is built, then built
+     in the next run: recompiled).
    - Only runs on `main` save; a pull request restores. A build that saved
      is a complete one (the save step runs after both builds succeeded).
 4. **Size.** Per saved set: Linux 629 MB (the Rust tests) and 384 MB (the

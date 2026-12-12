@@ -153,7 +153,8 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   (the whole workspace), `system` on macOS and Windows (the crates of the
   system tests: fewer crates selected means other features of the
   third-party crates). Its name holds the OS, the toolchain, `Cargo.lock`,
-  the crates and the commit; a run restores the newest one of its leg. The
+  every `Cargo.toml`, the workflow, the crates and the commit (a change to a
+  manifest or to the workflow starts a cache from nothing, once); a run restores the newest one of its leg. The
   filling Python leg on `main` (the first shard on Linux, the system leg on
   macOS and Windows) compiles the Rust tests right after its wheel, and saves
   once both builds have succeeded; the `cache-prune` job keeps the two newest

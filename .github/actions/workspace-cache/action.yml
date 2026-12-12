@@ -5,10 +5,12 @@ description: >
   and what depends on it (specs/2026-12-12-workspace-compile-cache.md). Run it after the checkout and the pinned-rust
   action. `restore` also dates the source files (scripts/ci_source_dates.py): a checkout dates every file now, and
   cargo would rebuild every crate. `save` writes the content hashes next to the artifacts and saves the cache.
-  The key holds the OS, the architecture, the toolchain, Cargo.lock, the crates the legs build and the leg itself:
-  a cache is never restored across those, and cargo's own fingerprints (compiler, flags, features, profile) decide
-  per crate whether an artifact is still good. Only runs on `main` save; a pull request only restores the newest
-  cache of its leg.
+  The key holds the OS, the architecture, the toolchain, Cargo.lock and every Cargo.toml (the graph of units), the
+  workflow (what the legs build), the crates the legs build and the leg itself: a cache is never restored across
+  those, so every run that saves asks for every unit of the cache; the save step also forgets a unit that a run did
+  not build and whose sources changed. Cargo's own fingerprints (compiler, flags, features, profile) decide per crate
+  whether an artifact is still good. Only runs on `main` save; a pull request only restores the newest cache of its
+  leg.
 
 inputs:
   mode:
@@ -28,7 +30,7 @@ runs:
         # What the legs build changes the third-party features, so it is in the name: the crates of the workspace
         # and the ones that hold system tests.
         selection="$( { ls crates; bash scripts/system_crates.sh; } | sha256sum | cut -c1-12)"
-        env="${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml', '.github/actions/pinned-rust/action.yml') }}"
+        env="${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', '.github/actions/pinned-rust/action.yml', '.github/workflows/ci.yml', '.github/actions/workspace-cache/action.yml', 'scripts/system_crates.sh') }}"
         echo "prefix=ws1-${{ inputs.leg }}-${{ runner.os }}-${{ runner.arch }}-${env:0:16}-$selection-" >> "$GITHUB_OUTPUT"
     - name: Restore the cache
       if: inputs.mode == 'restore'

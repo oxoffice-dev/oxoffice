@@ -10,7 +10,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-TEST = re.compile(r"#\[(?:[\w:]*::)?test\b|#\[cfg\([^\]]*\btest\b|#!\[cfg\([^\]]*\btest\b")
+TEST = re.compile(r"#\[(?:[\w:]*::)?\w*test\b|#!?\[cfg\([^\]]*\btest\b")
 
 
 def main():

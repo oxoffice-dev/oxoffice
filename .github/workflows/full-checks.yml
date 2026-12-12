@@ -63,12 +63,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/pinned-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The test jobs' cache: its downloaded crates and the `scaling` build;
+      # the `ci` profile builds from scratch.
+      - uses: ./.github/actions/workspace-cache
         with:
-          # The test jobs' cache: its downloaded crates and the `scaling`
-          # build; the `ci` profile builds from scratch.
-          shared-key: test
-          save-if: false
+          mode: restore
+          leg: test
       # `--lib` adds the unit tests in `src/`, those gated on debug
       # assertions included (the CI of pull requests runs without them).
       - name: Rust tests
