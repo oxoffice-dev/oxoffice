@@ -17,12 +17,15 @@ One manual workflow, no manual tags, no hand-edited changelog.
    rest. Build the command line of that commit (`cargo build -p
    oxoffice-cli`), then, in a checkout of
    [oxoffice-skills](https://github.com/oxoffice-dev/oxoffice-skills), run
-   `OX=target/debug/oxoffice python tests/check_skills.py plugin/skills
-   --commands` (path to your build): every command a skill names runs, or
-   answers `--help` with each flag it cites. `oxoffice python` fails there,
-   as the standalone binary carries no Python. A command removed or renamed
-   is adapted in the skills in a pull request there, published per its
-   `RELEASE.md` once this release is on PyPI.
+   `OX=/abs/path/to/target/debug/oxoffice python tests/check_skills.py
+   plugin/skills --commands` (an absolute path: it runs from the skills
+   checkout): every command a skill names runs, or answers `--help` with
+   each flag it cites. The `oxoffice python` lines fail and the run exits 1
+   on them alone, as the standalone binary carries no Python; any other
+   failure is a gap. A command removed or renamed is adapted in the skills
+   in a pull request there, published per its `RELEASE.md` once this
+   release is on PyPI, with their `oxoffice>=` floor raised when they cite
+   something new.
 3. Check the vendored third-party crates: `vendor/zune-jpeg` is the
    0.5.16-rc3 source of zune-jpeg (see the comment above `[patch.crates-io]`
    in `Cargo.toml`). Look on crates.io whether zune-jpeg 0.5.16 is published
