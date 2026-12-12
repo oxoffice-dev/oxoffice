@@ -2,9 +2,99 @@
 
 use super::*;
 
+/// The longest run of spaces laid out on one line, across runs. Spaces that
+/// end a line hang past it and never wrap, so a run wider than a line only
+/// has to be wider than the widest page (22 inches, 1 584 points) at the
+/// narrowest space a font size of half a point gives, which 65 536 spaces are
+/// many times over. A longer run is laid out at this length, so that a line
+/// of millions of spaces, in one run or in many, is not millions of glyphs.
+const MAX_SPACE_RUN: usize = 65_536;
+
+/// The note a cut run leaves, once per layout.
+const SPACE_RUN_NOTE: &str = "spaces beyond the first 65536 of a run of spaces are not laid out: \
+     spaces that end a line hang past it, and a run that long is wider than any page";
+
+/// `text` with the spaces past [`MAX_SPACE_RUN`] of a run cut, `carried`
+/// being the spaces the run already has from the texts before it on the line,
+/// and the length of the run it ends with. Every character the layout treats
+/// as a space counts, the no-break space and the wide ones too.
+fn bound_space_runs(
+    text: String,
+    carried: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> (String, usize) {
+    let trailing = |text: &str| {
+        let spaces = text
+            .chars()
+            .rev()
+            .take_while(|character| character.is_whitespace())
+            .count();
+        if spaces == text.chars().count() {
+            carried.saturating_add(spaces)
+        } else {
+            spaces
+        }
+    };
+    if text.len().saturating_add(carried) <= MAX_SPACE_RUN {
+        let run = trailing(&text);
+        return (text, run);
+    }
+    let mut bounded = String::new();
+    let mut run = carried;
+    let mut cut = false;
+    for (index, character) in text.char_indices() {
+        if character.is_whitespace() {
+            run += 1;
+            if run > MAX_SPACE_RUN {
+                if !cut {
+                    bounded.reserve(text.len().min(2 * MAX_SPACE_RUN));
+                    bounded.push_str(&text[..index]);
+                    cut = true;
+                }
+                run = MAX_SPACE_RUN;
+                continue;
+            }
+        } else {
+            run = 0;
+        }
+        if cut {
+            bounded.push(character);
+        }
+    }
+    if !cut {
+        return (text, run);
+    }
+    push_unique_diagnostic(diagnostics, SPACE_RUN_NOTE.to_owned());
+    (bounded, run)
+}
+
 /// Push one text of a run: annotated, when its formatting asks for it, else
 /// shaped as one segment.
 pub(super) fn push_text(
+    ctx: &ParagraphContext<'_>,
+    current: &CurrentRun<'_>,
+    ct_text: &oxoffice_docx_oxml::text::CT_Text,
+    content_char_start: usize,
+    items: &mut ParagraphItems,
+    fm: &mut FontManager,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<()> {
+    let pushed = push_run_text(
+        ctx,
+        current,
+        ct_text,
+        content_char_start,
+        items,
+        fm,
+        diagnostics,
+    );
+    // The run of spaces goes on into the next text only when nothing else, a
+    // break, a tab, a field, was pushed between them.
+    items.space_run_end = items.inline_items.len();
+    pushed
+}
+
+fn push_run_text(
     ctx: &ParagraphContext<'_>,
     current: &CurrentRun<'_>,
     ct_text: &oxoffice_docx_oxml::text::CT_Text,
@@ -55,6 +145,13 @@ pub(super) fn push_text(
     } else {
         ct_text.text.clone()
     };
+    let carried = if items.space_run_end == items.inline_items.len() {
+        items.space_run
+    } else {
+        0
+    };
+    let (text, space_run) = bound_space_runs(text, carried, diagnostics);
+    items.space_run = space_run;
 
     if text.is_empty() && stored_source.is_none() && stored_field_kind.is_none() {
         return Ok(());
@@ -310,4 +407,81 @@ pub(super) fn east_asian_measure_font(
         rpr.italic.unwrap_or(false),
     )
     .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The texts of a line, one run each, laid out; and how many notes.
+    fn laid_out(texts: &[String]) -> (Vec<String>, usize) {
+        let mut diagnostics = Vec::new();
+        let mut carried = 0;
+        let mut out = Vec::new();
+        for text in texts {
+            let (text, run) = bound_space_runs(text.clone(), carried, &mut diagnostics);
+            carried = run;
+            out.push(text);
+        }
+        (out, diagnostics.len())
+    }
+
+    #[test]
+    fn the_spaces_of_a_line_are_bounded_across_runs_and_whatever_their_kind() {
+        let spaces = |count: usize| " ".repeat(count);
+        let nbsp = |count: usize| "\u{a0}".repeat(count);
+        let almost = MAX_SPACE_RUN - 1;
+        let cases = [
+            // (the runs of a line, what is laid out, notes)
+            (
+                vec![format!("a{}b", spaces(3))],
+                vec![format!("a{}b", spaces(3))],
+                0,
+            ),
+            (vec![spaces(MAX_SPACE_RUN)], vec![spaces(MAX_SPACE_RUN)], 0),
+            (
+                vec![spaces(MAX_SPACE_RUN + 9)],
+                vec![spaces(MAX_SPACE_RUN)],
+                1,
+            ),
+            (
+                vec![format!("a{}b{} c", spaces(MAX_SPACE_RUN + 1), spaces(5))],
+                vec![format!("a{}b{} c", spaces(MAX_SPACE_RUN), spaces(5))],
+                1,
+            ),
+            // Many runs, each just under the bound: the line holds the bound.
+            (
+                vec![spaces(almost), spaces(almost), spaces(almost)],
+                vec![spaces(almost), spaces(1), String::new()],
+                1,
+            ),
+            // A letter ends the run of spaces, and so does a run of letters.
+            (
+                vec![spaces(almost), "a".to_owned(), spaces(almost)],
+                vec![spaces(almost), "a".to_owned(), spaces(almost)],
+                0,
+            ),
+            // The no-break space and the wide ones are spaces too, and kinds
+            // add up.
+            (vec![nbsp(MAX_SPACE_RUN + 4)], vec![nbsp(MAX_SPACE_RUN)], 1),
+            (
+                vec![nbsp(almost), spaces(almost), "\u{3000}".repeat(9)],
+                vec![nbsp(almost), spaces(1), String::new()],
+                1,
+            ),
+            // Two cut runs leave one note.
+            (
+                vec![
+                    spaces(MAX_SPACE_RUN + 1),
+                    "a".to_owned(),
+                    spaces(MAX_SPACE_RUN + 1),
+                ],
+                vec![spaces(MAX_SPACE_RUN), "a".to_owned(), spaces(MAX_SPACE_RUN)],
+                1,
+            ),
+        ];
+        for (texts, expected, notes) in cases {
+            assert_eq!(laid_out(&texts), (expected, notes), "{}", texts.len());
+        }
+    }
 }
