@@ -148,7 +148,9 @@ jobs:
         with:
           command: check advisories bans licenses sources
       # The bindings of the JavaScript package, and the workbook facade with
-      # its default features, kept free of what WebAssembly lacks.
+      # its default features, kept free of what WebAssembly lacks. This is
+      # what stands in for the JavaScript build on a pull request that does
+      # not touch the package: a change that breaks the wasm build fails here.
       - name: WebAssembly
         if: ${{ !cancelled() }}
         run: cargo check --target wasm32-unknown-unknown -p oxoffice-docx-wasm -p oxoffice-pptx-wasm -p oxoffice-xlsx-wasm -p oxoffice-xlsx
@@ -160,7 +162,8 @@ jobs:
         run: cargo test --profile ci --locked -p oxoffice-pptx --no-default-features --features default-template --test pptx
 
   # The JavaScript package and the demo page. The build is slow, so a pull request runs these jobs only when its change
-  # can break the package (the `js` output of `scope`, below); every push to main and every dispatch runs them.
+  # touches the package or the page itself (the `js` output of `scope`, below); every push to main and every dispatch
+  # runs them, so a change to a crate they depend on is run on main (and by the release gate).
   # Three builds side by side: the package (three WebAssembly modules and wasm-opt), the CLI for the reference PDFs,
   # and the Python package that makes the samples of the page. Then two checks side by side: the smoke test of the
   # packed tarball against that CLI, and the demo page in Chrome (WebKit only by hand:
@@ -295,10 +298,12 @@ jobs:
           python3 scripts/js_site.py --samples target/js-native/samples --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
 
-  # Whether the JavaScript jobs run (`js`): on a pull request, only when its change can break the package
-  # or the page: a crate the bindings are built from (scripts/js_package_inputs.py lists them), the lock file, the
-  # toolchain, the package scripts (scripts/*js*), the page (site/), the tools and workflows that build and deploy it,
-  # and this file; on every push to main and every dispatch, always; with `whole`, never.
+  # Whether the JavaScript jobs run (`js`): on a pull request, only when its change touches what the package and the
+  # page are made of directly: the binding crates, their support crate and the font files (scripts/js_package_inputs.py
+  # lists them), the lock file, the toolchain, the package scripts (scripts/*js*), the page (site/), the tools and
+  # workflows that build and deploy it, and this file. A crate they merely depend on does not run the chain: the
+  # `WebAssembly` step of `checks` compiles the bindings for wasm32 on every pull request. On every push to main and
+  # every dispatch, always; with `whole`, never (specs/2026-12-12-javascript-chain-on-main.md).
   scope:
     name: JavaScript scope
     runs-on: ubuntu-latest
@@ -331,10 +336,10 @@ jobs:
             }
             for file in $(git diff --name-only HEAD^ HEAD); do
               case "$file" in
-                Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|scripts/*js*|site/*|assets/logo.svg) touched=true ;;
+                Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|scripts/*js*|site/*|assets/logo.svg|LICENSE|NOTICE) touched=true ;;
                 .github/actions/js-tools/*|.github/actions/pinned-rust/*|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/release.yml) touched=true ;;
-                *) while read -r crate; do
-                     case "$file" in "$crate"/*) touched=true ;; esac
+                *) while read -r input; do
+                     case "$file" in "$input"|"$input"/*) touched=true ;; esac
                    done < "$RUNNER_TEMP/inputs.txt" ;;
               esac
             done

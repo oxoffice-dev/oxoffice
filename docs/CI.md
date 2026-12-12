@@ -55,7 +55,8 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     `gh workflow run ci.yml --ref BRANCH -f whole=true`.
   - **The JavaScript package and the demo page** run when the `scope` job's
     `js` output says so (the paths in [JAVASCRIPT.md](JAVASCRIPT.md), every
-    push to `main`): three builds side by side, `js-package` (the three
+    push to `main`; a pull request that touches none of them only runs the
+    wasm32 `cargo check` of the `checks` job): three builds side by side, `js-package` (the three
     WebAssembly modules, post-processed side by side in
     `scripts/build_js_package.py`; its own cache), `js-reference` (the CLI
     for the reference PDFs and the font list) and `js-samples` (the wheel
