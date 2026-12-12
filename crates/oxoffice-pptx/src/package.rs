@@ -529,7 +529,7 @@ impl Presentation {
             let parsed = self
                 .parsed
                 .as_deref()
-                .filter(|parsed| parsed.holds_slide(record));
+                .filter(|parsed| parsed.holds_slide(record, index));
             let parsed_from =
                 |part: &str| parsed.is_some_and(|parsed| parsed.same_bytes(&self.package, part));
             let mut slide_changed = false;
@@ -803,7 +803,7 @@ impl Presentation {
                         .get_by_type(rel_types::DIGITAL_SIGNATURE_ORIGIN)
                         .is_some();
             embedded::persist_invalidated_package_signature(&mut package, invalidated)?;
-            let mut reopened = staged.reopen(package)?;
+            let mut reopened = staged.reopen_staged(package)?;
             reopened.embedded_invalidated_signatures =
                 staged.embedded_invalidated_signatures.clone();
             reopened.package_signatures_invalidated = invalidated;
@@ -812,12 +812,26 @@ impl Presentation {
         Ok(())
     }
 
-    /// Opens the staged `package` again, as writing it and reading the bytes
-    /// back does. With what the last opening parsed, the package is reread
-    /// in memory, each record whose part bytes it still shares is reused,
-    /// and only new media are hashed. Without it, the package goes through
-    /// the ZIP.
+    /// Opens `package` again, as writing it and reading the bytes back
+    /// does. With what the last opening parsed, the package is reread in
+    /// memory, each record whose part bytes it still shares is reused, and
+    /// only new media are hashed. Without it, the package goes through the
+    /// ZIP.
     pub(super) fn reopen(&self, package: OpcPackage) -> Result<Self> {
+        self.reopen_carrying(package, false)
+    }
+
+    /// Opens again, as [`Self::reopen`] does, a `package` this presentation
+    /// staged (`staged_package`, `saved_package`): the presentation part
+    /// the staging wrote is taken back as the model it wrote it from, when
+    /// reading that model's XML gives it again, instead of being parsed (its
+    /// slide list follows the deck). Debug builds check it against the
+    /// reopening through the ZIP (`checked_commit`).
+    pub(super) fn reopen_staged(&self, package: OpcPackage) -> Result<Self> {
+        self.reopen_carrying(package, true)
+    }
+
+    fn reopen_carrying(&self, package: OpcPackage, staged: bool) -> Result<Self> {
         let Some(parsed) = self.parsed.as_deref() else {
             let mut output = Cursor::new(Vec::new());
             package.write_to(&mut output)?;
@@ -825,8 +839,19 @@ impl Presentation {
             reopened.source = self.source.clone();
             return Ok(reopened);
         };
+        let written = package
+            .parts
+            .get(&self.presentation_part)
+            .filter(|_| staged && self.presentation.rereads_alike(&parsed.presentation.1))
+            .filter(|now| {
+                !(self.package.parts.get(&self.presentation_part))
+                    .is_some_and(|then| Arc::ptr_eq(then, now))
+            })
+            .cloned();
         let package = package.reread(&parsed.package)?;
-        let mut reopened = Self::from_package_reusing(package, Some((parsed, &self.media_store)))?;
+        let written = written.as_ref().map(|bytes| (bytes, &self.presentation));
+        let mut reopened =
+            Self::from_package_reusing(package, Some((parsed, &self.media_store)), written)?;
         reopened.parsed = Some(Arc::new(Parsed::of(&reopened, Some(parsed))));
         reopened.baseline = Some(Arc::new(reopened.package.clone()));
         reopened.source = self.source.clone();
@@ -921,7 +946,7 @@ impl Presentation {
                 &mut package,
                 package_signatures_invalidated,
             )?;
-            let mut reopened = staged.reopen(package)?;
+            let mut reopened = staged.reopen_staged(package)?;
             reopened.embedded_invalidated_signatures =
                 staged.embedded_invalidated_signatures.clone();
             reopened.package_signatures_invalidated = package_signatures_invalidated;
@@ -932,64 +957,179 @@ impl Presentation {
 }
 
 /// Asserts that a commit gives what the commit through the ZIP gives: the
-/// same error, or the same package, the same records serialized, the same
-/// media store and the same package a save stages.
+/// same error, or the same package, the same records (their models and
+/// their XML), the same media store and the same package a save stages. A
+/// difference panics naming the part or the field that differs.
 #[cfg(debug_assertions)]
 fn assert_same_commit(committed: &Result<Presentation>, through_zip: &Result<Presentation>) {
-    fn xml<E: std::fmt::Display>(
-        xml: std::result::Result<Vec<u8>, E>,
-    ) -> std::result::Result<Vec<u8>, String> {
-        xml.map_err(|error| error.to_string())
+    fn xml<E: std::fmt::Display>(xml: std::result::Result<Vec<u8>, E>) -> String {
+        match xml {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) => format!("error: {error}"),
+        }
     }
-    fn state(presentation: &Presentation) -> impl PartialEq + std::fmt::Debug {
-        let slides = presentation
-            .slides
-            .iter()
-            .map(|record| {
+    /// Each field of `presentation` a commit sets, named, as its debug text.
+    fn state(presentation: &Presentation) -> Vec<(String, String)> {
+        let mut fields = Vec::new();
+        let mut field = |name: String, value: String| fields.push((name, value));
+        let part = &presentation.presentation_part;
+        field("presentation part name".to_string(), part.clone());
+        field(
+            format!("{part}: XML"),
+            xml(presentation.presentation.to_xml()),
+        );
+        // A commit may keep the model it wrote instead of parsing what it
+        // wrote: the lists and sizes later edits work on, beside its XML. (A
+        // model read from a file and one read from its own XML may keep
+        // their namespace declarations apart and still write the same XML.)
+        let model = &presentation.presentation;
+        field(
+            format!("{part}: slide and master lists, sizes"),
+            format!(
+                "{:#?}",
                 (
-                    record.id,
-                    record.part_name.clone(),
-                    xml(record.slide.to_xml()),
-                    record
-                        .notes
-                        .as_ref()
-                        .map(|notes| (notes.part_name.clone(), xml(notes.notes.to_xml()))),
+                    &model.slide_ids,
+                    &model.slide_master_ids,
+                    &model.slide_size,
+                    &model.notes_size
+                )
+            ),
+        );
+        field(
+            "core properties".to_owned(),
+            format!(
+                "{:?} {:?} {}",
+                presentation
+                    .core_properties
+                    .as_ref()
+                    .map(|properties| xml(properties.to_xml())),
+                presentation.core_properties_part_name,
+                presentation.core_properties_dirty
+            ),
+        );
+        field(
+            "application properties".to_owned(),
+            format!(
+                "{:?}",
+                presentation
+                    .application_properties
+                    .as_ref()
+                    .map(|p| xml(p.to_xml()))
+            ),
+        );
+        field(
+            "custom properties".to_owned(),
+            format!(
+                "{:?}",
+                presentation
+                    .custom_properties
+                    .as_ref()
+                    .map(|p| xml(p.to_xml()))
+            ),
+        );
+        field(
+            "comment authors".to_owned(),
+            format!(
+                "{:?} {} {}",
+                presentation.comment_authors_part,
+                xml(presentation.comment_authors.to_xml()),
+                presentation.comment_authors_dirty
+            ),
+        );
+        field(
+            "notes master".to_owned(),
+            format!(
+                "{:?} {:?} {}",
+                presentation.notes_master_part,
+                presentation
+                    .notes_master
+                    .as_ref()
+                    .map(|master| xml(master.to_xml())),
+                presentation.notes_master_dirty
+            ),
+        );
+        field(
+            "handout master".to_owned(),
+            format!(
+                "{:?} {:?} {}",
+                presentation.handout_master_part,
+                presentation
+                    .handout_master
+                    .as_ref()
+                    .map(|master| xml(master.to_xml())),
+                presentation.handout_master_dirty
+            ),
+        );
+        let mut invalidated = (presentation.embedded_invalidated_signatures.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+        invalidated.sort();
+        field(
+            "signatures".to_owned(),
+            format!(
+                "{invalidated:?} {}",
+                presentation.package_signatures_invalidated
+            ),
+        );
+        field(
+            "theme count".to_owned(),
+            presentation.themes.len().to_string(),
+        );
+        field(
+            "slide count".to_owned(),
+            presentation.slides.len().to_string(),
+        );
+        for record in &presentation.slides {
+            let slide = &record.part_name;
+            field(format!("{slide}: id"), record.id.to_string());
+            field(format!("{slide}: XML"), xml(record.slide.to_xml()));
+            field(
+                format!("{slide}: notes"),
+                format!(
+                    "{:?}",
+                    (record.notes.as_ref())
+                        .map(|notes| (notes.part_name.clone(), xml(notes.notes.to_xml())))
+                ),
+            );
+            field(
+                format!("{slide}: comments"),
+                format!(
+                    "{:?}",
                     record.comments.as_ref().map(|comments| {
                         (
                             comments.part_name.clone(),
                             xml(comments.comments.to_xml()),
                             comments.dirty,
                         )
-                    }),
-                )
-            })
-            .collect::<Vec<_>>();
-        let layouts = presentation
-            .layouts
-            .iter()
-            .map(|record| {
-                (
-                    record.part_name.clone(),
-                    xml(record.layout.to_xml()),
-                    record.dirty,
-                )
-            })
-            .collect::<Vec<_>>();
-        let masters = presentation
-            .masters
-            .iter()
-            .map(|record| {
-                let master = match &record.master {
-                    Ok(master) => xml(master.to_xml()),
-                    Err(message) => Err(message.clone()),
-                };
-                (record.id, record.part_name.clone(), master, record.dirty)
-            })
-            .collect::<Vec<_>>();
-        let mut media = presentation
-            .media_store
-            .by_id
-            .iter()
+                    })
+                ),
+            );
+        }
+        field(
+            "layout count".to_owned(),
+            presentation.layouts.len().to_string(),
+        );
+        for record in &presentation.layouts {
+            field(
+                format!("{}: layout", record.part_name),
+                format!("{} {}", xml(record.layout.to_xml()), record.dirty),
+            );
+        }
+        field(
+            "master count".to_owned(),
+            presentation.masters.len().to_string(),
+        );
+        for record in &presentation.masters {
+            let master = match &record.master {
+                Ok(master) => xml(master.to_xml()),
+                Err(message) => format!("unprojectable: {message}"),
+            };
+            field(
+                format!("{}: master", record.part_name),
+                format!("{:?} {master} {}", record.id, record.dirty),
+            );
+        }
+        let mut media = (presentation.media_store.by_id.iter())
             .map(|(id, bucket)| {
                 let bucket = bucket
                     .iter()
@@ -1007,71 +1147,91 @@ fn assert_same_commit(committed: &Result<Presentation>, through_zip: &Result<Pre
             })
             .collect::<Vec<_>>();
         media.sort();
-        let mut invalidated = presentation
-            .embedded_invalidated_signatures
-            .iter()
+        field("media store".to_owned(), format!("{media:?}"));
+        field(
+            "parsed".to_owned(),
+            presentation.parsed.is_some().to_string(),
+        );
+        fields
+    }
+    /// The first field that differs, with the first line of its text that
+    /// differs.
+    fn assert_same_state(committed: &Presentation, through_zip: &Presentation) {
+        let (committed, through_zip) = (state(committed), state(through_zip));
+        for ((name, left), (other, right)) in committed.iter().zip(&through_zip) {
+            assert_eq!(
+                name, other,
+                "a commit has other records than its ZIP round trip"
+            );
+            if left != right {
+                let line = (left.lines().zip(right.lines()))
+                    .position(|(left, right)| left != right)
+                    .unwrap_or_else(|| left.lines().count().min(right.lines().count()));
+                let at = |text: &str| text.lines().nth(line).unwrap_or("(end)").to_owned();
+                let before = (left.lines().skip(line.saturating_sub(4)).take(line.min(4)))
+                    .map(str::trim)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                panic!(
+                    "a commit differs from its ZIP round trip in {name}, line {} (after {before:?}): \
+                     {:?} where {:?}",
+                    line + 1,
+                    at(left),
+                    at(right)
+                );
+            }
+        }
+    }
+    /// The first part, relationship set or content type that differs.
+    fn package_difference(committed: &OpcPackage, through_zip: &OpcPackage) -> String {
+        if committed.content_types != through_zip.content_types {
+            return "the content types".to_owned();
+        }
+        let mut names = (committed.parts.keys().chain(through_zip.parts.keys()))
             .cloned()
             .collect::<Vec<_>>();
-        invalidated.sort();
-        (
-            (
-                presentation.presentation_part.clone(),
-                xml(presentation.presentation.to_xml()),
-                presentation
-                    .core_properties
-                    .as_ref()
-                    .map(|properties| xml(properties.to_xml())),
-                presentation.core_properties_part_name.clone(),
-                presentation.core_properties_dirty,
-                presentation
-                    .application_properties
-                    .as_ref()
-                    .map(|properties| xml(properties.to_xml())),
-                presentation
-                    .custom_properties
-                    .as_ref()
-                    .map(|properties| xml(properties.to_xml())),
-            ),
-            (
-                presentation.comment_authors_part.clone(),
-                xml(presentation.comment_authors.to_xml()),
-                presentation.comment_authors_dirty,
-                presentation.notes_master_part.clone(),
-                presentation
-                    .notes_master
-                    .as_ref()
-                    .map(|master| xml(master.to_xml())),
-                presentation.notes_master_dirty,
-                presentation.handout_master_part.clone(),
-                presentation
-                    .handout_master
-                    .as_ref()
-                    .map(|master| xml(master.to_xml())),
-                presentation.handout_master_dirty,
-            ),
-            (
-                invalidated,
-                presentation.package_signatures_invalidated,
-                presentation.themes.len(),
-            ),
-            (slides, layouts, masters, media),
-            presentation.parsed.is_some(),
-        )
+        names.sort();
+        names.dedup();
+        for name in &names {
+            if committed.parts.get(name) != through_zip.parts.get(name) {
+                return format!("part {name}");
+            }
+        }
+        let mut owners = (committed
+            .part_rels
+            .keys()
+            .chain(through_zip.part_rels.keys()))
+        .cloned()
+        .collect::<Vec<_>>();
+        owners.sort();
+        owners.dedup();
+        for owner in &owners {
+            let items = |package: &OpcPackage| {
+                package
+                    .part_rels
+                    .get(owner)
+                    .map(|relationships| relationships.items.clone())
+            };
+            if items(committed) != items(through_zip) {
+                return format!("the relationships of {owner}");
+            }
+        }
+        if committed.package_rels.items != through_zip.package_rels.items {
+            return "the package relationships".to_owned();
+        }
+        "the bytes a save writes for the relationships or the content types".to_owned()
     }
     fn same_package(committed: &OpcPackage, through_zip: &OpcPackage, what: &str) {
         assert!(
             committed.same_package_as(through_zip),
-            "a commit gives another {what} than its ZIP round trip: {committed:?} where {through_zip:?}"
+            "a commit gives another {what} than its ZIP round trip: {} differs",
+            package_difference(committed, through_zip)
         );
     }
     match (committed, through_zip) {
         (Ok(committed), Ok(through_zip)) => {
             same_package(&committed.package, &through_zip.package, "package");
-            assert_eq!(
-                state(committed),
-                state(through_zip),
-                "a commit differs from its ZIP round trip"
-            );
+            assert_same_state(committed, through_zip);
             match (
                 committed.staged_package(true),
                 through_zip.staged_package(true),

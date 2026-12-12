@@ -727,18 +727,19 @@ impl OpcPackage {
     /// is serialized and parsed again. A package with a name a write would
     /// store under another entry name, a part too large for a plain ZIP
     /// entry goes through the ZIP.
+    ///
+    /// Most edits take a shorter path, whose cost follows what they changed,
+    /// not the package: only the parts, relationship sets and content types
+    /// that differ from `read` are checked, and what differs comes back
+    /// alike through a write and a read of it alone, so nothing is written
+    /// whole (see `reread_changes`).
     #[doc(hidden)]
     pub fn reread(mut self, read: &OpcPackage) -> Result<Self> {
-        let renamed_part = |name: &String| {
-            !written_as_is(name)
-                || name
-                    .len()
-                    .checked_sub(".rels".len())
-                    .is_some_and(|start| name.as_bytes()[start..].eq_ignore_ascii_case(b".rels"))
-                || name.eq_ignore_ascii_case("/[Content_Types].xml")
-        };
+        if read.trusted_baseline && self.reread_changes(read) {
+            return Ok(self);
+        }
         if !read.trusted_baseline
-            || self.parts.keys().any(renamed_part)
+            || self.parts.keys().any(|name| renamed_part(name))
             || self.part_rels.keys().any(|owner| !written_as_is(owner))
             || self
                 .parts
@@ -848,8 +849,113 @@ impl OpcPackage {
         Ok(self)
     }
 
+    /// Rereads this package in place at the cost of what differs from
+    /// `read`, a trusted read or reread it was edited from, and says whether
+    /// it did. `read` passed every check of a write, so only the parts, the
+    /// relationship sets and the content types that differ from it are
+    /// checked, and the relationships and content types are not written:
+    /// those that differ come back alike through a write and a read of what
+    /// differs alone, so writing them whole and reading them back would give
+    /// them unchanged (the save then writes them from these items). A
+    /// difference that may fail or change on the way, a renamed entry or a
+    /// part too large gives false, with this package unchanged, and the
+    /// caller rereads it whole, which raises the error a write raises.
+    fn reread_changes(&mut self, read: &OpcPackage) -> bool {
+        let content_types_changed = !Shared::ptr_eq(&self.content_types, &read.content_types)
+            && *self.content_types != *read.content_types;
+        let retyped = if content_types_changed {
+            match self.content_types.changes_reread_alike(&read.content_types) {
+                Some(names) => names,
+                None => return false,
+            }
+        } else {
+            Vec::new()
+        };
+        for (name, data) in self.parts.iter() {
+            let then = read.parts.get(name);
+            let shared = then.is_some_and(|then| Arc::ptr_eq(then, data));
+            let retyped = retyped.iter().any(|other| other.eq_ignore_ascii_case(name));
+            if shared && !retyped {
+                continue;
+            }
+            if then.is_none() {
+                let identity = part_identity(name);
+                if renamed_part(name)
+                    || self
+                        .parts
+                        .keys()
+                        .any(|other| other != name && has_part_identity(other, &identity))
+                {
+                    return false;
+                }
+            }
+            if data.len() >= u32::MAX as usize {
+                return false;
+            }
+            // A part read as an XML entry held no character XML 1.0 forbids.
+            if is_xml_entry(&self.content_types, name)
+                && !(shared && is_xml_entry(&read.content_types, name))
+                && Self::reject_part_xml_characters(name, data).is_err()
+            {
+                return false;
+            }
+        }
+        let mut settle = Vec::new();
+        for (owner, relationships) in self.part_rels.iter() {
+            let then = read.part_rels.get(owner);
+            if then.is_some_and(|then| {
+                Shared::ptr_eq(then, relationships) || then.same_as(relationships)
+            }) {
+                continue;
+            }
+            if then.is_none() {
+                let identity = part_identity(owner);
+                if !written_as_is(owner)
+                    || self
+                        .part_rels
+                        .keys()
+                        .any(|other| other != owner && has_part_identity(other, &identity))
+                {
+                    return false;
+                }
+            }
+            if !relationships.reread_alike(then.map(|then| &**then)) {
+                return false;
+            }
+            if !relationships.counter_as_read() || relationships.source_left() {
+                settle.push(owner.clone());
+            }
+        }
+        let package_relationships_changed = !self.package_rels.same_as(&read.package_rels);
+        if package_relationships_changed
+            && !self.package_rels.reread_alike(Some(&read.package_rels))
+        {
+            return false;
+        }
+        // What reading the written entries back parses: the same items, the
+        // identifier counters reading them sets, and no source bytes the
+        // items left.
+        if content_types_changed {
+            self.content_types_source = None;
+        }
+        if package_relationships_changed {
+            self.package_rels.set_counter_as_read();
+            self.package_rels.forget_source_left();
+        }
+        for owner in settle {
+            if let Some(relationships) = self.part_rels.get_mut(&owner) {
+                relationships.set_counter_as_read();
+                relationships.forget_source_left();
+            }
+        }
+        self.trusted_baseline = true;
+        true
+    }
+
     /// Whether two packages hold the same parts, relationships and content
-    /// types, and keep the same bytes they were read from.
+    /// types, and write the same bytes for them: a relationship set or the
+    /// content types an edit changed write their items anew, as the same
+    /// items read back write the bytes they were read from.
     ///
     /// Precondition: each package is a normalized read or a reread. A read
     /// normalizes part names. A reread has the same shape when the fast path
@@ -859,15 +965,23 @@ impl OpcPackage {
     /// a public map edit made after the read.
     #[doc(hidden)]
     pub fn same_package_as(&self, other: &OpcPackage) -> bool {
+        let same_content_types_bytes = || {
+            self.content_types_source == other.content_types_source
+                || match (self.content_types_bytes(), other.content_types_bytes()) {
+                    (Ok(left), Ok(right)) => left == right,
+                    (Err(left), Err(right)) => left.to_string() == right.to_string(),
+                    _ => false,
+                }
+        };
         self.content_types == other.content_types
-            && self.content_types_source == other.content_types_source
-            && self.package_rels.same_as(&other.package_rels)
+            && same_content_types_bytes()
+            && self.package_rels.writes_as(&other.package_rels)
             && self.part_rels.len() == other.part_rels.len()
             && self.part_rels.iter().all(|(owner, relationships)| {
                 other
                     .part_rels
                     .get(owner)
-                    .is_some_and(|other| relationships.same_as(other))
+                    .is_some_and(|other| relationships.writes_as(other))
             })
             && self.parts.len() == other.parts.len()
             && self.parts.iter().all(|(name, data)| {
@@ -1359,6 +1473,18 @@ fn written_as_is(name: &str) -> bool {
     canonical
         && reject_zip_local_entry_name(name.strip_prefix('/').unwrap_or(name)).is_ok()
         && reject_zip_local_entry_name(&part_name_to_rels_path(name)).is_ok()
+}
+
+/// Whether a write stores the part `name` under an entry that reading it
+/// back does not name `name`: see [`written_as_is`], and a name that a
+/// relationship or content types entry would take.
+fn renamed_part(name: &str) -> bool {
+    !written_as_is(name)
+        || name
+            .len()
+            .checked_sub(".rels".len())
+            .is_some_and(|start| name.as_bytes()[start..].eq_ignore_ascii_case(b".rels"))
+        || name.eq_ignore_ascii_case("/[Content_Types].xml")
 }
 
 /// Whether `candidate` names the part `identity` names. A name that is its

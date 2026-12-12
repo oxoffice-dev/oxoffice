@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use oxoffice_core::OxmlError;
 use oxoffice_core::xml::{escape_attribute_value, push_escaped_attribute};
@@ -25,15 +26,21 @@ pub const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/
 pub(crate) const FIXED_MODEL_PREFIXES: &[&str] = &["p", "a", "r"];
 pub(crate) const FIXED_SHAPE_TREE_PREFIXES: &[&str] = &["p", "a", "r", "mc"];
 
+/// The namespace declarations in scope. Shared between the scopes of the
+/// elements that declare none, so that entering such an element, as nearly
+/// every element of a part is, copies nothing.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct NamespaceBindings {
+pub(crate) struct NamespaceBindings(Arc<Bindings>);
+
+#[derive(Clone, Debug, Default)]
+struct Bindings {
     default: Option<String>,
     prefixes: HashMap<String, String>,
 }
 
 impl NamespaceBindings {
     pub(crate) fn from_entries(entries: &[(String, String)]) -> Self {
-        let mut bindings = Self::default();
+        let mut bindings = Bindings::default();
         for (prefix, uri) in entries {
             if prefix.is_empty() {
                 bindings.default = Some(uri.clone());
@@ -41,16 +48,25 @@ impl NamespaceBindings {
                 bindings.prefixes.insert(prefix.clone(), uri.clone());
             }
         }
-        bindings
+        Self(Arc::new(bindings))
     }
 
+    /// The declarations in scope inside `start`: these, with those `start`
+    /// makes. An element that makes none shares these. Every attribute is
+    /// read, as `all_attributes` reads it, so a malformed one fails alike.
     pub(crate) fn with_start(&self, start: &BytesStart<'_>) -> Result<Self, OxmlError> {
         let mut bindings = self.clone();
-        for (name, value) in all_attributes(start)? {
+        for attribute in start.attributes() {
+            let attribute = attribute?;
+            let name = std::str::from_utf8(attribute.key.as_ref())?;
+            let value =
+                attribute.decoded_and_normalized_value(XmlVersion::Implicit1_0, start.decoder())?;
             if name == "xmlns" {
-                bindings.default = Some(value);
+                Arc::make_mut(&mut bindings.0).default = Some(value.into_owned());
             } else if let Some(prefix) = name.strip_prefix("xmlns:") {
-                bindings.prefixes.insert(prefix.to_owned(), value);
+                Arc::make_mut(&mut bindings.0)
+                    .prefixes
+                    .insert(prefix.to_owned(), value.into_owned());
             }
         }
         Ok(bindings)
@@ -58,23 +74,24 @@ impl NamespaceBindings {
 
     pub(crate) fn element_uri<'a>(&'a self, name: &[u8]) -> Option<&'a str> {
         match qname_prefix(name) {
-            Some(prefix) => self.prefixes.get(prefix).map(String::as_str),
-            None => self.default.as_deref(),
+            Some(prefix) => self.0.prefixes.get(prefix).map(String::as_str),
+            None => self.0.default.as_deref(),
         }
     }
 
     pub(crate) fn attribute_uri<'a>(&'a self, name: &[u8]) -> Option<&'a str> {
-        qname_prefix(name).and_then(|prefix| self.prefixes.get(prefix).map(String::as_str))
+        qname_prefix(name).and_then(|prefix| self.0.prefixes.get(prefix).map(String::as_str))
     }
 
     pub(crate) fn entries(&self) -> Vec<(String, String)> {
         let mut entries: Vec<_> = self
+            .0
             .prefixes
             .iter()
             .map(|(prefix, uri)| (prefix.clone(), uri.clone()))
             .collect();
         sort_namespace_entries(&mut entries);
-        if let Some(uri) = &self.default {
+        if let Some(uri) = &self.0.default {
             entries.push((String::new(), uri.clone()));
         }
         entries
@@ -83,7 +100,7 @@ impl NamespaceBindings {
     pub(crate) fn reject_writer_conflicts(&self, fixed_prefixes: &[&str]) -> Result<(), OxmlError> {
         for prefix in fixed_prefixes {
             let expected = canonical_uri(prefix).expect("fixed prefixes have canonical URIs");
-            if let Some(actual) = self.prefixes.get(*prefix)
+            if let Some(actual) = self.0.prefixes.get(*prefix)
                 && actual != expected
             {
                 return Err(OxmlError::InvalidValue(format!(
@@ -277,9 +294,11 @@ pub(crate) fn accessibility_parent_bindings(
     ]);
     for (name, value) in root.iter().chain(non_visual) {
         if name == "xmlns" {
-            bindings.default = Some(value.clone());
+            Arc::make_mut(&mut bindings.0).default = Some(value.clone());
         } else if let Some(prefix) = name.strip_prefix("xmlns:") {
-            bindings.prefixes.insert(prefix.to_owned(), value.clone());
+            Arc::make_mut(&mut bindings.0)
+                .prefixes
+                .insert(prefix.to_owned(), value.clone());
         }
     }
     bindings

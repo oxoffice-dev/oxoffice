@@ -141,7 +141,7 @@ impl Presentation {
                 "invalid presentation at byte save boundary: {:?}",
                 staged.validate()
             );
-            staged.reopen(staged.saved_package()?)
+            staged.reopen_staged(staged.saved_package()?)
         })?;
         Ok(())
     }

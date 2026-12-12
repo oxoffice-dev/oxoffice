@@ -416,6 +416,17 @@ impl CT_TextBody {
             .join("\n")
     }
 
+    /// Whether [`Self::plain_text`] holds white space alone, read without
+    /// building it.
+    pub fn plain_text_is_blank(&self) -> bool {
+        let blank = |text: &str| text.chars().all(char::is_whitespace);
+        (self.paragraphs.iter().flat_map(|paragraph| &paragraph.runs)).all(|run| match run {
+            TextRun::Run(run) => blank(&run.text.value),
+            TextRun::Break(_) => true,
+            TextRun::Field(field) => field.text.as_ref().is_none_or(|text| blank(&text.value)),
+        })
+    }
+
     pub fn has_list_style(&self) -> bool {
         self.list_style.is_some()
     }

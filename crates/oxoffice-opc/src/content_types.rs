@@ -289,6 +289,62 @@ impl ContentTypes {
         value
     }
 
+    /// The override part names whose content type differs from `read`'s
+    /// (added, changed or removed), when writing these content types and
+    /// reading them back gives them unchanged, given that `read` (what they
+    /// were edited from, which a read or a reread gave) does: the defaults
+    /// are `read`'s, each override that differs names a part no other
+    /// override names, and the differing overrides come back alike through
+    /// a write and a read of them alone. None for anything else, never an
+    /// error: the caller then writes and reads them whole.
+    pub(crate) fn changes_reread_alike<'a>(
+        &'a self,
+        read: &'a ContentTypes,
+    ) -> Option<Vec<&'a str>> {
+        if self.defaults != read.defaults {
+            return None;
+        }
+        let changed = self
+            .overrides
+            .iter()
+            .filter(|(name, content_type)| read.overrides.get(*name) != Some(content_type))
+            .collect::<Vec<_>>();
+        let unique = changed.iter().all(|(name, _)| {
+            self.overrides
+                .keys()
+                .all(|other| other == *name || !other.eq_ignore_ascii_case(name))
+        });
+        if !unique {
+            return None;
+        }
+        if !changed.is_empty() {
+            let alone = ContentTypes {
+                defaults: HashMap::new(),
+                overrides: changed
+                    .iter()
+                    .map(|(name, content_type)| ((*name).clone(), (*content_type).clone()))
+                    .collect(),
+            };
+            let back = alone.to_xml().ok().filter(|xml| {
+                crate::OpcPackage::reject_part_xml_characters("[Content_Types].xml", xml).is_ok()
+            });
+            if back.and_then(|xml| ContentTypes::from_xml(&xml).ok()) != Some(alone) {
+                return None;
+            }
+        }
+        let removed = read
+            .overrides
+            .keys()
+            .filter(|name| !self.overrides.contains_key(*name));
+        Some(
+            changed
+                .into_iter()
+                .map(|(name, _)| name.as_str())
+                .chain(removed.map(String::as_str))
+                .collect(),
+        )
+    }
+
     pub(crate) fn validate_identities(&self) -> Result<()> {
         validate_identity_map(&self.defaults)?;
         validate_identity_map(&self.overrides)

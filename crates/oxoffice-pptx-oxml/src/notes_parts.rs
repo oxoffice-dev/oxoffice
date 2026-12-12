@@ -156,6 +156,12 @@ impl CT_NotesSlide {
         collect_body_text(&self.common_slide_data.shape_tree.children, &mut bodies);
         bodies.join("\n")
     }
+
+    /// Whether [`Self::notes_text`] holds white space alone, read without
+    /// building it.
+    pub fn notes_text_is_blank(&self) -> bool {
+        bodies_are_blank(&self.common_slide_data.shape_tree.children)
+    }
 }
 
 impl CT_NotesMaster {
@@ -435,6 +441,25 @@ fn collect_body_text(children: &[ShapeTreeChild], bodies: &mut Vec<String>) {
             _ => {}
         }
     }
+}
+
+/// Whether the bodies [`collect_body_text`] collects hold white space alone.
+fn bodies_are_blank(children: &[ShapeTreeChild]) -> bool {
+    children.iter().all(|child| match child {
+        ShapeTreeChild::Shape(shape)
+            if shape
+                .placeholder
+                .as_ref()
+                .is_some_and(|placeholder| placeholder.effective_type() == PhType::Body) =>
+        {
+            (shape.text_body.as_ref()).is_none_or(|text_body| text_body.plain_text_is_blank())
+        }
+        ShapeTreeChild::GroupShape(group) => bodies_are_blank(&group.children),
+        ShapeTreeChild::AlternateContent(alternate) => {
+            alternate.selected_fallback().is_none_or(bodies_are_blank)
+        }
+        _ => true,
+    })
 }
 
 fn write_root_start<W: Write>(
