@@ -1430,6 +1430,24 @@ impl CT_Presentation {
     /// Registers the single global notes master in its schema-ordered list.
     /// Existing owned lists must agree, and all foreign children remain verbatim.
     pub fn ensure_notes_master_relationship(&mut self, relationship_id: &str) -> Result<()> {
+        if !self.notes_master_listed(relationship_id)? {
+            let id = quick_xml::escape::escape(relationship_id);
+            self.raw_children.push(
+                2,
+                format!(
+                    "<p:notesMasterIdLst><p:notesMasterId r:id=\"{id}\"/></p:notesMasterIdLst>"
+                )
+                .into_bytes(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether the presentation lists its notes master, through relationship
+    /// `relationship_id`: false when it lists none, which
+    /// [`Self::ensure_notes_master_relationship`] then adds, and an error when
+    /// its list disagrees.
+    pub fn notes_master_listed(&self, relationship_id: &str) -> Result<bool> {
         if relationship_id.is_empty() {
             return Err(invalid_value("empty notes master relationship".into()));
         }
@@ -1497,15 +1515,9 @@ impl CT_Presentation {
                     "notes master list disagrees with its global relationship".into(),
                 ));
             }
-            return Ok(());
+            return Ok(true);
         }
-        let id = quick_xml::escape::escape(relationship_id);
-        self.raw_children.push(
-            2,
-            format!("<p:notesMasterIdLst><p:notesMasterId r:id=\"{id}\"/></p:notesMasterIdLst>")
-                .into_bytes(),
-        );
-        Ok(())
+        Ok(false)
     }
 
     pub fn embed_true_type_fonts(&self) -> Result<Option<bool>> {

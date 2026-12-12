@@ -34,11 +34,18 @@ pub(super) fn part_users(package: &OpcPackage, target: &str) -> usize {
 /// which allocates: a walk over every relationship allocates only for those
 /// that name the file.
 pub(super) fn reaches(source: &str, relationship: &Relationship, target: &str) -> bool {
+    may_name(relationship, target)
+        && OpcPackage::resolve_rel_target(source, &relationship.target).eq_ignore_ascii_case(target)
+}
+
+/// Whether the internal `relationship` may resolve to part `target`, ignoring
+/// case: its last segment names the file, or is one that resolving drops.
+/// False proves it does not, without resolving it, which allocates.
+pub(super) fn may_name(relationship: &Relationship, target: &str) -> bool {
     let file_name = target.rsplit('/').next().unwrap_or_default();
     let last = relationship.target.rsplit('/').next().unwrap_or_default();
     !relationship_is_external(relationship)
         && (matches!(last, "" | "." | "..") || last.eq_ignore_ascii_case(file_name))
-        && OpcPackage::resolve_rel_target(source, &relationship.target).eq_ignore_ascii_case(target)
 }
 
 /// A numbered part name `{prefix}{n}{suffix}` that no part, relationship part

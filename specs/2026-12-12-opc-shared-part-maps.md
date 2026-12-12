@@ -63,3 +63,23 @@ The PowerPoint calls still over the bound after this (33, listed in
   bytes their items left, on every call, because the live package keeps them;
 - an edit that adds a slide or a relationship to the presentation copies that
   owner's relationships, which list every slide.
+
+## Follow-up: what the three costs come from
+
+Traced after this landed: the three costs above have one cause. `add_slide`,
+`add_slide_at`, `duplicate_slide` and `move_slide` change the slide list in
+place and publish without a commit, so the package keeps the presentation part
+and relationships of before, and a later call that stages or rereads writes
+the slide list again and settles the relationships on a copy. Committing
+those four calls removes it, but makes a loop that builds a deck quadratic
+(1000 `add_slide` calls 5.8 times slower, review of #1038), so they stay in
+place and the calls it costs form the "unwritten slide list" band.
+
+Done here: adding a notes slide no longer serializes the presentation twice to
+learn whether its notes master is listed (`CT_Presentation::notes_master_listed`),
+and removing a layout skips the relationships whose last segment names another
+file (`shared_parts::may_name`). Bands left in `GROWING_BANDS`, each with its
+reason: slide list and slide removal, presentation part (inherent), unwritten
+slide list, media store (`MediaStore` copied whole on an insert, built again
+after a commit that adds or removes media) and import (the presentation
+relationships written and read whole).

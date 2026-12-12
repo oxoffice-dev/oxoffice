@@ -206,19 +206,17 @@ impl Presentation {
                 "notes master global relationship disagrees with its owner",
             ));
         }
-        let before = self
+        // A listed master leaves the presentation as it is; one not listed
+        // yet is added, which changes it.
+        if !self
             .presentation
-            .to_xml()
-            .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?;
-        let mut presentation = self.presentation.clone();
-        presentation
-            .ensure_notes_master_relationship(&relationship.id)
-            .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?;
-        if presentation
-            .to_xml()
+            .notes_master_listed(&relationship.id)
             .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?
-            != before
         {
+            let mut presentation = self.presentation.clone();
+            presentation
+                .ensure_notes_master_relationship(&relationship.id)
+                .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?;
             for notes in self.slides.iter().filter_map(|slide| slide.notes.as_ref()) {
                 let explicit_same_master = self
                     .package
@@ -242,8 +240,8 @@ impl Presentation {
                     ));
                 }
             }
+            self.presentation = presentation;
         }
-        self.presentation = presentation;
         Ok(())
     }
 
