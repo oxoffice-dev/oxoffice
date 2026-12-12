@@ -727,7 +727,7 @@ impl Presentation {
         let mut selected_id = None;
         for (source, relationships) in &self.package.part_rels {
             for relationship in &relationships.items {
-                if relationship_is_external(relationship)
+                if !shared_parts::may_name(relationship, &record.part_name)
                     || OpcPackage::resolve_rel_target(source, &relationship.target)
                         != record.part_name
                 {

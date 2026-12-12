@@ -551,10 +551,18 @@ fn the_slides_an_edit_left_alone_are_found_where_they_went() {
         prs.unchanged_slides_since(&earlier),
         [Some(0), None, Some(2)]
     );
+    // A move writes the presentation part, and with it the slide an edit
+    // left unwritten: that one is read again.
     let earlier = prs.clone();
     prs.move_slide(2, 0).unwrap();
     assert_eq!(
         prs.unchanged_slides_since(&earlier),
-        [Some(2), Some(0), Some(1)]
+        [Some(2), Some(0), None]
+    );
+    let earlier = prs.clone();
+    prs.move_slide(0, 2).unwrap();
+    assert_eq!(
+        prs.unchanged_slides_since(&earlier),
+        [Some(1), Some(2), Some(0)]
     );
 }

@@ -19,6 +19,7 @@ timed tests had (a ratio plus a floor, on the least of the calls), on documents 
 for a sequential run on a quiet runner (the release gate, full-checks.yml): a clock does not hold on a loaded machine
 or under xdist. Unset, only the counts are checked, on every commit."""
 import os
+import statistics
 import time
 from typing import NamedTuple
 
@@ -37,6 +38,7 @@ class Cost(NamedTuple):
     bytes: int  # the least over the calls
     first: int  # the bytes of the first call, which the least hides
     seconds: float  # the least over the calls
+    each: tuple = ()  # the bytes of every call, in order
 
 
 def _refuse(message):
@@ -77,14 +79,22 @@ def measure(readies, calls=CALLS):
         for i, ready in enumerate(readies):
             spent, seconds = cost_of(ready(k), allocated)
             old = costs[i]
-            costs[i] = Cost(spent, spent, seconds) if old is None else Cost(
-                min(old.bytes, spent), old.first, min(old.seconds, seconds))
+            costs[i] = Cost(spent, spent, seconds, (spent,)) if old is None else Cost(
+                min(old.bytes, spent), old.first, min(old.seconds, seconds), old.each + (spent,))
     return costs
 
 
 def slope(small, large, units_small, units_large):
     """The bytes the call allocates for each unit (paragraph, row, slide, cell) the large document has more."""
     return (large.bytes - small.bytes) / (units_large - units_small)
+
+
+def paired_slope(small, large, units_small, units_large):
+    """The median, over k, of the bytes the k-th call allocates for each unit the large document has more: calls of the
+    same rank are compared, where their targets grow alike, and a one-time cost (a table that doubles) that lands on
+    one call of one document does not count."""
+    paired = (large - small for small, large in zip(small.each, large.each))
+    return statistics.median(paired) / (units_large - units_small)
 
 
 def check_growth(name, per_unit, bound, ceiling=None, what="unit"):

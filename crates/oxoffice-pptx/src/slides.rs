@@ -142,13 +142,18 @@ impl Presentation {
         if from_index == to_index {
             return Ok(());
         }
+        let mut staged = self.clone();
+        staged.move_slide_in_place(from_index, to_index);
+        self.commit_candidate(staged)
+    }
+
+    fn move_slide_in_place(&mut self, from_index: usize, to_index: usize) {
         let slide = self.slides.remove(from_index);
         self.slides.insert(to_index, slide);
         let slide_id = self.presentation.slide_ids.remove(from_index);
         let id = slide_id.id;
         self.presentation.slide_ids.insert(to_index, slide_id);
         self.presentation.place_slide_in_sections(id);
-        Ok(())
     }
 
     /// Replaces one slide's speaker-note text, creating its notes slide when absent.
@@ -206,19 +211,17 @@ impl Presentation {
                 "notes master global relationship disagrees with its owner",
             ));
         }
-        let before = self
+        // A listed master leaves the presentation as it is; one not listed
+        // yet is added, which changes it.
+        if !self
             .presentation
-            .to_xml()
-            .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?;
-        let mut presentation = self.presentation.clone();
-        presentation
-            .ensure_notes_master_relationship(&relationship.id)
-            .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?;
-        if presentation
-            .to_xml()
+            .notes_master_listed(&relationship.id)
             .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?
-            != before
         {
+            let mut presentation = self.presentation.clone();
+            presentation
+                .ensure_notes_master_relationship(&relationship.id)
+                .map_err(|error| footer_malformed(&self.presentation_part, error.to_string()))?;
             for notes in self.slides.iter().filter_map(|slide| slide.notes.as_ref()) {
                 let explicit_same_master = self
                     .package
@@ -242,8 +245,8 @@ impl Presentation {
                     ));
                 }
             }
+            self.presentation = presentation;
         }
-        self.presentation = presentation;
         Ok(())
     }
 
@@ -437,7 +440,7 @@ impl Presentation {
         let mut staged = self.clone();
         let inserted = staged.duplicate_slide_in_place(index)?;
         staged.refresh_document_metadata(MetadataEdit::Addition)?;
-        *self = staged;
+        self.commit_candidate(staged)?;
         self.slides
             .get(inserted)
             .map(|record| slide_ref(record))
@@ -684,9 +687,8 @@ impl Presentation {
     /// Inserts a new slide at a final zero-based position, including append.
     ///
     /// Layout selection, creation and placement share one staged copy, which
-    /// replaces the presentation only when all three succeed. It edits the
-    /// package in place, as `add_slide` and `move_slide` do, so it publishes
-    /// without re-reading the whole package.
+    /// replaces the presentation only when all three succeed, in one commit
+    /// that writes the presentation part once.
     pub fn add_slide_at(&mut self, layout_index: usize, position: usize) -> Result<usize> {
         if layout_index >= self.layouts.len() {
             return Err(Error::UnknownLayoutIndex {
@@ -703,13 +705,16 @@ impl Presentation {
             });
         }
         let mut candidate = self.clone();
-        let id = candidate.add_slide(layout_index)?.id();
+        let added = candidate.add_slide_in_place(layout_index)?;
+        let id = candidate.slides[added].id;
         // The new slide takes the section of where it lands, not of the end
         // of the deck it was appended to first.
         candidate.presentation.remove_slide_from_sections(id);
-        candidate.move_slide(old_count, position)?;
+        if old_count != position {
+            candidate.move_slide_in_place(old_count, position);
+        }
         candidate.presentation.place_slide_in_sections(id);
-        *self = candidate;
+        self.commit_candidate(candidate)?;
         Ok(position)
     }
 
@@ -721,6 +726,21 @@ impl Presentation {
     /// In a deck with sections, the slide joins the section of the slide
     /// before it, else of the slide after it.
     pub fn add_slide(&mut self, layout_index: usize) -> Result<SlideRef<'_>> {
+        let mut staged = self.clone();
+        let index = staged.add_slide_in_place(layout_index)?;
+        self.commit_candidate(staged)?;
+        self.slides
+            .get(index)
+            .map(|record| slide_ref(record))
+            .ok_or(Error::MalformedPart {
+                part_name: self.presentation_part.clone(),
+                message: "new slide record was not retained".to_owned(),
+            })
+    }
+
+    /// Adds the slide of `add_slide` in place, without writing the
+    /// presentation part again, and gives its index.
+    fn add_slide_in_place(&mut self, layout_index: usize) -> Result<usize> {
         let layout = self
             .layouts
             .get(layout_index)
@@ -829,13 +849,7 @@ impl Presentation {
             comments: None,
         }));
         self.refresh_document_metadata(MetadataEdit::Addition)?;
-        self.slides
-            .last()
-            .map(|record| slide_ref(record))
-            .ok_or(Error::MalformedPart {
-                part_name: self.presentation_part.clone(),
-                message: "new slide record was not retained".to_owned(),
-            })
+        Ok(self.slides.len() - 1)
     }
 }
 

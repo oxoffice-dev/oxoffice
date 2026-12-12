@@ -26,7 +26,7 @@ from oxoffice.pptx.enum.shapes import MSO_CONNECTOR_TYPE, MSO_SHAPE
 from oxoffice.pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 
 from builders import edit_cost_pptx, noise_png
-from scaling_bytes import CALLS, assert_time, check_first, check_growth, measure, slope
+from scaling_bytes import CALLS, assert_time, check_first, check_growth, measure, paired_slope
 
 N = 5
 # A call allocates at most SLOPE bytes more for each slide the large deck has more.
@@ -629,55 +629,46 @@ def deck_16n(tmp_path_factory):
 
 
 # Calls whose bytes grow with the deck: over SLOPE, none over LINEAR times their bytes at N. A call enters GROWING with
-# an issue and leaves it when a fix makes it flat, which the test reports. The calls of a band have nearly the same
-# slope (measured 2026-12-12, 5 to 20 slides) and the band has a ceiling, about 1.5 times its largest slope, so that a
-# call does not get worse unseen. A commit no longer validates or parses again what it did not write (the incremental
-# commit, specs/2026-12-12-pptx-incremental-commit.md), and the package maps are shared fragment by fragment, so the
-# first write after a clone copies a fragment, not a map (oxoffice_opc::SharedMap). What is left (traced 2026-12-12
-# with an allocation profile, issue #999): a commit that writes the presentation part again writes its slide list (up
-# to 580 bytes a slide); a reread forgets, on a copy of the presentation relationships, the source bytes their items
-# left, on every call, as the live package keeps them (about 190 bytes a slide); an edit that adds a slide or a
-# relationship to the presentation copies its relationships. TextFrame.fit_text allocates less on every call than
-# before, but its least call at 5 slides is its first, which costs less than the others.
+# an issue and leaves it when a fix makes it flat, which the test reports. Each band has one reason, and a ceiling about
+# 1.5 times its largest slope (measured 2026-12-12, 5 to 20 slides, issue #999), so that a call does not get worse
+# unseen. The slope compares the calls of the same rank at both sizes (paired_slope): the k-th target of a probe slide
+# costs more than the first, and a one-time cost on one call does not count.
 GROWING_BANDS = {
-    # 0.3 to 0.9 KB a slide (21 calls: 294 to 885 bytes for each slide added from 5 to 20 slides).
-    "0.3 to 0.9 KB a slide": (1400, {
-        "FillFormat.background (table cell)",
-        "FillFormat.solid (table cell)",
-        "Paragraph.add_field",
-        "Presentation.save_subset_fonts",
-        "Shape.begin_connect",
-        "Shape.end_connect",
-        "Shape.flip_h",
-        "Shape.flip_v",
-        "Shape.insert_picture",
-        "Shape.replace_image",
-        "ShapeCollection.add_movie",
-        "ShapeCollection.add_picture",
-        "ShapeCollection.align",
-        "ShapeCollection.distribute",
-        "ShapeCollection.duplicate",
-        "Slide.notes_text",
-        "Slide.remove_media",
+    # Inherent: the call changes the slide list, so it writes the presentation part and its relationships again, one
+    # entry a slide each (824 to 3115 bytes a slide; SlideCollection.remove also walks every relationship for jumps
+    # to the slide it removes).
+    "slide list": (4700, {
         "SlideCollection.add_slide",
         "SlideCollection.add_slide_at",
         "SlideCollection.duplicate",
-        "TextFrame.fit_text",
+        "SlideCollection.move",
+        "SlideCollection.remove",
     }),
-    # 1.1 to 3.1 KB a slide (9 calls: 1047 to 3101 bytes for each slide added from 5 to 20 slides).
-    "1.1 to 3.1 KB a slide": (4700, {
-        "FillFormat.picture",
+    # Inherent: the call edits the presentation part (its fonts, its first slide number, its embedding flags), whose
+    # slide list it writes again with it (1143 to 2155 bytes a slide).
+    "presentation part": (3300, {
         "Presentation.embed_font",
         "Presentation.embed_true_type_fonts",
         "Presentation.remove_embedded_font",
         "Presentation.remove_font",
+        "Presentation.save_subset_fonts",
         "Presentation.slide_number_start",
-        "Slide.follow_master_background",
-        "SlideCollection.remove",
-        "SlideLayoutCollection.remove",
     }),
-    # 10.3 KB a slide (3 calls: 10267 to 10267 bytes for each slide added from 5 to 20 slides).
-    "10.3 KB a slide": (15500, {
+    # The media store, one entry a media part, is copied whole when a picture or a movie goes in, and built again
+    # after a commit that added or removed one (MediaStore::rescan): 294 to 937 bytes a slide, as each slide of the
+    # deck measured holds a picture.
+    "media store": (1400, {
+        "FillFormat.picture",
+        "Shape.insert_picture",
+        "Shape.replace_image",
+        "ShapeCollection.add_movie",
+        "ShapeCollection.add_picture",
+        "Slide.remove_media",
+        "Slide.replace_media",
+    }),
+    # An import adds slides, and reconciles the presentation relationships by writing and reading them whole
+    # (reconcile_imported_main_relationships): 10300 bytes a slide.
+    "import": (15500, {
         "SlideCollection.import_slide",
         "SlideCollection.import_slide_with_diagnostics",
         "SlideCollection.import_slides",
@@ -697,7 +688,7 @@ def test_call_cost_does_not_grow_with_the_deck(decks, request, name):
     if name in SLIDE_ORDER:
         decks = (decks[0], request.getfixturevalue("deck_16n"))
     small, large = counted(decks, TIMED[name])
-    per_slide = slope(small, large, N, slides)
+    per_slide = paired_slope(small, large, N, slides)
     check_first(name, small, large, LINEAR)
     if name in GROWING and large.bytes >= LINEAR * small.bytes:
         pytest.fail(f"{name}: grows faster than the deck: {large.bytes} bytes at {slides} slides, {small.bytes} at {N}")
