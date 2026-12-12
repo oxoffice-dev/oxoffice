@@ -336,7 +336,7 @@ jobs:
             }
             for file in $(git diff --name-only HEAD^ HEAD); do
               case "$file" in
-                Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|scripts/*js*|site/*|assets/logo.svg) touched=true ;;
+                Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|scripts/*js*|site/*|assets/logo.svg|LICENSE|NOTICE) touched=true ;;
                 .github/actions/js-tools/*|.github/actions/pinned-rust/*|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/release.yml) touched=true ;;
                 *) while read -r input; do
                      case "$file" in "$input"|"$input"/*) touched=true ;; esac
