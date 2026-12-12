@@ -447,7 +447,13 @@ pub(super) fn collect_anchored_drawings(
                     content_paint = WordAnchorPaint::Shape {
                         paragraphs: paragraph_paints,
                     };
-                    let (fill, look) = crate::shape_paint::shape_look(shape, input.theme.as_ref());
+                    let (fill, look) = crate::shape_paint::shape_look(
+                        shape,
+                        crate::shape_paint::Palette {
+                            theme: input.theme.as_ref(),
+                            map: &input.chart_color_map,
+                        },
+                    );
                     block::AnchoredContent::Shape {
                         preset: block::ShapePreset::from_prst(shape.preset.as_deref()),
                         fill,

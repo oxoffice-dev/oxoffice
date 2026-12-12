@@ -1621,6 +1621,71 @@ impl CT_Settings {
         Ok(Some(removed))
     }
 
+    /// The colour map of `w:clrSchemeMapping`, which says which theme colour
+    /// each of `bg1`, `tx1`, `bg2`, `tx2`, the accents and the links stands
+    /// for. `None` when the part has none (the standard map then applies).
+    /// Read from the part's bytes, which stay the serialization source.
+    pub fn color_map(&self) -> Option<oxoffice_drawing::color::ColorMap> {
+        use oxoffice_drawing::color::{ColorMap, ThemeColorSlot as Slot};
+        let source = self.source_xml.as_deref()?;
+        let mut reader = Reader::from_reader(source);
+        let mut buffer = Vec::new();
+        loop {
+            match reader.read_event_into(&mut buffer).ok()? {
+                Event::Empty(element) | Event::Start(element)
+                    if element.local_name().as_ref() == b"clrSchemeMapping" =>
+                {
+                    let slot = |name: &[u8], standard: Slot| {
+                        element
+                            .attributes()
+                            .flatten()
+                            .find(|attribute| attribute.key.local_name().as_ref() == name)
+                            .and_then(|attribute| {
+                                match oxoffice_core::xml::attribute_text(&attribute)
+                                    .ok()?
+                                    .as_ref()
+                                {
+                                    "dark1" | "dk1" => Some(Slot::Dark1),
+                                    "light1" | "lt1" => Some(Slot::Light1),
+                                    "dark2" | "dk2" => Some(Slot::Dark2),
+                                    "light2" | "lt2" => Some(Slot::Light2),
+                                    "accent1" => Some(Slot::Accent1),
+                                    "accent2" => Some(Slot::Accent2),
+                                    "accent3" => Some(Slot::Accent3),
+                                    "accent4" => Some(Slot::Accent4),
+                                    "accent5" => Some(Slot::Accent5),
+                                    "accent6" => Some(Slot::Accent6),
+                                    "hyperlink" | "hlink" => Some(Slot::Hyperlink),
+                                    "followedHyperlink" | "folHlink" => {
+                                        Some(Slot::FollowedHyperlink)
+                                    }
+                                    _ => None,
+                                }
+                            })
+                            .unwrap_or(standard)
+                    };
+                    return Some(ColorMap::new(
+                        slot(b"bg1", Slot::Light1),
+                        slot(b"t1", Slot::Dark1),
+                        slot(b"bg2", Slot::Light2),
+                        slot(b"t2", Slot::Dark2),
+                        slot(b"accent1", Slot::Accent1),
+                        slot(b"accent2", Slot::Accent2),
+                        slot(b"accent3", Slot::Accent3),
+                        slot(b"accent4", Slot::Accent4),
+                        slot(b"accent5", Slot::Accent5),
+                        slot(b"accent6", Slot::Accent6),
+                        slot(b"hyperlink", Slot::Hyperlink),
+                        slot(b"followedHyperlink", Slot::FollowedHyperlink),
+                    ));
+                }
+                Event::Eof => return None,
+                _ => {}
+            }
+            buffer.clear();
+        }
+    }
+
     pub fn compatibility_settings(&self) -> &[CompatibilitySetting] {
         &self.compatibility_settings
     }

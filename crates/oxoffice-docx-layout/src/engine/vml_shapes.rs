@@ -201,11 +201,15 @@ fn freeform_path(commands: &[VmlPathCommand], x: f64, y: f64) -> Path {
 /// The paint of a fill in `rect`: its flat colour, or its gradient.
 fn fill_paint(fill: &VmlFill, rect: Rect) -> Paint {
     // A VML gradient is written in `RRGGBB`, so it always resolves.
-    match fill
-        .gradient
-        .as_ref()
-        .and_then(|gradient| crate::shape_paint::look_gradient(gradient, None))
-    {
+    match fill.gradient.as_ref().and_then(|gradient| {
+        crate::shape_paint::look_gradient(
+            gradient,
+            crate::shape_paint::Palette {
+                theme: None,
+                map: &oxoffice_drawing::color::ColorMap::default(),
+            },
+        )
+    }) {
         Some(gradient) => crate::shape_paint::gradient_paint(&gradient, fill.opacity, rect),
         None => Paint::Solid(Color {
             a: fill.opacity,
