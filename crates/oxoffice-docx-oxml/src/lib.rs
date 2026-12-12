@@ -58,3 +58,4 @@ pub use table::{CT_Row, CT_Tbl, CT_TblGrid, CT_TblPr, CT_Tc, CT_TcPr};
 pub use text::WrittenVisitor;
 pub use text::{CT_P, CT_R, CT_Text};
 pub use units::{Emu, HalfPoint, Twips};
+// proof: docx-only change, the JavaScript chain must be skipped
