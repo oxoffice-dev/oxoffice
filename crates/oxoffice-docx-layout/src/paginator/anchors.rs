@@ -573,7 +573,9 @@ pub(super) fn anchored_rect(
 /// An object that stands in a band of its own across the text, set relative
 /// to its paragraph, is not placed above the top margin: Word moves it down
 /// to the margin, where a negative offset in the first paragraph of a page
-/// would have it in the header's area.
+/// would have it in the header's area. Seen in one Word file only, the
+/// Renishaw press release `8c6f0ec73d` (its logo, 30 pt above its paragraph,
+/// is drawn at 56.7 pt; a file of the bench run, issue #965).
 pub(super) fn below_top_margin(
     anchor: &AnchoredDrawing,
     mut rect: Rect,
