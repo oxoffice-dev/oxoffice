@@ -927,20 +927,8 @@ def documents(tmp_path_factory):
 # 25 to 100 paragraphs, 2026-12-12); the same calls are over the bound at 400 paragraphs.
 # Each route has a ceiling (bytes for each paragraph added, about 1.5 times its largest slope), so that a growing call
 # does not get worse unseen.
-GROWING_ROUTES = {
-    # Adds to a header or a footer (0.8 to 4.6 KB a paragraph, tracked or not, and the text watermark, which is a
-    # header's content): the publication of the story part reads it again from the package and gives every owner of
-    # the document a new slot (traced 2026-12-12, not fixed).
-    "header and footer adds": (7000, {
-        "HeaderFooter.add_paragraph", "HeaderFooter.add_table", "SectionHandle.set_text_watermark",
-        "HeaderFooter.add_paragraph (tracked)", "HeaderFooter.add_table (tracked)",
-    }),
-}
+GROWING_ROUTES = {}
 GROWING = {name: ceiling for ceiling, names in GROWING_ROUTES.values() for name in names}
-# Calls of GROWING whose bytes step up once between N and 4N paragraphs and stay the same after: 5.97, 6.03, 6.03 and
-# 6.03 MB at 25, 100, 200 and 400 paragraphs (2026-12-12). Over SLOPE at 4N, under it at 16N, the size the timed mode
-# counts at, which holds them to SLOPE.
-STEPS = {"HeaderFooter.add_paragraph"}
 
 
 @pytest.mark.parametrize("name", list(TIMED | READS_TIMED))
@@ -953,7 +941,7 @@ def test_call_cost_does_not_grow_with_the_document(documents, name):
         pytest.fail(f"{name}: grows faster than the body: {large.bytes} bytes at {LARGE * N} paragraphs, "
                     f"{small.bytes} at {N}")
     check_growth(name, slope(small, large, N, LARGE * N), SPLICE_SLOPE if name in SPLICES else SLOPE,
-                 None if TIMED_MODE and name in STEPS else GROWING.get(name), "paragraph")
+                 GROWING.get(name), "paragraph")
     ratio, floor = (SPLICE_RATIO, SPLICE_FLOOR_MS) if name in SPLICES else (RATIO, FLOOR_MS)
     assert_time(name, small, large, ratio, floor, SLOW)
 
@@ -1231,7 +1219,6 @@ def test_owner_reads_cost_does_not_grow_with_the_table(table_documents, name):
 
 def test_every_mutating_call_is_counted():
     assert sorted(set(GROWING) - set(TIMED) - set(READS_TIMED)) == []
-    assert sorted(STEPS - set(GROWING)) == []
     assert sorted(SPLICES - set(TIMED) | SPLICES & set(GROWING)) == []
     assert sorted(set(SLOW) - set(TIMED) - set(READS_TIMED)) == []
     timed = {name.split(" (")[0] for name in TIMED}
