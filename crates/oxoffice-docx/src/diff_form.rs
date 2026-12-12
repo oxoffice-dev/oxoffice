@@ -227,7 +227,7 @@ impl Document {
         let whole = || {
             vec![(
                 run.accepted_text(),
-                self.run_values(paragraph, run.properties.as_ref(), table),
+                self.run_values(paragraph, run.properties.as_deref(), table),
             )]
         };
         if !run
@@ -249,7 +249,7 @@ impl Document {
                 Some(results) => pieces.extend(results.iter().map(|result| {
                     (
                         result.accepted_text(),
-                        self.run_values(paragraph, result.properties.as_ref(), table),
+                        self.run_values(paragraph, result.properties.as_deref(), table),
                     )
                 })),
                 None => {
@@ -257,7 +257,7 @@ impl Document {
                     one.content = vec![content.clone()];
                     pieces.push((
                         one.accepted_text(),
-                        self.run_values(paragraph, run.properties.as_ref(), table),
+                        self.run_values(paragraph, run.properties.as_deref(), table),
                     ));
                 }
             }

@@ -451,7 +451,7 @@ pub(super) fn names_renamed_run_style(paragraph: &CT_P, renames: &[(&str, String
     paragraph
         .runs
         .iter()
-        .any(|run| renamed(run.properties.as_ref()))
+        .any(|run| renamed(run.properties.as_deref()))
         || renamed(
             paragraph
                 .properties
@@ -471,7 +471,7 @@ pub(super) fn rename_run_styles(paragraph: &mut CT_P, renames: &[(&str, String)]
         }
     };
     for run in &mut paragraph.runs {
-        rename(run.properties.as_mut());
+        rename(run.properties.as_deref_mut());
     }
     rename(
         paragraph

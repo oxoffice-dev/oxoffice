@@ -267,13 +267,13 @@ fn balloon_comments<'a>(
 /// paragraph of its own.
 fn balloon_paragraphs(mut paragraphs: Vec<CT_P>, label: &str) -> Vec<CT_P> {
     let mut label_run = CT_R::new(label);
-    label_run.properties = Some(CT_RPr {
+    label_run.properties = Some(Box::new(CT_RPr {
         bold: Some(true),
         font_ascii: Some(LABEL_FONT.to_owned()),
         font_hansi: Some(LABEL_FONT.to_owned()),
         font_cs: Some(LABEL_FONT.to_owned()),
         ..CT_RPr::default()
-    });
+    }));
     let reference = paragraphs.iter().enumerate().find_map(|(paragraph, p)| {
         p.runs
             .iter()

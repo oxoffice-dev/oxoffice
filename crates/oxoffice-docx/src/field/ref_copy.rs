@@ -939,7 +939,7 @@ pub(super) fn ref_comment_replacement_ids(
         rows: Vec::new(),
     };
     let mut run = CT_R::new("");
-    run.content = vec![RunContent::Field(field.clone())];
+    run.content = vec![RunContent::Field(Box::new(field.clone()))];
     append_ref_cached_run(&run, None, false, &mut old)?;
     let source_ids = ref_comment_reference_ids(source)?;
     let old_ids = ref_comment_reference_ids(&old)?;
@@ -1244,7 +1244,7 @@ fn append_ref_cached_run(
             let mut boundaries = Vec::with_capacity(runs.len() + 1);
             for child in runs {
                 boundaries.push(cache.runs.len());
-                append_ref_cached_run(child, run.properties.as_ref().or(inherited), true, cache)?;
+                append_ref_cached_run(child, run.properties.as_deref().or(inherited), true, cache)?;
             }
             boundaries.push(cache.runs.len());
             for marker in field.cached_result_comment_ranges() {
@@ -1267,15 +1267,19 @@ fn append_ref_cached_run(
             let segments = field.cached_display_segments();
             if segments.is_empty() {
                 let mut stored = CT_R::new(&field.cached_result);
-                stored.properties = run.properties.clone().or_else(|| inherited.cloned());
+                stored.properties = run
+                    .properties
+                    .clone()
+                    .or_else(|| inherited.cloned().map(Box::new));
                 cache.runs.push(stored);
             } else {
                 for (text, properties) in segments {
                     let mut stored = CT_R::new(text);
                     stored.properties = properties
                         .cloned()
+                        .map(Box::new)
                         .or_else(|| run.properties.clone())
-                        .or_else(|| inherited.cloned());
+                        .or_else(|| inherited.cloned().map(Box::new));
                     cache.runs.push(stored);
                 }
             }
@@ -1291,7 +1295,7 @@ fn append_ref_cached_run(
     } else {
         let mut run = run.clone();
         if run.properties.is_none() {
-            run.properties = inherited.cloned();
+            run.properties = inherited.cloned().map(Box::new);
         }
         cache.runs.push(run);
     }

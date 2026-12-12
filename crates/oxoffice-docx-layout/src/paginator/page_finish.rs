@@ -288,6 +288,7 @@ impl<'a> Pager<'a> {
                 // which is exactly what the shared border renderer applies.
                 render_border_edges(
                     &frame.edges,
+                    BorderReference::InnerEdge,
                     geometry.margin_left,
                     geometry.margin_top,
                     geometry.text_measure(),
@@ -321,6 +322,7 @@ impl<'a> Pager<'a> {
                 };
                 render_border_edges(
                     &edges,
+                    BorderReference::OuterEdge,
                     left,
                     top,
                     geometry.page_width - left - right,

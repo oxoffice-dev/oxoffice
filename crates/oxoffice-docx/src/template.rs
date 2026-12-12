@@ -1560,7 +1560,7 @@ fn format_program_execution<'data>(
                     if formatted.run_properties.is_some() {
                         let mut paragraph = CT_P::new();
                         let mut run = oxoffice_docx_oxml::text::CT_R::new(&formatted.text);
-                        run.properties = formatted.run_properties.clone();
+                        run.properties = formatted.run_properties.clone().map(Box::new);
                         paragraph.runs.push(run);
                         let mut writer = quick_xml::Writer::new(Vec::new());
                         paragraph.to_xml(&mut writer)?;

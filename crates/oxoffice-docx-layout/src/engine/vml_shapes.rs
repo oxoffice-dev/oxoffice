@@ -82,15 +82,33 @@ fn item_element(
                 dash_pattern: None,
             }
         }
-        VmlGeometry::Picture { relationship_id } => {
+        VmlGeometry::Picture {
+            relationship_id,
+            crop,
+        } => {
             media.record_picture_draw_owner(relationship_id);
             let media_id = media.id_for_relationship_with_diagnostic(relationship_id, diagnostics);
             let image = media.media().get(&media_id);
-            PositionedElement::Image {
-                rect,
-                data: image.map_or_else(Vec::new, |image| image.data.clone()),
-                content_type: image.map_or_else(String::new, |image| image.content_type.clone()),
-                media_id,
+            let cropped = crop.and_then(|crop| {
+                super::cropped_picture::cropped_picture(&crop, width, height, media_id, media)
+            });
+            if let Some(mut group) = cropped {
+                // The group draws in its own box, whose top-left corner is
+                // the picture's.
+                group.transform = Transform {
+                    e: x,
+                    f: y,
+                    ..Transform::IDENTITY
+                };
+                PositionedElement::Group(group)
+            } else {
+                PositionedElement::Image {
+                    rect,
+                    data: image.map_or_else(Vec::new, |image| image.data.clone()),
+                    content_type: image
+                        .map_or_else(String::new, |image| image.content_type.clone()),
+                    media_id,
+                }
             }
         }
     };

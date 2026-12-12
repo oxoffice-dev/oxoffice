@@ -163,7 +163,7 @@ impl Document {
                 for content in &run.content {
                     if let RunContent::Field(field) = content {
                         root_indices.insert(fields.len());
-                        let mut pending = vec![(field, false, false)];
+                        let mut pending = vec![(&**field, false, false)];
                         while let Some((field, inherited_lock, cached)) = pending.pop() {
                             let locked = inherited_lock || field.locked() == Some(true);
                             fields.push((field, locked, cached));
@@ -1552,7 +1552,7 @@ fn apply_updates_to_field(
     let nested_pointers = field
         .nested_fields_in_source_order()
         .into_iter()
-        .map(|nested| std::ptr::from_ref(nested) as usize)
+        .map(|nested| std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(nested) as usize)
         .collect::<Vec<_>>();
     for pointer in nested_pointers {
         if let Some(nested) = nested_field_mut(field, pointer) {

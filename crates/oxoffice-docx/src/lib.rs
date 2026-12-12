@@ -73,6 +73,8 @@ pub use diff::{
     Diff, DiffItem, DiffOptions, DiffSummary, FormChange, NEW_DOCUMENT, OLD_DOCUMENT, TextChange,
     diff,
 };
+#[doc(hidden)]
+pub use document::typed_field_parse_count;
 pub use document::{
     AccessibilityIssue, BlockPages, BodyBlockMove, BodyBlocksChange, BodyContentRef,
     BodyItemContext, BodyItemOwners, BodyItemRef, BodyLine, BodyLineKind, CommentsDisplay,

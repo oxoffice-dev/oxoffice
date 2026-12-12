@@ -1519,10 +1519,17 @@ fn lower_picture(
         .media
         .get(&media_id)
         .ok_or(RenderInputError::MissingMedia { media: media_id })?;
-    let crop = normalized_insets(resolved_image.src_rect, media_id, "source crop")?;
+    // A negative side of the source rectangle extends the picture: the image
+    // is drawn smaller and the box stays blank where it stops.
+    let crop = normalized_insets(
+        resolved_image.src_rect,
+        -MAX_CROP_EXTENSION,
+        media_id,
+        "source crop",
+    )?;
     let elements = match &resolved_image.placement {
         ResolvedImagePlacement::Stretch { fill_rect } => {
-            let fill_rect = normalized_insets(*fill_rect, media_id, "stretch fill rectangle")?;
+            let fill_rect = normalized_insets(*fill_rect, 0.0, media_id, "stretch fill rectangle")?;
             let destination = inset_rect(
                 picture_coverage_rect(shape, resolved_image.rotate_with_shape),
                 fill_rect,
@@ -1682,8 +1689,14 @@ fn lower_tiled_picture(
     Ok(vec![clip_to_picture_shape(shape, paths, tiles)])
 }
 
+/// How far past its edge a source rectangle may extend a picture, as a
+/// fraction of the picture, so that an absurd value cannot size the image
+/// without bound.
+const MAX_CROP_EXTENSION: f64 = 10.0;
+
 fn normalized_insets(
     crop: Option<CropRect>,
+    lowest: f64,
     media: MediaId,
     detail: &'static str,
 ) -> Result<Option<CropRect>, RenderInputError> {
@@ -1695,10 +1708,10 @@ fn normalized_insets(
         return Err(RenderInputError::InvalidPicture { media, detail });
     }
     let crop = CropRect {
-        left: crop.left.clamp(0.0, 1.0),
-        top: crop.top.clamp(0.0, 1.0),
-        right: crop.right.clamp(0.0, 1.0),
-        bottom: crop.bottom.clamp(0.0, 1.0),
+        left: crop.left.clamp(lowest, 1.0),
+        top: crop.top.clamp(lowest, 1.0),
+        right: crop.right.clamp(lowest, 1.0),
+        bottom: crop.bottom.clamp(lowest, 1.0),
     };
     if crop.left + crop.right >= 1.0 || crop.top + crop.bottom >= 1.0 {
         return Err(RenderInputError::InvalidPicture { media, detail });

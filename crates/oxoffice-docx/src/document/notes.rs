@@ -60,10 +60,10 @@ impl Document {
         candidate.footnotes.footnotes.extend(specials);
         let mut p = CT_P::new();
         let mut marker = CT_R::new("");
-        marker.properties = Some(CT_RPr {
+        marker.properties = Some(Box::new(CT_RPr {
             style_id: Some(mark_style.clone()),
             ..Default::default()
-        });
+        }));
         marker.content.clear();
         marker.extra_xml.push(b"<w:footnoteRef/>".to_vec());
         marker.extra_xml_positions.push(1);
@@ -279,10 +279,10 @@ impl Document {
     fn push_note(&mut self, kind: StoryKind, mark_style: &str, text: &str) -> Result<i32> {
         let mut paragraph = CT_P::new();
         let mut note_marker = CT_R::new("");
-        note_marker.properties = Some(CT_RPr {
+        note_marker.properties = Some(Box::new(CT_RPr {
             style_id: Some(mark_style.to_owned()),
             ..Default::default()
-        });
+        }));
         note_marker.content.clear();
         note_marker.extra_xml.push(if kind == StoryKind::Endnote {
             b"<w:endnoteRef/>".to_vec()
@@ -1620,10 +1620,10 @@ fn smallest_free_note_id(occupied: &HashSet<i32>, what: &str) -> Result<i32> {
 /// The body run that shows note `id`, in the note reference style.
 fn note_reference_run(kind: StoryKind, id: i32, mark_style: &str) -> CT_R {
     let mut run = CT_R::new("");
-    run.properties = Some(CT_RPr {
+    run.properties = Some(Box::new(CT_RPr {
         style_id: Some(mark_style.to_owned()),
         ..Default::default()
-    });
+    }));
     run.content = vec![if kind == StoryKind::Endnote {
         RunContent::EndnoteRef {
             id,

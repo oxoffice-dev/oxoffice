@@ -3336,6 +3336,22 @@ fn a_list_marker_with_a_theme_font_is_drawn_in_the_theme_font() {
     assert_eq!(fonts, ["Carlito", "LiberationSerif"]);
 }
 
+// A run of 160 000 spaces took over a minute to lay out (cost grew with the
+// square of the run: each glyph cluster was found by a scan of the ones before
+// it) and now takes well under a second. The bound is 100 times what the run
+// takes in a debug-assertion build, so a load spike does not trip it and a
+// return of the square does.
+#[test]
+fn a_long_run_of_spaces_lays_out_in_linear_time() {
+    let mut doc = Document::new();
+    doc.add_paragraph(&" ".repeat(160_000));
+    let started = std::time::Instant::now();
+    let pdf = doc.to_pdf_deterministic().unwrap();
+    let elapsed = started.elapsed();
+    assert!(!pdf.is_empty());
+    assert!(elapsed.as_secs() < 20, "{elapsed:?} for 160 000 spaces");
+}
+
 // A font that is not installed is drawn by the bundled face that has its
 // metrics when there is one (Helvetica, Courier), and else by the face of the
 // class the font table gives it: serif for `w:family` roman, sans for swiss,

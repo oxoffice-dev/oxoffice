@@ -74,7 +74,7 @@ fn field_run(field: Field) -> Result<CT_R> {
         .validate_for_attachment()
         .map_err(|error| Error::Other(error.to_string()))?;
     let mut run = CT_R::new("");
-    run.content = vec![RunContent::Field(field)];
+    run.content = vec![RunContent::Field(Box::new(field))];
     Ok(run)
 }
 
@@ -180,7 +180,7 @@ impl Document {
             .map_err(|error| Error::Other(error.to_string()))
             .and_then(|()| {
                 let mut run = CT_R::new("");
-                run.content = vec![RunContent::Field(field.clone())];
+                run.content = vec![RunContent::Field(Box::new(field.clone()))];
                 self.insert_story_run_in_block(position, block, run)
             });
         #[cfg(debug_assertions)]
@@ -241,14 +241,14 @@ impl Document {
             .identifiers
             .observe_package_graph(&candidate.package)?;
         let mut paragraph = CT_P::new();
-        paragraph.properties = options.properties.clone();
+        paragraph.properties = options.properties.clone().map(Box::new);
         paragraph.add_run(&format!("{} ", options.label));
         let mut run = CT_R::new("");
-        run.content = vec![RunContent::Field(Field::from_instruction(
+        run.content = vec![RunContent::Field(Box::new(Field::from_instruction(
             instruction,
             oxoffice_docx_oxml::text::FieldForm::Complex,
             Vec::new(),
-        )?)];
+        )?))];
         paragraph.runs.push(run);
         paragraph.add_run(&format!("{}{}", options.separator, options.text));
         for (name, start, end) in [
