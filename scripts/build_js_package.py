@@ -34,7 +34,9 @@ FORMATS = ("docx", "pptx", "xlsx")
 # The size a module may reach, in MiB, raw and gzipped, by the spec; over it, the script fails. "fonts" is the
 # folder of font files, each gzipped on its own as a server sends it. Raised by about 0.4 MiB in December 2026: the
 # modules grew normally since the first budgets (#837), and a budget is there to catch a regression in size, not a few KiB.
-BUDGET_MIB = {"docx": (14.2, 6.6), "pptx": (8.8, 4.5), "xlsx": (7.8, 4.2), "fonts": (9.2, 4.8)}
+# docx raw raised to 14.8 when Word shapes took any preset (#1019): the preset definitions, about 0.4 MiB of XML text
+# the pptx module already held, then 0.06 MiB gzipped.
+BUDGET_MIB = {"docx": (14.8, 6.6), "pptx": (8.8, 4.5), "xlsx": (7.8, 4.2), "fonts": (9.2, 4.8)}
 
 JS = ROOT / "scripts" / "js_package"
 LAYOUT_FONTS = ROOT / "crates" / "oxoffice-layout" / "fonts"
