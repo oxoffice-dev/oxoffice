@@ -32,7 +32,17 @@ pub(super) fn push_inline_drawing(
             // Like a picture, it stands on the baseline.
             baseline: Some(height),
             math: false,
-            group: super::vml_shapes::vml_group(vml, media, diagnostics),
+            group: super::vml_shapes::vml_group(
+                vml,
+                media,
+                diagnostics,
+                super::vml_shapes::TextContext {
+                    styles,
+                    input,
+                    fm,
+                    num_state,
+                },
+            )?,
         }
     } else if let Some(relationship_id) = inline.chart_rel_id.as_deref() {
         InlineItem::Group {
@@ -102,7 +112,7 @@ pub(super) fn push_inline_drawing(
 /// its paragraphs and tables laid out at its width less its insets, drawn as
 /// a floating text box draws them.
 #[allow(clippy::too_many_arguments)]
-fn inline_shape_group(
+pub(super) fn inline_shape_group(
     shape: &oxoffice_docx_oxml::drawing::CT_Shape,
     (width, height): (f64, f64),
     styles: &CT_Styles,

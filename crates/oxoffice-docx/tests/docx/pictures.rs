@@ -3755,6 +3755,44 @@ fn vml_shapes_are_drawn_with_their_fill_outline_turn_and_group_space() {
             vec![("box", [100, 100, 10, 10], Some("050505@1.0".into()), None)],
         ),
         (
+            "a freeform path is scaled from its own coordinate size",
+            pict(&format!(
+                r##"<v:shape style="position:absolute;margin-left:100pt;margin-top:100pt;width:80pt;height:40pt;{page}" coordsize="200,100" path="m,l200,l200,100l,100x" fillcolor="#060606" stroked="f"/>"##
+            )),
+            vec![("box", [100, 100, 80, 40], Some("060606@1.0".into()), None)],
+        ),
+        (
+            "a freeform without a path takes the path of its shape type",
+            pict(&format!(
+                r##"<v:shapetype id="_x0000_t5" coordsize="21600,21600" path="m10800,l,21600r21600,xe"/><v:shape type="#_x0000_t5" style="position:absolute;margin-left:100pt;margin-top:100pt;width:60pt;height:40pt;{page}" fillcolor="#070707" stroked="f"/>"##
+            )),
+            vec![("box", [100, 100, 60, 40], Some("070707@1.0".into()), None)],
+        ),
+        (
+            "a freeform with curves and a path that says no fill",
+            pict(&format!(
+                r##"<v:shape style="position:absolute;margin-left:100pt;margin-top:100pt;width:80pt;height:40pt;{page}" coordsize="100,100" path="m0,100c30,0,70,0,100,100nfe"/>"##
+            )),
+            vec![("curve", [100, 100, 80, 40], None, Some(0.75))],
+        ),
+        (
+            "a polyline and a curve of a group",
+            pict(&format!(
+                r##"<v:group style="position:absolute;margin-left:100pt;margin-top:100pt;width:100pt;height:100pt;{page}" coordsize="100,100"><v:polyline points="0,0 100,0 100,100" fillcolor="#080808" stroked="f"/><v:curve from="0,50" control1="20,0" control2="80,0" to="100,50" filled="f"/></v:group>"##
+            )),
+            vec![
+                ("box", [100, 100, 100, 100], Some("080808@1.0".into()), None),
+                ("curve", [100, 100, 100, 50], None, Some(0.75)),
+            ],
+        ),
+        (
+            "a shape of an unknown preset type draws nothing",
+            pict(
+                r##"<v:shape type="#_x0000_t9" style="width:60pt;height:40pt" fillcolor="#090909"/>"##,
+            ),
+            vec![],
+        ),
+        (
             "a hidden rectangle",
             pict(
                 r##"<v:rect style="width:100pt;height:50pt;visibility:hidden" fillcolor="#FF0000"/>"##,
@@ -3770,6 +3808,85 @@ fn vml_shapes_are_drawn_with_their_fill_outline_turn_and_group_space() {
     for (name, body, expected) in rows {
         assert_eq!(painted(&doc_with_picture_body(&body)), expected, "{name}");
     }
+}
+
+// A fill that is a gradient is drawn as one (its first stop where VML's angle
+// starts it), a dashed outline is dashed in widths of its stroke, and the text
+// of a `v:textbox` is drawn in the shape's box less its inset, whether the
+// shape is alone or in a group. What the render cannot draw is named.
+#[test]
+fn vml_gradients_dashes_and_text_boxes_are_drawn_and_what_is_not_is_named() {
+    use oxoffice_layout::{Paint, PositionedElement};
+    let page = "mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let body = format!(
+        r##"<w:p {{ns}}><w:r><w:pict><v:rect style="position:absolute;margin-left:100pt;margin-top:100pt;width:100pt;height:40pt;{page}" fillcolor="#FF0000" strokecolor="#00FF00" strokeweight="2pt"><v:fill type="gradient" color2="#0000FF" angle="0"/><v:stroke dashstyle="shortdash"/></v:rect></w:pict></w:r></w:p><w:p {{ns}}><w:r><w:pict><v:shape type="#_x0000_t202" style="position:absolute;margin-left:300pt;margin-top:300pt;width:150pt;height:60pt;{page}" filled="f" stroked="f"><v:textbox inset="10pt,20pt,5pt,5pt"><w:txbxContent><w:p><w:r><w:t>Alone</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p><w:p {{ns}}><w:r><w:pict><v:group style="position:absolute;margin-left:300pt;margin-top:400pt;width:200pt;height:50pt;{page}" coordsize="200,50"><v:rect style="position:absolute;left:100;top:0;width:100;height:50" filled="f" stroked="f"><v:textbox inset="0,0,0,0"><w:txbxContent><w:p><w:r><w:t>Grouped</w:t></w:r></w:p></w:txbxContent></v:textbox></v:rect></v:group></w:pict></w:r></w:p><w:p {{ns}}><w:r><w:pict><v:shape style="width:60pt;height:40pt" path="m0,0at0,0,100,100,0,0x"/></w:pict></w:r></w:p><w:p {{ns}}><w:r><w:pict><v:shape style="width:60pt;height:40pt"><v:fill type="tile" r:id="{{rid}}"/></v:shape></w:pict></w:r></w:p>"##
+    );
+    let doc = doc_with_picture_body(&body);
+    let result = doc.layout().unwrap();
+    let (mut gradient, mut dash, mut texts) = (None, None, Vec::new());
+    oxoffice_layout::walk(
+        &result.layout.pages[0].elements,
+        &mut |element, transform| match element {
+            PositionedElement::Path(path) => {
+                if let Some(Paint::Linear {
+                    start, end, stops, ..
+                }) = &path.fill
+                {
+                    gradient = Some((
+                        transform.apply(*start),
+                        transform.apply(*end),
+                        stops.len(),
+                        stops[0].color,
+                    ));
+                }
+                dash = dash
+                    .take()
+                    .or(path.stroke.as_ref().and_then(|s| s.dash.clone()));
+            }
+            PositionedElement::Text(run) => {
+                let origin = transform.apply(run.origin);
+                texts.push((
+                    run.text.clone(),
+                    origin.x.round() as i64,
+                    origin.y.round() as i64,
+                ));
+            }
+            _ => {}
+        },
+    );
+    let (start, end, count, first) = gradient.expect("a gradient fill");
+    // Angle 0 runs from the top (the second colour) to the bottom.
+    assert_eq!((start.x.round(), end.x.round()), (150.0, 150.0));
+    assert!(start.y < end.y);
+    assert_eq!(count, 2);
+    assert_eq!((first.r, first.g, first.b), (0.0, 0.0, 1.0));
+    // `shortdash` is 3 widths painted and 1 not, of a 2 pt stroke.
+    assert_eq!(dash, Some(vec![6.0, 2.0]));
+    let find = |text: &str| {
+        texts
+            .iter()
+            .find(|t| t.0 == text)
+            .unwrap_or_else(|| panic!("{texts:?}"))
+    };
+    // The inset puts the text 10 pt from the left and 20 pt from the top.
+    let alone = find("Alone");
+    assert!(alone.1 == 310 && (320..340).contains(&alone.2), "{texts:?}");
+    let grouped = find("Grouped");
+    assert_eq!(grouped.1, 400, "{texts:?}");
+    assert!((400..420).contains(&grouped.2), "{texts:?}");
+    let (_, notes) = render_notes(&doc);
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("VML shape") && note.contains("arcs")),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("VML shape") && note.contains("picture or a pattern")),
+        "{notes:?}"
+    );
 }
 
 #[test]

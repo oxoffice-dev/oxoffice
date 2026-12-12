@@ -2118,7 +2118,7 @@ fn canonical_wp_element(
 
 /// Project the complete selected text-box body with its inherited namespace scope.
 /// Drawing source bytes remain the serializer's authority.
-fn text_box_body(
+pub(crate) fn text_box_body(
     reader: &mut NsReader<&[u8]>,
     start: &BytesStart<'_>,
     cursor: Option<&crate::document::ControlSourceCursor<'_>>,

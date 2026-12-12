@@ -276,7 +276,17 @@ pub(super) fn collect_anchored_drawings(
             content_paint = WordAnchorPaint::Group {
                 policies: Default::default(),
             };
-            block::AnchoredContent::Group(super::vml_shapes::vml_group(vml, media, diagnostics))
+            block::AnchoredContent::Group(super::vml_shapes::vml_group(
+                vml,
+                media,
+                diagnostics,
+                super::vml_shapes::TextContext {
+                    styles,
+                    input,
+                    fm,
+                    num_state,
+                },
+            )?)
         } else if let Some(relationship_id) = anchor.chart_rel_id.as_deref() {
             content_paint = WordAnchorPaint::Group {
                 policies: Default::default(),
