@@ -663,6 +663,18 @@ fn note_separators_written_again_by_word_are_no_change() {
         );
         resolves_both_ways(original, edited, case);
     }
+    // Nothing against a mark that holds only a hint, and the other way.
+    const HINT_ONLY: &str = r#"<w:pPr><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr></w:pPr>"#;
+    for (case, from, to) in [
+        ("hint-only properties against none", "", HINT_ONLY),
+        ("none against hint-only properties", HINT_ONLY, ""),
+    ] {
+        resolves_both_ways(
+            || separators("Body text.", false, from, ""),
+            || separators("Body changed.", true, to, ""),
+            case,
+        );
+    }
     // A separator that holds text is not the same separator.
     let text = || separators("Body changed.", true, SPACING, r#"<w:t>Note:</w:t>"#);
     let refused = original().compare(&text(), AUTHOR, DATE).unwrap_err();
