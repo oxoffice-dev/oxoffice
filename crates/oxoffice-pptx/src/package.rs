@@ -61,27 +61,83 @@ impl PresentationPackageClass {
 }
 
 impl Presentation {
-    // Imported ambiguous shape identities remain readable and source-preserved.
-    // They cannot be newly created or edited past a checked structural boundary.
-    // Every other validation issue keeps the existing save assertion.
+    // A save adds no issue to those the presentation was read with: what a
+    // file came with is kept verbatim (a relationship to a missing part, a
+    // media part nothing uses), what an edit made is a defect. Imported
+    // ambiguous shape identities remain readable and source-preserved; they
+    // cannot be newly created or edited past a checked structural boundary.
     pub(super) fn save_invariants_preserved(&self) -> bool {
+        let mut read_with = None;
         self.validate().iter().all(|issue| {
             // Finite XML diagnostics remain report-only at ordinary save.
             // Checked replacement owns raw/staged source admission separately.
             if issue.is_report_only() {
                 return true;
             }
-            let ValidationIssue::DuplicateShapeId { slide, .. } = issue else {
-                return false;
-            };
-            self.slides.get(*slide).is_some_and(|record| {
-                self.package
-                    .get_part(&record.part_name)
-                    .and_then(|xml| CT_Slide::from_xml(xml).ok())
-                    .as_ref()
-                    == Some(&record.slide)
-            })
+            if let ValidationIssue::DuplicateShapeId { slide, .. } = issue
+                && self.slides.get(*slide).is_some_and(|record| {
+                    self.package
+                        .get_part(&record.part_name)
+                        .and_then(|xml| CT_Slide::from_xml(xml).ok())
+                        .as_ref()
+                        == Some(&record.slide)
+                })
+            {
+                return true;
+            }
+            read_with
+                .get_or_insert_with(|| self.issues_read_with())
+                .contains(&self.located(issue))
         })
+    }
+
+    /// The issues of the package as it was read from bytes, located by part.
+    fn issues_read_with(&self) -> Vec<(ValidationIssue, Option<String>)> {
+        #[cfg(debug_assertions)]
+        let read = self.read_package.as_deref();
+        // Release builds skip the save check that asks.
+        #[cfg(not(debug_assertions))]
+        let read: Option<&OpcPackage> = None;
+        let Some(read) = read else {
+            return Vec::new();
+        };
+        let Ok(read) = Self::from_package(read.clone()) else {
+            return Vec::new();
+        };
+        read.validate()
+            .iter()
+            .map(|issue| read.located(issue))
+            .collect()
+    }
+
+    /// An issue with the slide or master it names by position named by its
+    /// part instead, so that it compares across slides added or moved.
+    fn located(&self, issue: &ValidationIssue) -> (ValidationIssue, Option<String>) {
+        let mut issue = issue.clone();
+        let part = match &mut issue {
+            ValidationIssue::DuplicateShapeId { slide, .. }
+            | ValidationIssue::SlideIdOutOfRange { slide, .. }
+            | ValidationIssue::EmptyTextBody { slide, .. }
+            | ValidationIssue::DuplicatePlaceholderIdx { slide, .. }
+            | ValidationIssue::MissingLayoutRel { slide } => {
+                let part = self
+                    .slides
+                    .get(*slide)
+                    .map(|record| record.part_name.clone());
+                *slide = 0;
+                part
+            }
+            ValidationIssue::MissingThemeRel { master } => {
+                let part = self
+                    .masters
+                    .get(*master)
+                    .map(|record| record.part_name.clone());
+                *master = 0;
+                part
+            }
+            _ => None,
+        };
+        (issue, part)
     }
 
     /// Serialises the package through the deterministic OPC writer.
@@ -837,6 +893,10 @@ impl Presentation {
             package.write_to(&mut output)?;
             let mut reopened = Self::from_bytes(output.get_ref())?;
             reopened.source = self.source.clone();
+            #[cfg(debug_assertions)]
+            {
+                reopened.read_package = self.read_package.clone();
+            }
             return Ok(reopened);
         };
         let written = package
@@ -855,6 +915,10 @@ impl Presentation {
         reopened.parsed = Some(Arc::new(Parsed::of(&reopened, Some(parsed))));
         reopened.baseline = Some(Arc::new(reopened.package.clone()));
         reopened.source = self.source.clone();
+        #[cfg(debug_assertions)]
+        {
+            reopened.read_package = self.read_package.clone();
+        }
         Ok(reopened)
     }
 
@@ -1256,5 +1320,40 @@ fn assert_same_commit(committed: &Result<Presentation>, through_zip: &Result<Pre
             committed.as_ref().map(|_| ()),
             through_zip.as_ref().map(|_| ())
         ),
+    }
+}
+
+#[cfg(all(test, debug_assertions, feature = "default-template"))]
+mod save_check {
+    use super::*;
+
+    const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+
+    #[test]
+    fn the_save_check_takes_the_issues_a_file_came_with_and_refuses_new_ones() {
+        let mut clean = Presentation::new().unwrap();
+        clean.add_slide(0).unwrap();
+        let clean = Presentation::from_bytes(&clean.to_bytes().unwrap()).unwrap();
+        let slide = clean.slides[0].part_name.clone();
+        let dangling = |package: &mut OpcPackage| {
+            package.get_or_create_part_rels(&slide).add_with_id(
+                "rId99",
+                IMAGE,
+                "../media/missing.png",
+            );
+        };
+
+        let mut read_with = clean.package.clone();
+        dangling(&mut read_with);
+        let mut bytes = Cursor::new(Vec::new());
+        read_with.write_to(&mut bytes).unwrap();
+        let read_with = Presentation::from_bytes(bytes.get_ref()).unwrap();
+        assert!(!read_with.validate().is_empty());
+        assert!(read_with.save_invariants_preserved());
+
+        let mut edited = clean.clone();
+        dangling(&mut edited.package);
+        assert!(!edited.validate().is_empty());
+        assert!(!edited.save_invariants_preserved());
     }
 }

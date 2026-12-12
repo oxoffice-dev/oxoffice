@@ -2323,3 +2323,38 @@ fn an_app_xml_with_a_count_the_patch_cannot_edit_keeps_its_counts_but_loses_the_
         "the count stays as it was: {app}"
     );
 }
+
+#[test]
+fn a_deck_read_with_a_relationship_to_a_missing_part_keeps_it_through_edits_and_saves() {
+    // Real files carry relationships to parts that are not there. They are
+    // kept verbatim, and the save check of debug builds takes them as read.
+    let deck = deck_with_titles(&["First", "Second"]);
+    let mut package = OpcPackage::from_reader(Cursor::new(deck.to_bytes().unwrap())).unwrap();
+    package
+        .get_or_create_part_rels("/ppt/slides/slide1.xml")
+        .add_with_id(
+            "rId99",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+            "../media/missing.png",
+        );
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    let mut opened = Presentation::from_bytes(bytes.get_ref()).unwrap();
+    let issues = opened.validate();
+    assert!(
+        issues
+            .iter()
+            .any(|issue| matches!(issue, ValidationIssue::DanglingRelationship { .. })),
+        "{issues:?}"
+    );
+    assert!(opened.validate_saved().len() >= issues.len());
+
+    opened.move_slide(0, 1).unwrap();
+    opened.slide_mut(1).unwrap().set_hidden(true);
+    let saved = OpcPackage::from_reader(Cursor::new(opened.to_bytes().unwrap())).unwrap();
+    let kept = saved.get_part_rels("/ppt/slides/slide1.xml").unwrap();
+    assert_eq!(
+        kept.get_by_id("rId99").map(|item| item.target.as_str()),
+        Some("../media/missing.png")
+    );
+}
