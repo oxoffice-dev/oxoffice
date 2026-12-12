@@ -4,6 +4,14 @@ The test switches and the suites that need more than `cargo test`. The everyday
 loop is in [DEVELOPMENT.md](DEVELOPMENT.md#inner-loop), what runs where in
 [CI.md](CI.md).
 
+A test of the commit CI does not measure a cost with a clock: its runners are
+shared, and a macOS run can take several times a Linux one. It counts the
+work instead: the bytes a call allocates, or the parts it scans
+(`story_owner_scan_count`). A clock bound there only guards against a hang
+or a blow-up, set far above any runner's time (seconds for a call of
+milliseconds). The clock as a measure is the timed mode of the scaling
+tests, run sequentially in the full checks.
+
 ## Test switches
 
 Environment variables the tests read. CI: `commit` is a pull request, a push
