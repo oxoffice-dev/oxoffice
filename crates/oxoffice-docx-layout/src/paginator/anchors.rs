@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::block::ShapeLook;
+use oxoffice_drawing::geometry::EvaluatedPathCommand;
 
 #[derive(Clone, Copy)]
 pub(super) enum AnchorPaintOwner<'a> {
@@ -72,28 +73,8 @@ pub(super) fn anchored_elements(
             owner @ (AnchorPaintOwner::Neutral
             | AnchorPaintOwner::Word(WordAnchorPaint::Shape { .. })),
         ) => {
-            match (preset, fill) {
-                (ShapePreset::Rect, fill) => {
-                    if let Some(body) = rect_body(rect, *fill, look) {
-                        produced.push_non_field(body)?
-                    }
-                }
-                (ShapePreset::Line, Some(color)) => {
-                    produced.push_non_field(PositionedElement::Line {
-                        start: Point {
-                            x: rect.x,
-                            y: rect.y,
-                        },
-                        end: Point {
-                            x: rect.x + anchor.width,
-                            y: rect.y + anchor.height,
-                        },
-                        width: 1.0,
-                        color: *color,
-                        dash_pattern: None,
-                    })?
-                }
-                _ => {}
+            for body in shape_body(preset, rect, *fill, look) {
+                produced.push_non_field(body)?
             }
             let paragraphs = match owner {
                 AnchorPaintOwner::Word(WordAnchorPaint::Shape { paragraphs }) => {
@@ -344,6 +325,26 @@ fn rect_body(rect: Rect, fill: Option<Color>, look: &ShapeLook) -> Option<Positi
     if look.gradient.is_none() && look.outline.is_none() {
         return fill.map(|color| PositionedElement::FilledRect { rect, color });
     }
+    let (paint, stroke) = paint_and_stroke(rect, fill, look);
+    (paint.is_some() || stroke.is_some()).then(|| {
+        PositionedElement::Path(oxoffice_layout::PathElement {
+            path: oxoffice_layout::Path::rect(rect),
+            fill: paint,
+            stroke,
+        })
+    })
+}
+
+/// The paint and stroke of a shape body: its gradient or colour fill, and
+/// its outline.
+fn paint_and_stroke(
+    rect: Rect,
+    fill: Option<Color>,
+    look: &ShapeLook,
+) -> (
+    Option<oxoffice_layout::Paint>,
+    Option<oxoffice_layout::Stroke>,
+) {
     let paint = match (&look.gradient, fill) {
         (Some(gradient), _) => Some(crate::shape_paint::gradient_paint(gradient, 1.0, rect)),
         (None, Some(color)) => Some(oxoffice_layout::Paint::Solid(color)),
@@ -353,13 +354,101 @@ fn rect_body(rect: Rect, fill: Option<Color>, look: &ShapeLook) -> Option<Positi
         .outline
         .as_ref()
         .map(crate::shape_paint::outline_stroke);
-    (paint.is_some() || stroke.is_some()).then(|| {
-        PositionedElement::Path(oxoffice_layout::PathElement {
-            path: oxoffice_layout::Path::rect(rect),
-            fill: paint,
-            stroke,
-        })
-    })
+    (paint, stroke)
+}
+
+/// The body of a shape of `preset` in `rect`: nothing for one whose geometry
+/// is not known.
+fn shape_body(
+    preset: &ShapePreset,
+    rect: Rect,
+    fill: Option<Color>,
+    look: &ShapeLook,
+) -> Vec<PositionedElement> {
+    use oxoffice_layout::{Path, PathCommand, PathElement};
+    match preset {
+        ShapePreset::Rect => rect_body(rect, fill, look).into_iter().collect(),
+        ShapePreset::Line => {
+            let end = Point {
+                x: rect.x + rect.width,
+                y: rect.y + rect.height,
+            };
+            let start = Point {
+                x: rect.x,
+                y: rect.y,
+            };
+            if let Some(outline) = &look.outline {
+                vec![PositionedElement::Path(PathElement {
+                    path: Path {
+                        commands: vec![PathCommand::MoveTo(start), PathCommand::LineTo(end)],
+                        fill_rule: oxoffice_layout::FillRule::NonZero,
+                    },
+                    fill: None,
+                    stroke: Some(crate::shape_paint::outline_stroke(outline)),
+                })]
+            } else {
+                fill.map(|color| PositionedElement::Line {
+                    start,
+                    end,
+                    width: 1.0,
+                    color,
+                    dash_pattern: None,
+                })
+                .into_iter()
+                .collect()
+            }
+        }
+        ShapePreset::Named(name) => {
+            let (paint, stroke) = paint_and_stroke(rect, fill, look);
+            if paint.is_none() && stroke.is_none() {
+                return Vec::new();
+            }
+            let Ok(geometry) = oxoffice_drawing::geometry::CT_PresetGeometry2D::new(name) else {
+                return Vec::new();
+            };
+            let Ok(Some(evaluated)) = geometry.evaluate((rect.width, rect.height)) else {
+                return Vec::new();
+            };
+            let at = |x: f64, y: f64| Point {
+                x: rect.x + x,
+                y: rect.y + y,
+            };
+            evaluated
+                .paths
+                .into_iter()
+                .map(|commands| {
+                    let commands = commands
+                        .into_iter()
+                        .map(|command| match command {
+                            EvaluatedPathCommand::MoveTo { x, y } => PathCommand::MoveTo(at(x, y)),
+                            EvaluatedPathCommand::LineTo { x, y } => PathCommand::LineTo(at(x, y)),
+                            EvaluatedPathCommand::CubicTo {
+                                x1,
+                                y1,
+                                x2,
+                                y2,
+                                x,
+                                y,
+                            } => PathCommand::CurveTo {
+                                c1: at(x1, y1),
+                                c2: at(x2, y2),
+                                to: at(x, y),
+                            },
+                            EvaluatedPathCommand::Close => PathCommand::Close,
+                        })
+                        .collect();
+                    PositionedElement::Path(PathElement {
+                        path: Path {
+                            commands,
+                            fill_rule: oxoffice_layout::FillRule::NonZero,
+                        },
+                        fill: paint.clone(),
+                        stroke: stroke.clone(),
+                    })
+                })
+                .collect()
+        }
+    }
 }
 
 pub(crate) fn inline_shape_elements(
@@ -374,30 +463,17 @@ pub(crate) fn inline_shape_elements(
     geometry: &PageGeometry,
     media: &HashMap<MediaId, ImageData>,
 ) -> oxoffice_layout::Result<Vec<PositionedElement>> {
-    let mut elements = Vec::new();
-    match (preset, fill) {
-        (ShapePreset::Rect, fill) => elements.extend(rect_body(
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width,
-                height,
-            },
-            fill,
-            look,
-        )),
-        (ShapePreset::Line, Some(color)) => elements.push(PositionedElement::Line {
-            start: Point { x: 0.0, y: 0.0 },
-            end: Point {
-                x: width,
-                y: height,
-            },
-            width: 1.0,
-            color,
-            dash_pattern: None,
-        }),
-        _ => {}
-    }
+    let mut elements = shape_body(
+        &preset,
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        },
+        fill,
+        look,
+    );
     let (text_rect, turn) = shape_text_frame(
         Rect {
             x: 0.0,

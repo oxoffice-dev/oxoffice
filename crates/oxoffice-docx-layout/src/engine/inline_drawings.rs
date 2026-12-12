@@ -229,13 +229,11 @@ pub(super) fn inline_shape_group(
         do_not_use_html_paragraph_auto_spacing: input.do_not_use_html_paragraph_auto_spacing,
         ..PageGeometry::default()
     };
+    let (fill, look) = crate::shape_paint::shape_look(shape, input.theme.as_ref());
     let children = paginator::inline_shape_elements(
         block::ShapePreset::from_prst(shape.preset.as_deref()),
-        shape.solid_fill.as_deref().map(Color::from_hex),
-        &block::ShapeLook {
-            gradient: shape.gradient.clone(),
-            outline: shape.outline.clone(),
-        },
+        fill,
+        &look,
         &text,
         (width, height),
         [

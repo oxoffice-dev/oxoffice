@@ -1026,7 +1026,7 @@ fn gradient_of(pending: &Pending, color: &str) -> Option<ShapeGradient> {
     {
         return Some(ShapeGradient {
             kind: kind_of(radial, attributes),
-            stops,
+            stops: shape_stops(stops),
         });
     }
     let focus = attributes.focus;
@@ -1057,8 +1057,15 @@ fn gradient_of(pending: &Pending, color: &str) -> Option<ShapeGradient> {
     };
     Some(ShapeGradient {
         kind: kind_of(radial, attributes),
-        stops,
+        stops: shape_stops(stops),
     })
+}
+
+fn shape_stops(stops: Vec<(f64, String)>) -> Vec<(f64, crate::drawing::ShapeColor)> {
+    stops
+        .into_iter()
+        .map(|(offset, hex)| (offset, hex.into()))
+        .collect()
 }
 
 fn kind_of(radial: bool, attributes: &GradientAttributes) -> ShapeGradientKind {

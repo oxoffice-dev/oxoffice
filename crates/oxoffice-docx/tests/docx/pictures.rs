@@ -3966,13 +3966,6 @@ fn a_drawingml_text_box_is_drawn_with_its_outline_gradient_and_dash() {
             Some(("linear", Some((2.0, Some(vec![6.0, 2.0]))))),
         ),
         ("no outline", floating(r#"<a:ln><a:noFill/></a:ln>"#), None),
-        (
-            "outline of a theme colour is not drawn",
-            floating(
-                r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln>"#,
-            ),
-            None,
-        ),
     ];
     for (name, body, expected) in rows {
         let doc = doc_with_picture_body(&body);
@@ -3992,6 +3985,152 @@ fn a_drawingml_text_box_is_drawn_with_its_outline_gradient_and_dash() {
                 ));
             }
         });
+        assert_eq!(found, expected, "{name}");
+    }
+}
+
+// A DrawingML text box takes theme colours and transparency in its outline,
+// gradient and fill, and its outline and fill follow its preset geometry.
+#[test]
+fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
+    use oxoffice_layout::{Paint, PathCommand, PositionedElement};
+    let wsp = |preset: &str, properties: &str| {
+        format!(
+            r#"<w:p {{ns}}><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionV><wp:extent cx="1270000" cy="635000"/><wp:wrapNone/><wp:docPr id="1" name="Text Box 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="{preset}"><a:avLst/></a:prstGeom>{properties}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Inside</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#
+        )
+    };
+    // What is drawn: the paths (curves counted), the first fill colour or
+    // gradient stop, the stroke's colour alpha, width and dash.
+    #[derive(Debug, PartialEq)]
+    struct Drawn {
+        paths: usize,
+        curves: bool,
+        fill_is_black: Option<bool>,
+        stops: usize,
+        stroke: Option<(f64, f64, bool)>,
+    }
+    let drawn = |preset: &str, properties: &str| {
+        let result = doc_with_picture_body(&wsp(preset, properties))
+            .layout()
+            .unwrap();
+        let mut found = Drawn {
+            paths: 0,
+            curves: false,
+            fill_is_black: None,
+            stops: 0,
+            stroke: None,
+        };
+        let black = |c: oxoffice_layout::Color| c.r + c.g + c.b == 0.0;
+        oxoffice_layout::walk(
+            &result.layout.pages[0].elements,
+            &mut |element, _| match element {
+                PositionedElement::FilledRect { color, .. } => {
+                    found.fill_is_black = Some(black(*color));
+                }
+                PositionedElement::Path(path) => {
+                    found.paths += 1;
+                    found.curves |= path
+                        .path
+                        .commands
+                        .iter()
+                        .any(|c| matches!(c, PathCommand::CurveTo { .. }));
+                    match &path.fill {
+                        Some(Paint::Solid(color)) => found.fill_is_black = Some(black(*color)),
+                        Some(Paint::Linear { stops, .. }) => {
+                            found.stops = stops.len();
+                            found.fill_is_black = Some(black(stops[0].color));
+                        }
+                        _ => {}
+                    }
+                    if let Some(stroke) = &path.stroke
+                        && let Paint::Solid(color) = &stroke.paint
+                    {
+                        assert!(!black(*color), "the theme colour is resolved");
+                        found.stroke = Some((
+                            (color.a * 100.0).round() / 100.0,
+                            stroke.width,
+                            stroke.dash.is_some(),
+                        ));
+                    }
+                }
+                _ => {}
+            },
+        );
+        found
+    };
+    let rows = [
+        (
+            "an outline of a theme colour and its alpha",
+            drawn(
+                "rect",
+                r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="accent1"><a:alpha val="50000"/></a:schemeClr></a:solidFill></a:ln>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: false,
+                fill_is_black: None,
+                stops: 0,
+                stroke: Some((0.5, 2.0, false)),
+            },
+        ),
+        (
+            "a gradient with a theme stop",
+            drawn(
+                "rect",
+                r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: false,
+                fill_is_black: Some(false),
+                stops: 2,
+                stroke: None,
+            },
+        ),
+        (
+            "a fill of a theme colour",
+            drawn(
+                "rect",
+                r#"<a:solidFill><a:schemeClr val="accent3"/></a:solidFill>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: Some(false),
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "an ellipse follows its geometry",
+            drawn(
+                "ellipse",
+                r#"<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: true,
+                fill_is_black: Some(false),
+                stops: 0,
+                stroke: Some((1.0, 2.0, false)),
+            },
+        ),
+        (
+            "a dashed line",
+            drawn(
+                "line",
+                r#"<a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="dash"/></a:ln>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: false,
+                fill_is_black: None,
+                stops: 0,
+                stroke: Some((1.0, 2.0, true)),
+            },
+        ),
+    ];
+    for (name, found, expected) in rows {
         assert_eq!(found, expected, "{name}");
     }
 }

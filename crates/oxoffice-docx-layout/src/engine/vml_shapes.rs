@@ -201,7 +201,11 @@ fn freeform_path(commands: &[VmlPathCommand], x: f64, y: f64) -> Path {
 /// The paint of a fill in `rect`: its flat colour, or its gradient.
 fn fill_paint(fill: &VmlFill, rect: Rect) -> Paint {
     match &fill.gradient {
-        Some(gradient) => crate::shape_paint::gradient_paint(gradient, fill.opacity, rect),
+        Some(gradient) => crate::shape_paint::gradient_paint(
+            &crate::shape_paint::look_gradient(gradient, None),
+            fill.opacity,
+            rect,
+        ),
         None => Paint::Solid(Color {
             a: fill.opacity,
             ..Color::from_hex(&fill.color)

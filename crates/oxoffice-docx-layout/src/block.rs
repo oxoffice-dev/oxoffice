@@ -97,19 +97,35 @@ pub enum AnchoredContent {
 /// A shape's gradient fill and outline, which its colour fill leaves out.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ShapeLook {
-    pub gradient: Option<oxoffice_docx_oxml::drawing::ShapeGradient>,
-    pub outline: Option<oxoffice_docx_oxml::drawing::ShapeOutline>,
+    pub gradient: Option<LookGradient>,
+    pub outline: Option<LookOutline>,
+}
+
+/// A gradient with its colours resolved (theme and transparency included).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LookGradient {
+    pub kind: oxoffice_docx_oxml::drawing::ShapeGradientKind,
+    pub stops: Vec<oxoffice_layout::GradientStop>,
+}
+
+/// An outline with its colour resolved, its width and dash in points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LookOutline {
+    pub color: Color,
+    pub width: f64,
+    pub dash: Vec<f64>,
 }
 
 /// The preset geometries we can draw.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShapePreset {
     /// A rectangle, drawn as a filled box.
     Rect,
     /// A straight line, drawn along the top edge of the extent.
     Line,
-    /// Anything else. The body is not drawn, but text still is.
-    Unsupported,
+    /// A preset drawn from its geometry (`ellipse`, `roundRect`...); one the
+    /// geometry does not know draws no body, but its text still is.
+    Named(String),
 }
 
 impl ShapePreset {
@@ -118,7 +134,8 @@ impl ShapePreset {
         match prst {
             Some("rect") => ShapePreset::Rect,
             Some("line") | Some("straightConnector1") => ShapePreset::Line,
-            _ => ShapePreset::Unsupported,
+            Some(name) => ShapePreset::Named(name.to_owned()),
+            None => ShapePreset::Named(String::new()),
         }
     }
 }
