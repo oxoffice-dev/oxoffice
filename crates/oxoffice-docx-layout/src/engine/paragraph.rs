@@ -108,6 +108,10 @@ struct ParagraphItems {
     equation_cursor: usize,
     /// The line break after the last display equation.
     display_break: Option<usize>,
+    /// The spaces the line ends with so far, valid while `space_run_end` is
+    /// the number of items pushed.
+    space_run: usize,
+    space_run_end: usize,
 }
 
 /// The stored results of the projected runs, by run.

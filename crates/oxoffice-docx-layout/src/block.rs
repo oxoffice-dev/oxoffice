@@ -541,22 +541,38 @@ fn rebased<T: Pathed>(mut items: Vec<T>, shift: &Shift<'_>) -> oxoffice_layout::
     Ok(items)
 }
 
-/// Splicing the sorted path list of a forest.
+/// Where a splice lands in a sorted path list, and what it needs; made
+/// before anything is changed, so that the splice itself cannot fail.
+struct SplicePlan<T> {
+    low: usize,
+    high: usize,
+    end: usize,
+    removed: Vec<T>,
+}
+
+/// Splicing the sorted path list of a forest, in two steps: `plan_splice`
+/// refuses what cannot be done and reserves what is needed, leaving the list
+/// as it was; `splice_paths` then cannot fail.
 trait SplicePaths<T: Pathed> {
+    fn plan_splice(
+        &mut self,
+        shift: &Shift<'_>,
+        added: &[T],
+    ) -> oxoffice_layout::Result<SplicePlan<T>>;
+
     /// Replace the records under `shift.parent` whose slot is in the range by
     /// `added` (already addressed from the whole forest), move the later
     /// slots of that parent, and return the removed records, addressed from
     /// the removed forest.
-    fn splice_paths(&mut self, shift: &Shift<'_>, added: Vec<T>)
-    -> oxoffice_layout::Result<Vec<T>>;
+    fn splice_paths(&mut self, shift: &Shift<'_>, added: Vec<T>, plan: SplicePlan<T>) -> Vec<T>;
 }
 
 impl<T: Pathed> SplicePaths<T> for Vec<T> {
-    fn splice_paths(
+    fn plan_splice(
         &mut self,
         shift: &Shift<'_>,
-        added: Vec<T>,
-    ) -> oxoffice_layout::Result<Vec<T>> {
+        added: &[T],
+    ) -> oxoffice_layout::Result<SplicePlan<T>> {
         let parent = shift.parent;
         let depth = parent.len();
         // The records strictly under `parent` are contiguous, and ordered by
@@ -571,12 +587,69 @@ impl<T: Pathed> SplicePaths<T> for Vec<T> {
         let high = low
             + self[low..end]
                 .partition_point(|item| slot(item).is_some_and(|s| s < shift.range.end));
-        let added_len = added.len();
-        self.try_reserve(added_len).map_err(|_| paint_error())?;
+        let removed_len = shift.range.end - shift.range.start;
+        // The slot a record after the range takes; the last record is the
+        // one with the largest slot.
+        let moved = |slot: usize| {
+            slot.checked_sub(removed_len)
+                .and_then(|slot| slot.checked_add(shift.replacement_len))
+        };
+        if high < end
+            && self[end - 1]
+                .path()
+                .get(depth)
+                .copied()
+                .and_then(moved)
+                .is_none()
+        {
+            return Err(paint_error());
+        }
+        // What was sorted stays so; refuse a replacement whose own records
+        // are not.
+        let before = low.checked_sub(1).map(|index| self[index].path());
+        let after = self.get(high).map(|item| {
+            item.path().iter().enumerate().map(|(at, &value)| {
+                if at == depth && high < end {
+                    moved(value).unwrap_or(value)
+                } else {
+                    value
+                }
+            })
+        });
+        let sorted = added.windows(2).all(|pair| pair[0].path() < pair[1].path())
+            && match (before, added.first()) {
+                (Some(before), Some(first)) => before < first.path(),
+                _ => true,
+            }
+            && match (added.last(), after) {
+                (Some(last), Some(after)) => last.path().iter().copied().cmp(after).is_lt(),
+                _ => true,
+            };
+        if !sorted {
+            return Err(paint_error());
+        }
+        self.try_reserve(added.len()).map_err(|_| paint_error())?;
         let mut removed = Vec::new();
         removed
             .try_reserve_exact(high - low)
             .map_err(|_| paint_error())?;
+        Ok(SplicePlan {
+            low,
+            high,
+            end,
+            removed,
+        })
+    }
+
+    fn splice_paths(&mut self, shift: &Shift<'_>, added: Vec<T>, plan: SplicePlan<T>) -> Vec<T> {
+        let depth = shift.parent.len();
+        let SplicePlan {
+            low,
+            high,
+            end,
+            mut removed,
+        } = plan;
+        let added_len = added.len();
         for mut item in self.splice(low..high, added) {
             let path = item.path_mut();
             path.drain(..depth);
@@ -587,22 +660,10 @@ impl<T: Pathed> SplicePaths<T> for Vec<T> {
         if removed_len != shift.replacement_len {
             for item in &mut self[low + added_len..end - (high - low) + added_len] {
                 let path = item.path_mut();
-                path[depth] = (path[depth] - removed_len)
-                    .checked_add(shift.replacement_len)
-                    .ok_or_else(paint_error)?;
+                path[depth] = path[depth] - removed_len + shift.replacement_len;
             }
         }
-        // What was sorted stays so; refuse a replacement whose own records
-        // are not.
-        let from = low.saturating_sub(1);
-        let to = (low + added_len + 1).min(self.len());
-        if self[from..to]
-            .windows(2)
-            .any(|pair| pair[0].path() >= pair[1].path())
-        {
-            return Err(paint_error());
-        }
-        Ok(removed)
+        removed
     }
 }
 
@@ -1053,11 +1114,20 @@ impl PaintedElements {
         destination
             .try_reserve(final_len.saturating_sub(destination.len()))
             .map_err(|_| paint_error())?;
-        let removed = self.policies.entries.splice_paths(&shift, new_entries)?;
-        let removed_annotations = self
+        // Both lists are checked before either is changed.
+        let entries_plan = self.policies.entries.plan_splice(&shift, &new_entries)?;
+        let annotations_plan = self
             .policies
             .annotations
-            .splice_paths(&shift, new_annotations)?;
+            .plan_splice(&shift, &new_annotations)?;
+        let removed = self
+            .policies
+            .entries
+            .splice_paths(&shift, new_entries, entries_plan);
+        let removed_annotations =
+            self.policies
+                .annotations
+                .splice_paths(&shift, new_annotations, annotations_plan);
         removed_elements.extend(destination.splice(range, replacement.elements.drain(..)));
         Ok(Self {
             elements: removed_elements,
@@ -2263,4 +2333,211 @@ pub fn build_paragraph_block(
     };
     block.add_border_padding();
     block
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxoffice_layout::{Color, FieldKind, FontId, GlyphRun, Point};
+
+    /// A text; a field when `field`.
+    fn text(label: &str, field: bool) -> PositionedElement {
+        PositionedElement::Text(GlyphRun {
+            origin: Point { x: 0.0, y: 0.0 },
+            font_id: FontId(0),
+            font_size: 10.0,
+            glyph_ids: Vec::new(),
+            advances: Vec::new(),
+            text: label.to_owned(),
+            source: None,
+            color: Color::BLACK,
+            bold: false,
+            italic: false,
+            field_kind: field.then_some(FieldKind::Page),
+            field_source: None,
+            note: None,
+            note_reference_source: None,
+            tab_aligned: None,
+        })
+    }
+
+    fn marked(children: Vec<PositionedElement>) -> PositionedElement {
+        PositionedElement::MarkedContent {
+            structure: None,
+            children,
+        }
+    }
+
+    /// Fields are written `f<label>`, other texts `p<label>`, a group `[..]`.
+    fn forest(spec: &str) -> Vec<PositionedElement> {
+        fn parse(words: &mut std::str::SplitWhitespace<'_>) -> Vec<PositionedElement> {
+            let mut out = Vec::new();
+            while let Some(word) = words.next() {
+                match word {
+                    "[" => out.push(marked(parse(words))),
+                    "]" => break,
+                    _ => out.push(text(&word[1..], word.starts_with('f'))),
+                }
+            }
+            out
+        }
+        parse(&mut spec.split_whitespace())
+    }
+
+    fn painted(spec: &str) -> PaintedElements {
+        fn collect(
+            elements: &[PositionedElement],
+            path: &mut Vec<usize>,
+            out: &mut Vec<PaintEntry>,
+        ) {
+            for (index, element) in elements.iter().enumerate() {
+                path.push(index);
+                if paint_field(element) {
+                    out.push(PaintEntry {
+                        path: path.clone(),
+                        policy: None,
+                        occurrence: None,
+                    });
+                }
+                if let Some(children) = paint_children(element) {
+                    collect(children, path, out);
+                }
+                path.pop();
+            }
+        }
+        let elements = forest(spec);
+        let mut entries = Vec::new();
+        collect(&elements, &mut Vec::new(), &mut entries);
+        PaintedElements::from_parts(
+            elements,
+            PaintPolicies {
+                entries,
+                annotations: Vec::new(),
+            },
+        )
+        .unwrap()
+    }
+
+    /// The forest written as `forest` reads it.
+    fn spec(elements: &[PositionedElement]) -> String {
+        elements
+            .iter()
+            .map(|element| match element {
+                PositionedElement::Text(run) => {
+                    format!(
+                        "{}{}",
+                        if run.field_kind.is_some() { 'f' } else { 'p' },
+                        run.text
+                    )
+                }
+                other => {
+                    format!("[ {} ]", spec(paint_children(other).unwrap())).replace("[  ]", "[ ]")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn a_splice_moves_the_records_of_the_later_children_and_keeps_the_forest_whole() {
+        let base = "f0 p1 [ f2 p3 f4 ] f5 [ f6 ] f7";
+        let cases = [
+            // (parent, range, replacement, forest, removed)
+            (
+                vec![],
+                0..1,
+                "fa fb",
+                "fa fb p1 [ f2 p3 f4 ] f5 [ f6 ] f7",
+                "f0",
+            ),
+            (vec![], 0..0, "pa", "pa f0 p1 [ f2 p3 f4 ] f5 [ f6 ] f7", ""),
+            (
+                vec![],
+                6..6,
+                "fa pb",
+                "f0 p1 [ f2 p3 f4 ] f5 [ f6 ] f7 fa pb",
+                "",
+            ),
+            (vec![], 5..6, "", "f0 p1 [ f2 p3 f4 ] f5 [ f6 ]", "f7"),
+            (vec![], 0..2, "", "[ f2 p3 f4 ] f5 [ f6 ] f7", "f0 p1"),
+            (
+                vec![],
+                2..3,
+                "fa fb fc",
+                "f0 p1 fa fb fc f5 [ f6 ] f7",
+                "[ f2 p3 f4 ]",
+            ),
+            // Inside a group.
+            (
+                vec![2],
+                1..2,
+                "fa fb fc",
+                "f0 p1 [ f2 fa fb fc f4 ] f5 [ f6 ] f7",
+                "p3",
+            ),
+            (vec![2], 0..3, "", "f0 p1 [ ] f5 [ f6 ] f7", "f2 p3 f4"),
+            (
+                vec![2],
+                3..3,
+                "fa",
+                "f0 p1 [ f2 p3 f4 fa ] f5 [ f6 ] f7",
+                "",
+            ),
+            // Several in one parent, and a group after the one that changes.
+            (
+                vec![2],
+                0..1,
+                "fa fb",
+                "f0 p1 [ fa fb p3 f4 ] f5 [ f6 ] f7",
+                "f2",
+            ),
+            (
+                vec![4],
+                0..1,
+                "fa fb",
+                "f0 p1 [ f2 p3 f4 ] f5 [ fa fb ] f7",
+                "f6",
+            ),
+        ];
+        for (parent, range, replacement, expected, removed) in cases {
+            let mut forest = painted(base);
+            let mut with = painted(replacement);
+            let label = format!("{parent:?} {range:?} {replacement:?}");
+            let out = forest.splice_at(&parent, range, &mut with).unwrap();
+            assert_eq!(spec(&forest.elements), expected, "{label}");
+            assert_eq!(spec(&out.elements), removed, "{label}");
+            assert!(
+                forest.policies.validate(&forest.elements).is_ok(),
+                "{label}"
+            );
+            assert!(out.policies.validate(&out.elements).is_ok(), "{label}");
+            assert_eq!(
+                forest.policies.field_count(),
+                expected.matches('f').count(),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_splice_that_cannot_be_made_leaves_the_forest_as_it_was() {
+        let base = "f0 p1 [ f2 p3 ] f4";
+        for (parent, start, end) in [
+            (vec![], 3, 9),
+            (vec![2], 3, 2),
+            (vec![1], 0, 0),
+            (vec![7], 0, 0),
+        ] {
+            let range = start..end;
+            let mut forest = painted(base);
+            let mut with = painted("fa");
+            assert!(forest.splice_at(&parent, range.clone(), &mut with).is_err());
+            assert_eq!(
+                spec(&forest.elements),
+                "f0 p1 [ f2 p3 ] f4",
+                "{parent:?} {range:?}"
+            );
+            assert!(forest.policies.validate(&forest.elements).is_ok());
+        }
+    }
 }
