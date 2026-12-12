@@ -1791,11 +1791,23 @@ fn a_standing_field_whose_code_was_deleted_is_no_story_item() {
 }
 
 #[test]
+fn a_page_field_deleted_in_word_shows_the_page_it_stands_on_in_the_tracked_view() {
+    // Not the result Word stored (3): a page number is where the field is.
+    let doc = doc_with_body(&format!(
+        r#"<w:p><w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r>{WORD_DELETED_PAGE}</w:p>"#
+    ));
+    assert_eq!(drawn_text_in(&doc, RevisionView::Tracked), "one2");
+    assert_eq!(drawn_text_in(&doc, RevisionView::Accepted), "one");
+}
+
+#[test]
 fn a_heading_holding_a_field_deleted_in_word_keeps_its_result_in_tracked_navigation_text() {
     // STYLEREF reads the heading's navigation text, the deleted result
     // included in the tracked view, as the page draws it.
-    let deleted =
-        WORD_DELETED_PAGE.replace("<w:delText>3</w:delText>", "<w:delText>Q3</w:delText>");
+    // A field whose result is the text it stored, not a page number.
+    let deleted = WORD_DELETED_PAGE
+        .replace(" PAGE ", " TITLE ")
+        .replace("<w:delText>3</w:delText>", "<w:delText>Q3</w:delText>");
     let doc = doc_with_body(&format!(
         r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t xml:space="preserve">Results </w:t></w:r>{deleted}</w:p><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> STYLEREF "Heading 1" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
     ));

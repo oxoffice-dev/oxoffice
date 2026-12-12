@@ -263,6 +263,7 @@ fn several_pictures(pictures: Vec<Shape>) -> Option<CT_Drawing> {
                             turns: Vec::new(),
                             fill: None,
                             stroke: None,
+                            text: None,
                         }],
                         left_out: Some(note),
                     }));
@@ -331,6 +332,7 @@ fn several_pictures(pictures: Vec<Shape>) -> Option<CT_Drawing> {
                 turns: Vec::new(),
                 fill: None,
                 stroke: None,
+                text: None,
             })
         })
         .collect();

@@ -276,7 +276,17 @@ pub(super) fn collect_anchored_drawings(
             content_paint = WordAnchorPaint::Group {
                 policies: Default::default(),
             };
-            block::AnchoredContent::Group(super::vml_shapes::vml_group(vml, media, diagnostics))
+            block::AnchoredContent::Group(super::vml_shapes::vml_group(
+                vml,
+                media,
+                diagnostics,
+                super::vml_shapes::TextContext {
+                    styles,
+                    input,
+                    fm,
+                    num_state,
+                },
+            )?)
         } else if let Some(relationship_id) = anchor.chart_rel_id.as_deref() {
             content_paint = WordAnchorPaint::Group {
                 policies: Default::default(),
@@ -440,6 +450,10 @@ pub(super) fn collect_anchored_drawings(
                     block::AnchoredContent::Shape {
                         preset: block::ShapePreset::from_prst(shape.preset.as_deref()),
                         fill: shape.solid_fill.as_deref().map(Color::from_hex),
+                        look: block::ShapeLook {
+                            gradient: shape.gradient.clone(),
+                            outline: shape.outline.clone(),
+                        },
                         text,
                         // Text turned by a right angle is measured against the
                         // box in its own frame. The other vertical forms are

@@ -1,11 +1,11 @@
 {
   "file": "libreoffice/newsletter.docx",
-  "reason": "continuous section breaks that change the columns keep the page and balance the columns",
+  "reason": "wps text boxes draw outline, gradient and dash; vml freeforms, gradients, dashes and text boxes; lines below a closed-channel float; deleted page fields in the tracked view",
   "resources": "739be089b6344ea3b5f189787ec160836668c2ba89c70de969ddb005a47b80e6",
   "outline_and_tags": "37ab813a6c61ee669844b93315326477d5a9cf0ecd6b427d4bc8b8eb3ecf33d0",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "5fb1ec11b67d1c9b373c36eaddd948ca2ee38ddb2a71c269113637771ffef149", "content": "d4b4f078dd05cf3039c2b13bc9f952e22ae93ef123aba540b24488ce6419e690", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
-    {"page": 2, "pixels": "d6a83d2c995c1000d5482666491e46352c9d294f30079eea3fb2f8f97fe51bc9", "content": "b0936a4447912a84207cb2e94535c714adf0c6b61cd2dd4bdea7fa9d2cb2781d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"}
+    {"page": 1, "pixels": "e96e8d6bd92db074941abb05a3f4b9332cb77c953475dac8b1a025e513544c2d", "content": "01bd59e3aa7c4fe76922185ad347402217cf4277bf3cbe36d7180e99de1b7627", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
+    {"page": 2, "pixels": "d14fd7588fe08d519c1564ee2d8cbd98325d9a9547f7c08d643a7f7095aca21e", "content": "45539ab71d09f3eef0eb80c2d3018c4b89a6bc37d38a3dd8dd9c99c27018e23d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"}
   ]
 }

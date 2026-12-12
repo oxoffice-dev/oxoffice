@@ -1,6 +1,7 @@
 //! Anchored drawings: their painted elements, the text of their shapes and their anchor frames.
 
 use super::*;
+use crate::block::ShapeLook;
 
 #[derive(Clone, Copy)]
 pub(super) enum AnchorPaintOwner<'a> {
@@ -62,6 +63,7 @@ pub(super) fn anchored_elements(
             AnchoredContent::Shape {
                 preset,
                 fill,
+                look,
                 text,
                 fixed_height,
                 insets,
@@ -71,11 +73,10 @@ pub(super) fn anchored_elements(
             | AnchorPaintOwner::Word(WordAnchorPaint::Shape { .. })),
         ) => {
             match (preset, fill) {
-                (ShapePreset::Rect, Some(color)) => {
-                    produced.push_non_field(PositionedElement::FilledRect {
-                        rect,
-                        color: *color,
-                    })?
+                (ShapePreset::Rect, fill) => {
+                    if let Some(body) = rect_body(rect, *fill, look) {
+                        produced.push_non_field(body)?
+                    }
                 }
                 (ShapePreset::Line, Some(color)) => {
                     produced.push_non_field(PositionedElement::Line {
@@ -337,9 +338,34 @@ fn render_shape_text(
 /// with its top left corner at the origin: its fill, and its text inside
 /// `insets` as a floating shape draws them.
 #[allow(clippy::too_many_arguments)]
+/// What a rectangle shape paints: a plain fill is a filled rectangle; a
+/// gradient or an outline makes it a path.
+fn rect_body(rect: Rect, fill: Option<Color>, look: &ShapeLook) -> Option<PositionedElement> {
+    if look.gradient.is_none() && look.outline.is_none() {
+        return fill.map(|color| PositionedElement::FilledRect { rect, color });
+    }
+    let paint = match (&look.gradient, fill) {
+        (Some(gradient), _) => Some(crate::shape_paint::gradient_paint(gradient, 1.0, rect)),
+        (None, Some(color)) => Some(oxoffice_layout::Paint::Solid(color)),
+        (None, None) => None,
+    };
+    let stroke = look
+        .outline
+        .as_ref()
+        .map(crate::shape_paint::outline_stroke);
+    (paint.is_some() || stroke.is_some()).then(|| {
+        PositionedElement::Path(oxoffice_layout::PathElement {
+            path: oxoffice_layout::Path::rect(rect),
+            fill: paint,
+            stroke,
+        })
+    })
+}
+
 pub(crate) fn inline_shape_elements(
     preset: ShapePreset,
     fill: Option<Color>,
+    look: &ShapeLook,
     text: &[ParagraphBlock],
     (width, height): (f64, f64),
     insets: [f64; 4],
@@ -350,15 +376,16 @@ pub(crate) fn inline_shape_elements(
 ) -> oxoffice_layout::Result<Vec<PositionedElement>> {
     let mut elements = Vec::new();
     match (preset, fill) {
-        (ShapePreset::Rect, Some(color)) => elements.push(PositionedElement::FilledRect {
-            rect: Rect {
+        (ShapePreset::Rect, fill) => elements.extend(rect_body(
+            Rect {
                 x: 0.0,
                 y: 0.0,
                 width,
                 height,
             },
-            color,
-        }),
+            fill,
+            look,
+        )),
         (ShapePreset::Line, Some(color)) => elements.push(PositionedElement::Line {
             start: Point { x: 0.0, y: 0.0 },
             end: Point {

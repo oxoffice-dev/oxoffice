@@ -3,8 +3,16 @@
 //! one group at the size and place of the outermost shape.
 
 use super::*;
-use oxoffice_docx_oxml::vml_shapes::{VmlGeometry, VmlItem, VmlShapes};
-use oxoffice_layout::{Paint, Path, PathElement, Point, Stroke};
+use oxoffice_docx_oxml::vml_shapes::{VmlFill, VmlGeometry, VmlItem, VmlPathCommand, VmlShapes};
+use oxoffice_layout::{FillRule, Paint, Path, PathCommand, PathElement, Point, Stroke};
+
+/// What laying out the text of a shape needs.
+pub(super) struct TextContext<'a> {
+    pub styles: &'a CT_Styles,
+    pub input: &'a LayoutInput,
+    pub fm: &'a mut FontManager,
+    pub num_state: &'a mut NumberingState,
+}
 
 /// The group that draws `vml`, in the drawing's own coordinates: its origin
 /// is the drawing's top-left corner.
@@ -12,29 +20,31 @@ pub(super) fn vml_group(
     vml: &VmlShapes,
     media: &MediaRegistry,
     diagnostics: &mut Vec<Diagnostic>,
-) -> GroupElement {
+    mut text: TextContext<'_>,
+) -> Result<GroupElement> {
     if let Some((subject, reason)) = &vml.left_out {
         diagnostics.push(Diagnostic::left_out(subject, reason));
     }
-    let children = vml
-        .items
-        .iter()
-        .filter_map(|item| item_element(item, media, diagnostics))
-        .collect();
-    GroupElement {
+    let mut children = Vec::new();
+    for item in &vml.items {
+        children.extend(item_elements(item, media, diagnostics, &mut text)?);
+    }
+    Ok(GroupElement {
         transform: Transform::IDENTITY,
         clip: None,
         opacity: 1.0,
         effects: Vec::new(),
         children,
-    }
+    })
 }
 
-fn item_element(
+/// The elements of one shape: what it draws, and its text.
+fn item_elements(
     item: &VmlItem,
     media: &MediaRegistry,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Option<PositionedElement> {
+    text: &mut TextContext<'_>,
+) -> Result<Vec<PositionedElement>> {
     let [x, y, width, height] = item.rect;
     let rect = Rect {
         x,
@@ -46,40 +56,44 @@ fn item_element(
         a: opacity,
         ..Color::from_hex(hex)
     };
-    let stroke = item
-        .stroke
-        .as_ref()
-        .map(|stroke| Stroke::new(Paint::Solid(color(&stroke.color, 1.0)), stroke.weight));
-    let fill = item
-        .fill
-        .as_ref()
-        .map(|fill| Paint::Solid(color(&fill.color, fill.opacity)));
+    let stroke = item.stroke.as_ref().map(|stroke| {
+        let mut paint = Stroke::new(Paint::Solid(color(&stroke.color, 1.0)), stroke.weight);
+        paint.dash = crate::shape_paint::dash_lengths(&stroke.dash, stroke.weight);
+        paint
+    });
+    let fill = item.fill.as_ref().map(|fill| fill_paint(fill, rect));
     let path = |path| {
-        PositionedElement::Path(PathElement {
-            path,
-            fill: fill.clone(),
-            stroke: stroke.clone(),
+        (fill.is_some() || stroke.is_some()).then(|| {
+            PositionedElement::Path(PathElement {
+                path,
+                fill: fill.clone(),
+                stroke: stroke.clone(),
+            })
         })
     };
-    let element = match &item.geometry {
-        VmlGeometry::Rect => path(Path::rect(rect)),
+    let mut elements: Vec<PositionedElement> = Vec::new();
+    match &item.geometry {
+        VmlGeometry::Rect => elements.extend(path(Path::rect(rect))),
         VmlGeometry::RoundRect { corner } => {
-            path(Path::round_rect(rect, corner * width.min(height)))
+            elements.extend(path(Path::round_rect(rect, corner * width.min(height))))
         }
-        VmlGeometry::Oval => path(Path::ellipse(rect)),
+        VmlGeometry::Oval => elements.extend(path(Path::ellipse(rect))),
+        VmlGeometry::Freeform { commands } => elements.extend(path(freeform_path(commands, x, y))),
         VmlGeometry::Line => {
-            let stroke = item.stroke.as_ref()?;
-            // From the top-left to the bottom-right corner; a flip says the
-            // other diagonal.
-            PositionedElement::Line {
-                start: Point { x, y },
-                end: Point {
-                    x: x + width,
-                    y: y + height,
-                },
-                width: stroke.weight,
-                color: color(&stroke.color, 1.0),
-                dash_pattern: None,
+            if let Some(stroke) = item.stroke.as_ref() {
+                // From the top-left to the bottom-right corner; a flip says
+                // the other diagonal.
+                elements.push(PositionedElement::Line {
+                    start: Point { x, y },
+                    end: Point {
+                        x: x + width,
+                        y: y + height,
+                    },
+                    width: stroke.weight,
+                    color: color(&stroke.color, 1.0),
+                    dash_pattern: crate::shape_paint::dash_lengths(&stroke.dash, stroke.weight)
+                        .and_then(|dash| Some((*dash.first()?, *dash.get(1)?))),
+                });
             }
         }
         VmlGeometry::Picture {
@@ -92,7 +106,7 @@ fn item_element(
             let cropped = crop.and_then(|crop| {
                 super::cropped_picture::cropped_picture(&crop, width, height, media_id, media)
             });
-            if let Some(mut group) = cropped {
+            elements.push(if let Some(mut group) = cropped {
                 // The group draws in its own box, whose top-left corner is
                 // the picture's.
                 group.transform = Transform {
@@ -109,9 +123,30 @@ fn item_element(
                         .map_or_else(String::new, |image| image.content_type.clone()),
                     media_id,
                 }
-            }
+            });
         }
-    };
+    }
+    if let Some(shape) = &item.text {
+        // The text is laid out as a text box in line is, in the shape's own
+        // box, and moved to where the shape is.
+        let mut group = super::inline_drawings::inline_shape_group(
+            shape,
+            (width, height),
+            text.styles,
+            text.input,
+            media,
+            text.fm,
+            text.num_state,
+            diagnostics,
+            None,
+        )?;
+        group.transform = Transform {
+            e: x,
+            f: y,
+            ..Transform::IDENTITY
+        };
+        elements.push(PositionedElement::Group(group));
+    }
     let own = turn_transform(
         (x + width / 2.0, y + height / 2.0),
         item.degrees,
@@ -126,17 +161,52 @@ fn item_element(
             turn.flip_vertical,
         ))
     });
-    Some(if transform.is_identity() {
-        element
+    Ok(if transform.is_identity() || elements.is_empty() {
+        elements
     } else {
-        PositionedElement::Group(GroupElement {
+        vec![PositionedElement::Group(GroupElement {
             transform,
             clip: None,
             opacity: 1.0,
             effects: Vec::new(),
-            children: vec![element],
-        })
+            children: elements,
+        })]
     })
+}
+
+/// The path of a freeform whose box has its top-left corner at (`x`, `y`).
+fn freeform_path(commands: &[VmlPathCommand], x: f64, y: f64) -> Path {
+    let point = |(px, py): (f64, f64)| Point {
+        x: x + px,
+        y: y + py,
+    };
+    Path {
+        commands: commands
+            .iter()
+            .map(|command| match *command {
+                VmlPathCommand::MoveTo(to) => PathCommand::MoveTo(point(to)),
+                VmlPathCommand::LineTo(to) => PathCommand::LineTo(point(to)),
+                VmlPathCommand::CurveTo { c1, c2, to } => PathCommand::CurveTo {
+                    c1: point(c1),
+                    c2: point(c2),
+                    to: point(to),
+                },
+                VmlPathCommand::Close => PathCommand::Close,
+            })
+            .collect(),
+        fill_rule: FillRule::EvenOdd,
+    }
+}
+
+/// The paint of a fill in `rect`: its flat colour, or its gradient.
+fn fill_paint(fill: &VmlFill, rect: Rect) -> Paint {
+    match &fill.gradient {
+        Some(gradient) => crate::shape_paint::gradient_paint(gradient, fill.opacity, rect),
+        None => Paint::Solid(Color {
+            a: fill.opacity,
+            ..Color::from_hex(&fill.color)
+        }),
+    }
 }
 
 /// A flip, then a clockwise turn, about `centre`.
