@@ -158,11 +158,8 @@ impl WordOwnerIndexes {
         };
         let fail =
             |_| pyo3::exceptions::PyMemoryError::new_err("Word owner index allocation failed");
-        // Room for an eighth more, as the owners have (`replace_owners`): a
-        // map the size of its owners would make the next owner born copy it.
-        let room = owners + owners / 8 + 64;
-        indexes.by_generation.try_reserve(room).map_err(fail)?;
-        indexes.by_route.try_reserve(room).map_err(fail)?;
+        indexes.by_generation.try_reserve(owners).map_err(fail)?;
+        indexes.by_route.try_reserve(owners).map_err(fail)?;
         Ok(indexes)
     }
 
