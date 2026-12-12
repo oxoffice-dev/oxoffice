@@ -262,7 +262,7 @@ mod package_checks;
 mod story_fields;
 mod story_scan;
 #[doc(hidden)]
-pub use story_scan::typed_field_parse_count;
+pub use story_scan::{story_owner_scan_count, typed_field_parse_count};
 mod story_scopes;
 mod story_source_edits;
 mod story_text;

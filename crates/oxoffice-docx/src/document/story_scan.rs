@@ -451,6 +451,7 @@ pub(crate) fn scan_story_owners_with_special(
     root_kind: StoryKind,
     include_special: bool,
 ) -> Result<Vec<StoryOwnerSpan>> {
+    STORY_OWNER_SCANS.with(|count| count.set(count.get() + 1));
     let empty_word_prefixes = Arc::new(Vec::new());
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
@@ -1187,6 +1188,15 @@ type AdmittedFieldSources = std::collections::HashSet<(usize, u64)>;
 
 thread_local! {
     static TYPED_FIELD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static STORY_OWNER_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread scanned a part for its story owners, for the
+/// test that pins the cost of a read to the parts of the document, not to its
+/// stories.
+#[doc(hidden)]
+pub fn story_owner_scan_count() -> usize {
+    STORY_OWNER_SCANS.with(std::cell::Cell::get)
 }
 
 /// How many times this thread parsed a paragraph on its own to admit one of
