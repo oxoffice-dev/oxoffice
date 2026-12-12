@@ -492,14 +492,17 @@ pub struct CT_Shape {
     pub preset: Option<String>,
     /// Solid fill colour as RRGGBB, from the shape's own fill rather than its
     /// outline. `None` covers both `a:noFill` and a fill we cannot resolve,
-    /// such as a theme colour.
+    /// such as a theme colour (then `themed_fill`).
     pub solid_fill: Option<String>,
     /// A gradient fill (`a:gradFill`) of the shape's own, never of its
-    /// outline. Only colours written as `a:srgbClr` are read.
+    /// outline.
     pub gradient: Option<ShapeGradient>,
+    /// A solid fill written as a theme, system or preset colour, or with
+    /// transforms (`a:alpha`...), which `solid_fill` leaves out or reads
+    /// bare; it wins over `solid_fill`.
+    pub themed_fill: Option<oxoffice_drawing::color::ColorChoice>,
     /// The outline (`a:ln`) when it is drawn: a solid colour, its width and
-    /// dash. `None` for `a:noFill`, for none written, and for a colour this
-    /// does not resolve, such as a theme colour.
+    /// dash. `None` for `a:noFill` and for none written.
     pub outline: Option<ShapeOutline>,
     /// Paragraphs of the shape's text box, from `wps:txbx/w:txbxContent`.
     pub text: Vec<crate::text::CT_P>,
@@ -528,8 +531,22 @@ pub struct CT_Shape {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapeGradient {
     pub kind: ShapeGradientKind,
-    /// Offset in `0..=1` and `RRGGBB`, in order.
-    pub stops: Vec<(f64, String)>,
+    /// Offset in `0..=1` and colour, in order.
+    pub stops: Vec<(f64, ShapeColor)>,
+}
+
+/// A colour of a shape: `RRGGBB`, or a theme, system or preset colour with
+/// its transforms (`lumMod`, `tint`, `alpha`...), which needs the theme.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShapeColor {
+    Rgb(String),
+    Themed(oxoffice_drawing::color::ColorChoice),
+}
+
+impl From<String> for ShapeColor {
+    fn from(hex: String) -> Self {
+        Self::Rgb(hex)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -545,8 +562,7 @@ pub enum ShapeGradientKind {
 /// A shape's outline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapeOutline {
-    /// `RRGGBB`.
-    pub color: String,
+    pub color: ShapeColor,
     pub width: Emu,
     /// Painted and unpainted lengths in turn, in widths of the line; empty
     /// for a solid one.
@@ -857,7 +873,7 @@ fn parse_shape_props(raw: &[u8]) -> (Option<String>, Option<String>) {
 }
 
 /// Read the gradient fill and the outline out of a captured `wps:spPr`.
-fn parse_shape_look(raw: &[u8]) -> (Option<ShapeGradient>, Option<ShapeOutline>) {
+fn parse_shape_look(raw: &[u8]) -> ParsedLook {
     let mut reader = Reader::from_reader(raw);
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
@@ -877,13 +893,16 @@ fn parse_shape_look(raw: &[u8]) -> (Option<ShapeGradient>, Option<ShapeOutline>)
     let mut in_line = false;
     let mut line_solid = false;
     let mut line_no_fill = false;
-    let mut line_color: Option<String> = None;
+    let mut line_color: Option<ShapeColor> = None;
+    // A solid fill of the shape itself, outside its line and gradient.
+    let mut fill_solid = false;
+    let mut themed_fill = None;
     let mut line_width = Emu(9525);
     let mut dash: Vec<f64> = Vec::new();
     let mut custom_dash = false;
     // Inside `a:gradFill`, outside the line.
     let mut in_gradient = false;
-    let mut stops: Vec<(f64, String)> = Vec::new();
+    let mut stops: Vec<(f64, ShapeColor)> = Vec::new();
     let mut stop_offset = 0.0;
     let mut linear: Option<f64> = None;
     let mut radial: Option<(f64, f64)> = None;
@@ -897,7 +916,10 @@ fn parse_shape_look(raw: &[u8]) -> (Option<ShapeGradient>, Option<ShapeOutline>)
                 let local = e.local_name();
                 match local.as_ref() {
                     b"ln" => in_line = false,
-                    b"solidFill" => line_solid = false,
+                    b"solidFill" => {
+                        line_solid = false;
+                        fill_solid = false;
+                    }
                     b"gradFill" => in_gradient = false,
                     b"path" => in_path = false,
                     _ => {}
@@ -918,8 +940,20 @@ fn parse_shape_look(raw: &[u8]) -> (Option<ShapeGradient>, Option<ShapeOutline>)
                 }
                 b"noFill" if in_line => line_no_fill = true,
                 b"solidFill" if in_line => line_solid = is_start,
-                b"srgbClr" if in_line && line_solid && line_color.is_none() => {
-                    line_color = attribute(&e, b"val");
+                b"solidFill" if !in_gradient => fill_solid = is_start,
+                b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr"
+                    if in_line && line_solid && line_color.is_none() =>
+                {
+                    line_color = themed_color(&mut reader, &e, is_start);
+                }
+                b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr"
+                    if fill_solid && !in_line && themed_fill.is_none() =>
+                {
+                    if let Some(ShapeColor::Themed(choice)) =
+                        themed_color(&mut reader, &e, is_start)
+                    {
+                        themed_fill = Some(choice);
+                    }
                 }
                 b"prstDash" if in_line && !custom_dash => {
                     dash = attribute(&e, b"val")
@@ -939,8 +973,8 @@ fn parse_shape_look(raw: &[u8]) -> (Option<ShapeGradient>, Option<ShapeOutline>)
                 b"gs" if in_gradient => {
                     stop_offset = number(&e, b"pos").unwrap_or(0.0) / 100_000.0;
                 }
-                b"srgbClr" if in_gradient && !in_line => {
-                    if let Some(color) = attribute(&e, b"val") {
+                b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr" if in_gradient && !in_line => {
+                    if let Some(color) = themed_color(&mut reader, &e, is_start) {
                         stops.push((stop_offset.clamp(0.0, 1.0), color));
                     }
                 }
@@ -979,7 +1013,40 @@ fn parse_shape_look(raw: &[u8]) -> (Option<ShapeGradient>, Option<ShapeOutline>)
                 Vec::new()
             },
         });
-    (gradient, outline)
+    ParsedLook {
+        gradient,
+        outline,
+        themed_fill,
+    }
+}
+
+/// What `parse_shape_look` reads of a shape's properties.
+struct ParsedLook {
+    gradient: Option<ShapeGradient>,
+    outline: Option<ShapeOutline>,
+    themed_fill: Option<oxoffice_drawing::color::ColorChoice>,
+}
+
+/// The colour element `start`, read with its transforms when it has
+/// children. A plain `a:srgbClr` stays `RRGGBB`.
+fn themed_color(
+    reader: &mut Reader<&[u8]>,
+    start: &BytesStart<'_>,
+    has_children: bool,
+) -> Option<ShapeColor> {
+    use oxoffice_drawing::color::ColorChoice;
+    let choice = if has_children {
+        ColorChoice::from_xml(reader, start)
+    } else {
+        ColorChoice::from_empty_xml(start)
+    }
+    .ok()?;
+    Some(match &choice {
+        ColorChoice::Srgb {
+            value, transforms, ..
+        } if transforms.is_empty() => ShapeColor::Rgb(value.to_string()),
+        _ => ShapeColor::Themed(choice),
+    })
 }
 
 impl CT_Anchor {
@@ -1447,12 +1514,13 @@ impl CT_Anchor {
                         // not confused with the outline colour.
                         let raw = capture_ns_element(reader, e)?;
                         let (preset, solid_fill) = parse_shape_props(&raw);
-                        let (gradient, outline) = parse_shape_look(&raw);
+                        let look = parse_shape_look(&raw);
                         let s = shape.get_or_insert_with(CT_Shape::default);
                         s.preset = preset;
                         s.solid_fill = solid_fill;
-                        s.gradient = gradient;
-                        s.outline = outline;
+                        s.gradient = look.gradient;
+                        s.outline = look.outline;
+                        s.themed_fill = look.themed_fill;
                     } else if action == DrawingChildAction::TextBox {
                         let body = text_box_body(reader, e, cursor.as_ref(), event_start)?;
                         let shape = shape.get_or_insert_with(CT_Shape::default);
@@ -1850,12 +1918,13 @@ impl CT_Inline {
                     if action == DrawingChildAction::ShapeProperties {
                         let raw = capture_ns_element(reader, e)?;
                         let (preset, solid_fill) = parse_shape_props(&raw);
-                        let (gradient, outline) = parse_shape_look(&raw);
+                        let look = parse_shape_look(&raw);
                         let s = shape.get_or_insert_with(CT_Shape::default);
                         s.preset = preset;
                         s.solid_fill = solid_fill;
-                        s.gradient = gradient;
-                        s.outline = outline;
+                        s.gradient = look.gradient;
+                        s.outline = look.outline;
+                        s.themed_fill = look.themed_fill;
                     } else if action == DrawingChildAction::TextBox {
                         let body = text_box_body(reader, e, None, 0)?;
                         shape.get_or_insert_with(CT_Shape::default).text_body = Some(body);

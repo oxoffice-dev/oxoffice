@@ -3966,13 +3966,6 @@ fn a_drawingml_text_box_is_drawn_with_its_outline_gradient_and_dash() {
             Some(("linear", Some((2.0, Some(vec![6.0, 2.0]))))),
         ),
         ("no outline", floating(r#"<a:ln><a:noFill/></a:ln>"#), None),
-        (
-            "outline of a theme colour is not drawn",
-            floating(
-                r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln>"#,
-            ),
-            None,
-        ),
     ];
     for (name, body, expected) in rows {
         let doc = doc_with_picture_body(&body);
@@ -3994,6 +3987,296 @@ fn a_drawingml_text_box_is_drawn_with_its_outline_gradient_and_dash() {
         });
         assert_eq!(found, expected, "{name}");
     }
+}
+
+/// A floating DrawingML text box of `preset` at (100 pt, 100 pt), 100 by 50 pt,
+/// with these shape properties.
+fn wps_text_box(preset: &str, properties: &str) -> String {
+    format!(
+        r#"<w:p {{ns}}><w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionV><wp:extent cx="1270000" cy="635000"/><wp:wrapNone/><wp:docPr id="1" name="Text Box 1"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="{preset}"><a:avLst/></a:prstGeom>{properties}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Inside</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#
+    )
+}
+
+// A DrawingML text box takes theme colours and transparency in its outline,
+// gradient and fill, and its outline and fill follow its preset geometry.
+#[test]
+fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
+    use oxoffice_layout::{Paint, PathCommand, PositionedElement};
+    // What is drawn: the paths (curves counted), the first fill colour or
+    // gradient stop, the stroke's colour alpha, width and dash.
+    #[derive(Debug, PartialEq)]
+    struct Drawn {
+        paths: usize,
+        curves: bool,
+        fill_is_black: Option<bool>,
+        fill_alpha: Option<f64>,
+        stops: usize,
+        stroke: Option<(f64, f64, bool)>,
+    }
+    let drawn = |preset: &str, properties: &str| {
+        let result = doc_with_picture_body(&wps_text_box(preset, properties))
+            .layout()
+            .unwrap();
+        let mut found = Drawn {
+            paths: 0,
+            curves: false,
+            fill_is_black: None,
+            fill_alpha: None,
+            stops: 0,
+            stroke: None,
+        };
+        let black = |c: oxoffice_layout::Color| c.r + c.g + c.b == 0.0;
+        oxoffice_layout::walk(
+            &result.layout.pages[0].elements,
+            &mut |element, _| match element {
+                PositionedElement::FilledRect { color, .. } => {
+                    found.fill_is_black = Some(black(*color));
+                    found.fill_alpha = Some((color.a * 100.0).round() / 100.0);
+                }
+                PositionedElement::Path(path) => {
+                    found.paths += 1;
+                    found.curves |= path
+                        .path
+                        .commands
+                        .iter()
+                        .any(|c| matches!(c, PathCommand::CurveTo { .. }));
+                    match &path.fill {
+                        Some(Paint::Solid(color)) => found.fill_is_black = Some(black(*color)),
+                        Some(Paint::Linear { stops, .. }) => {
+                            found.stops = stops.len();
+                            found.fill_is_black = Some(black(stops[0].color));
+                        }
+                        _ => {}
+                    }
+                    if let Some(stroke) = &path.stroke
+                        && let Paint::Solid(color) = &stroke.paint
+                    {
+                        assert!(!black(*color), "the theme colour is resolved");
+                        found.stroke = Some((
+                            (color.a * 100.0).round() / 100.0,
+                            stroke.width,
+                            stroke.dash.is_some(),
+                        ));
+                    }
+                }
+                _ => {}
+            },
+        );
+        found
+    };
+    let rows = [
+        (
+            "an outline of a theme colour and its alpha",
+            drawn(
+                "rect",
+                r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="accent1"><a:alpha val="50000"/></a:schemeClr></a:solidFill></a:ln>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: false,
+                fill_is_black: None,
+                fill_alpha: None,
+                stops: 0,
+                stroke: Some((0.5, 2.0, false)),
+            },
+        ),
+        (
+            "a gradient with a theme stop",
+            drawn(
+                "rect",
+                r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: false,
+                fill_is_black: Some(false),
+                fill_alpha: None,
+                stops: 2,
+                stroke: None,
+            },
+        ),
+        (
+            "a fill of a theme colour",
+            drawn(
+                "rect",
+                r#"<a:solidFill><a:schemeClr val="accent3"/></a:solidFill>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: Some(false),
+                fill_alpha: Some(1.0),
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "a fill of a bare colour with alpha keeps it",
+            drawn(
+                "rect",
+                r#"<a:solidFill><a:srgbClr val="FFCC00"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: Some(false),
+                fill_alpha: Some(0.5),
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "a colour that does not resolve leaves its part out",
+            drawn(
+                "rect",
+                r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: None,
+                fill_alpha: None,
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "a preset the geometry does not know draws no body",
+            drawn(
+                "notAShape",
+                r#"<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: None,
+                fill_alpha: None,
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "an ellipse follows its geometry",
+            drawn(
+                "ellipse",
+                r#"<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: true,
+                fill_is_black: Some(false),
+                fill_alpha: None,
+                stops: 0,
+                stroke: Some((1.0, 2.0, false)),
+            },
+        ),
+        (
+            "a dashed line",
+            drawn(
+                "line",
+                r#"<a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="dash"/></a:ln>"#,
+            ),
+            Drawn {
+                paths: 1,
+                curves: false,
+                fill_is_black: None,
+                fill_alpha: None,
+                stops: 0,
+                stroke: Some((1.0, 2.0, true)),
+            },
+        ),
+    ];
+    for (name, found, expected) in rows {
+        assert_eq!(found, expected, "{name}");
+    }
+}
+
+// The document's colour map (`w:clrSchemeMapping`) says which theme colour
+// `tx1`, `bg1`... stand for: a dark mapping swaps them, for a shape and for a
+// chart alike.
+#[test]
+fn the_colour_map_of_the_document_decides_what_tx1_and_bg1_are() {
+    use oxoffice_layout::{Paint, PositionedElement};
+    let mapped = |mapping: &str, mut doc: Document| {
+        let bytes = doc.to_bytes().unwrap();
+        let mut package = OpcPackage::from_reader(std::io::Cursor::new(bytes)).unwrap();
+        let settings = String::from_utf8(package.get_part("/word/settings.xml").unwrap().to_vec())
+            .unwrap()
+            .replace("</w:settings>", &format!("{mapping}</w:settings>"));
+        package.set_part("/word/settings.xml", settings.into_bytes());
+        // A chart gets a title in `tx1`, which it does not write itself.
+        if let Some(chart) = package.get_part("/word/charts/chart1.xml") {
+            let chart = String::from_utf8(chart.to_vec()).unwrap().replacen(
+                "<c:chart>",
+                r#"<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:rPr><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+                1,
+            );
+            package.set_part("/word/charts/chart1.xml", chart.into_bytes());
+        }
+        let mut out = std::io::Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        Document::from_bytes(&out.into_inner()).unwrap()
+    };
+    let dark = r#"<w:clrSchemeMapping xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:bg1="dark1" w:t1="light1" w:bg2="dark2" w:t2="light2" w:accent1="accent1" w:accent2="accent2" w:accent3="accent3" w:accent4="accent4" w:accent5="accent5" w:accent6="accent6" w:hyperlink="hyperlink" w:followedHyperlink="followedHyperlink"/>"#;
+    let standard = dark.replace(
+        r#"w:bg1="dark1" w:t1="light1""#,
+        r#"w:bg1="light1" w:t1="dark1""#,
+    );
+    // The brightness of the first colour a shape of `tx1` outlines with.
+    let outline = |mapping: &str| {
+        let body = wps_text_box(
+            "rect",
+            r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:ln>"#,
+        );
+        let result = mapped(mapping, doc_with_picture_body(&body))
+            .layout()
+            .unwrap();
+        let mut brightness = None;
+        oxoffice_layout::walk(&result.layout.pages[0].elements, &mut |element, _| {
+            if let PositionedElement::Path(path) = element
+                && let Some(stroke) = &path.stroke
+                && let Paint::Solid(color) = &stroke.paint
+            {
+                brightness = Some(color.r + color.g + color.b);
+            }
+        });
+        brightness.expect("an outline")
+    };
+    let (usual, swapped) = (outline(&standard), outline(dark));
+    assert!(usual < 1.0, "tx1 is the dark colour: {usual}");
+    assert!(swapped > 2.0, "tx1 is the light colour: {swapped}");
+    // The darkest text colour of a chart's title.
+    let labels = |mapping: &str| {
+        let mut doc = doc_with(&["Chart"]);
+        let data = ChartData {
+            categories: vec!["a".into(), "b".into()],
+            series: vec![("S".into(), vec![1.0, 2.0])],
+            ..ChartData::default()
+        };
+        doc.add_chart(
+            ChartKind::Line,
+            Length::inches(4.0),
+            Length::inches(3.0),
+            &data,
+        )
+        .unwrap();
+        let result = mapped(mapping, doc).layout().unwrap();
+        let mut darkest = f64::MAX;
+        oxoffice_layout::walk(&result.layout.pages[0].elements, &mut |element, _| {
+            if let PositionedElement::Text(run) = element
+                && run.text.contains("Sales")
+            {
+                darkest = darkest.min(run.color.r + run.color.g + run.color.b);
+            }
+        });
+        darkest
+    };
+    let (usual, swapped) = (labels(&standard), labels(dark));
+    assert!(usual < 1.5, "the chart title is dark: {usual}");
+    assert!(
+        swapped > usual + 1.0,
+        "and light under a dark map: {swapped}"
+    );
 }
 
 // The gradient a `v:fill` makes follows its angle, focus, `colors` and focus

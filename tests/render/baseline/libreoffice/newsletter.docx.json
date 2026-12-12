@@ -1,11 +1,11 @@
 {
   "file": "libreoffice/newsletter.docx",
-  "reason": "wps text boxes draw outline, gradient and dash; vml freeforms, gradients, dashes and text boxes; lines below a closed-channel float; deleted page fields in the tracked view",
-  "resources": "739be089b6344ea3b5f189787ec160836668c2ba89c70de969ddb005a47b80e6",
+  "reason": "wps shapes take theme colours, alpha and any preset",
+  "resources": "a6a2ff7e069af1327038652e72ec7e43a3c896527ce97cd8916a6b0acea49b2d",
   "outline_and_tags": "37ab813a6c61ee669844b93315326477d5a9cf0ecd6b427d4bc8b8eb3ecf33d0",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "e96e8d6bd92db074941abb05a3f4b9332cb77c953475dac8b1a025e513544c2d", "content": "01bd59e3aa7c4fe76922185ad347402217cf4277bf3cbe36d7180e99de1b7627", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
-    {"page": 2, "pixels": "d14fd7588fe08d519c1564ee2d8cbd98325d9a9547f7c08d643a7f7095aca21e", "content": "45539ab71d09f3eef0eb80c2d3018c4b89a6bc37d38a3dd8dd9c99c27018e23d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"}
+    {"page": 1, "pixels": "eb6486c050c0a8b479d6f480ba16cc53f8135cf5da0081e17e1439e625a01641", "content": "ae74ee0683a73f4e15d7455fcb97dab14f57794bebd57b8c1e78024258f861b5", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
+    {"page": 2, "pixels": "2e63ca6432e15c6a82f91ef1d197b191d90a81514c42a6a92306cfc11e9a8dbf", "content": "87159d21ecebf5ff4c9fb38e0ad3417bf53027d94fcdac9f942c4c4cc5b4eaf3", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"}
   ]
 }

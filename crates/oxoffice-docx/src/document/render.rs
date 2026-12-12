@@ -1835,7 +1835,11 @@ impl Document {
             images,
             charts,
             chart_theme,
-            chart_color_map: oxoffice_drawing::color::ColorMap::default(),
+            chart_color_map: self
+                .settings
+                .as_ref()
+                .and_then(CT_Settings::color_map)
+                .unwrap_or_default(),
             core_properties: self.core_properties.as_deref().cloned(),
             hyperlink_urls,
             footnotes,

@@ -1,19 +1,109 @@
 //! The paint of a shape's gradient fill and outline, which VML shapes and
 //! DrawingML shapes share.
 
-use oxoffice_docx_oxml::drawing::{ShapeGradient, ShapeGradientKind, ShapeOutline};
+use crate::block::{LookGradient, LookOutline, ShapeLook};
+use oxoffice_docx_oxml::drawing::{CT_Shape, ShapeColor, ShapeGradient, ShapeGradientKind};
+use oxoffice_docx_oxml::theme::Theme;
+use oxoffice_drawing::color::{ColorChoice, ColorMap, RgbColor, resolve_color};
 use oxoffice_layout::{Color, GradientStop, Paint, Point, Rect, Stroke};
 
+/// What resolves a theme colour of a shape: the theme, and the document's
+/// colour map (`bg1`, `tx1`... to theme slots).
+#[derive(Clone, Copy)]
+pub(crate) struct Palette<'a> {
+    pub theme: Option<&'a Theme>,
+    pub map: &'a ColorMap,
+}
+
+/// A shape colour as a layout colour: a theme colour from the palette, its
+/// transforms and transparency applied. `None` for one that does not resolve
+/// (no theme, a placeholder colour): the part it paints is left out.
+pub(crate) fn color_of(color: &ShapeColor, palette: Palette<'_>) -> Option<Color> {
+    match color {
+        ShapeColor::Rgb(hex) => Some(Color::from_hex(hex)),
+        ShapeColor::Themed(choice) => themed_color(choice, palette),
+    }
+}
+
+fn themed_color(choice: &ColorChoice, palette: Palette<'_>) -> Option<Color> {
+    let slots = palette.theme.map(|theme| &theme.colors);
+    let lookup: Vec<(&str, RgbColor)> = [
+        "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
+        "accent6", "hlink", "folHlink",
+    ]
+    .into_iter()
+    .filter_map(|name| {
+        let hex = slots?.get(name)?;
+        Some((name, RgbColor::parse(hex).ok()?))
+    })
+    .chain([
+        ("black", RgbColor::new(0, 0, 0)),
+        ("white", RgbColor::new(255, 255, 255)),
+    ])
+    .collect();
+    let color = resolve_color(choice, palette.map, &lookup).ok()?;
+    Some(Color {
+        r: f64::from(color.red) / 255.0,
+        g: f64::from(color.green) / 255.0,
+        b: f64::from(color.blue) / 255.0,
+        a: f64::from(color.alpha) / 255.0,
+    })
+}
+
+/// The resolved gradient of a shape; `None` when a stop does not resolve.
+pub(crate) fn look_gradient(
+    gradient: &ShapeGradient,
+    palette: Palette<'_>,
+) -> Option<LookGradient> {
+    Some(LookGradient {
+        kind: gradient.kind.clone(),
+        stops: gradient
+            .stops
+            .iter()
+            .map(|(offset, color)| {
+                Some(GradientStop {
+                    offset: *offset,
+                    color: color_of(color, palette)?,
+                })
+            })
+            .collect::<Option<_>>()?,
+    })
+}
+
+/// The colour fill and the look of a DrawingML shape: its solid colour (the
+/// themed or transformed one first), then its gradient and outline.
+pub(crate) fn shape_look(shape: &CT_Shape, palette: Palette<'_>) -> (Option<Color>, ShapeLook) {
+    let fill = shape
+        .themed_fill
+        .as_ref()
+        .and_then(|choice| themed_color(choice, palette))
+        .or_else(|| shape.solid_fill.as_deref().map(Color::from_hex));
+    let look = ShapeLook {
+        gradient: shape
+            .gradient
+            .as_ref()
+            .and_then(|gradient| look_gradient(gradient, palette)),
+        outline: shape.outline.as_ref().and_then(|outline| {
+            Some(LookOutline {
+                color: color_of(&outline.color, palette)?,
+                width: outline.width.to_pt(),
+                dash: outline.dash.clone(),
+            })
+        }),
+    };
+    (fill, look)
+}
+
 /// The paint of `gradient` over `rect`, its colours at `opacity`.
-pub(crate) fn gradient_paint(gradient: &ShapeGradient, opacity: f64, rect: Rect) -> Paint {
+pub(crate) fn gradient_paint(gradient: &LookGradient, opacity: f64, rect: Rect) -> Paint {
     let stops: Vec<GradientStop> = gradient
         .stops
         .iter()
-        .map(|(offset, hex)| GradientStop {
-            offset: *offset,
+        .map(|stop| GradientStop {
+            offset: stop.offset,
             color: Color {
-                a: opacity,
-                ..Color::from_hex(hex)
+                a: opacity * stop.color.a,
+                ..stop.color
             },
         })
         .collect();
@@ -68,9 +158,8 @@ pub(crate) fn dash_lengths(dash: &[f64], weight: f64) -> Option<Vec<f64>> {
 }
 
 /// The stroke of a shape's outline.
-pub(crate) fn outline_stroke(outline: &ShapeOutline) -> Stroke {
-    let weight = outline.width.to_pt();
-    let mut stroke = Stroke::new(Paint::Solid(Color::from_hex(&outline.color)), weight);
-    stroke.dash = dash_lengths(&outline.dash, weight);
+pub(crate) fn outline_stroke(outline: &LookOutline) -> Stroke {
+    let mut stroke = Stroke::new(Paint::Solid(outline.color), outline.width);
+    stroke.dash = dash_lengths(&outline.dash, outline.width);
     stroke
 }
