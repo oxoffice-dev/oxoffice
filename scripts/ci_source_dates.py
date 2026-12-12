@@ -110,9 +110,20 @@ def sweep_stale_units(target):
     return removed
 
 
+def covered(path, files):
+    """A tracked file, or a directory (a build script that watches one) whose every file is tracked."""
+    if os.path.isdir(path):
+        return all(
+            os.path.join(base, name).replace(os.sep, "/") in files
+            for base, _dirs, names in os.walk(path)
+            for name in names
+        )
+    return path in files
+
+
 def save(manifest, target):
     files = {p: digest(p) for p in tracked()}
-    untracked = sorted(p for p in dep_info_inputs(target) if os.path.exists(p) and p not in files)
+    untracked = sorted(p for p in dep_info_inputs(target) if os.path.exists(p) and not covered(p, files))
     if untracked:
         sys.exit(f"::error::the build reads files that git does not track, so the cache cannot vouch for them: {untracked[:10]}")
     removed = sweep_stale_units(target)
