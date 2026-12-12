@@ -112,10 +112,19 @@ pub(super) fn compute_fields(
                 let source = source_node
                     .zip(field_indices.get(&std::ptr::from_ref(&**field)).copied())
                     .map(|(node, index)| FieldSource { node, index });
-                let computed = if matches!(
+                // A field in deleted text is no field of the live text: it
+                // takes no number of a sequence and no reference. The page
+                // fields are not numbered by the text, they show where they
+                // stand, so a deleted one shown (tracked view) shows it too.
+                let deleted = matches!(
                     projected.revision,
                     Some(RevisionKind::Deletion | RevisionKind::MoveFrom)
-                ) {
+                );
+                let computed = if deleted
+                    && !matches!(
+                        field.effective_instruction().name.as_str(),
+                        "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES"
+                    ) {
                     (None, None)
                 } else {
                     computed_layout_field(field, source, source_node, input, num_state, diagnostics)

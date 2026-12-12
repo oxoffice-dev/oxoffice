@@ -1334,6 +1334,48 @@ fn a_float_taller_than_the_page_does_not_push_the_body_text_off_it() {
     assert!(line < 792.0, "the text is drawn at {line}");
 }
 
+/// A paragraph that starts above a float as wide as the text keeps no line
+/// in the float's band: the lines the band reaches start below it, as the first
+/// line of a paragraph does, and the text goes on below.
+#[test]
+fn lines_after_the_first_start_below_a_float_that_leaves_no_channel() {
+    let words = (1..=120)
+        .map(|n| format!("word{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    for wrap in [
+        r#"wp:wrapSquare wrapText="bothSides""#,
+        r#"wp:wrapThrough wrapText="bothSides""#,
+    ] {
+        // The paragraph starts at 72 pt; the object is 100 pt tall, 45 pt in.
+        let body = format!(
+            r#"<w:p>{}<w:r><w:t>{words}</w:t></w:r></w:p>"#,
+            floating_object(1, 7_000_000, 1_270_000, 0, 571_500, wrap),
+        );
+        let result = doc_with_body(&body).layout_deterministic().unwrap();
+        let mut baselines = Vec::new();
+        oxoffice_layout::walk(
+            &result.layout.pages[0].elements,
+            &mut |element, transform| {
+                if let oxoffice_layout::PositionedElement::Text(run) = element {
+                    baselines.push(transform.apply(run.origin).y);
+                }
+            },
+        );
+        let (top, bottom) = (72.0 + 45.0, 72.0 + 45.0 + 100.0);
+        let inside: Vec<_> = baselines
+            .iter()
+            .filter(|y| **y > top && **y < bottom)
+            .collect();
+        assert!(inside.is_empty(), "{wrap}: lines in the band: {inside:?}");
+        assert!(baselines.iter().any(|y| *y <= top), "{wrap}: lines above");
+        assert!(
+            baselines.iter().any(|y| *y >= bottom),
+            "{wrap}: lines below"
+        );
+    }
+}
+
 #[test]
 fn header_text_stays_beside_an_object_unless_its_channel_is_under_a_point() {
     // The text is 468 pt wide and the object keeps 9 pt of space on its right,

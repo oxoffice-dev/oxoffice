@@ -490,17 +490,10 @@ pub(super) fn reflow_around_wraps(
     if !consistent {
         return Err("furniture line reservations did not stabilize within32 rebreaks".into());
     }
-    if policy == WrapReflowPolicy::Body
-        && lines.iter().any(|line| {
-            matches!(
-                line.forced_break_after,
-                Some(ForcedBreakKind::Line(clear)) if clear != LineClear::None
-            )
-        })
-    {
+    if policy == WrapReflowPolicy::Body {
         // Body pagination measures lines and no gaps between them, so the
-        // gap a clearing break opens goes above the text of the line it
-        // moves down. It is measured on the final lines.
+        // gap a clearing break or a closed channel opens goes above the text
+        // of the line it moves down. It is measured on the final lines.
         let gaps = line_reservations(para, &lines, wraps, top, top_band, geometry, policy);
         for (line, gap) in lines.iter_mut().zip(gaps.before_lines) {
             line.height += gap;
