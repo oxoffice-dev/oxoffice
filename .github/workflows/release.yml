@@ -96,6 +96,11 @@ jobs:
     name: Full checks
     needs: check
     uses: ./.github/workflows/full-checks.yml
+    # full-checks.yml calls ci.yml, whose cache-prune job asks for
+    # `actions: write`; every caller in the chain has to grant it.
+    permissions:
+      contents: read
+      actions: write
 
   cli:
     name: CLI ${{ matrix.target }}

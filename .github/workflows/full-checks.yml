@@ -188,5 +188,10 @@ jobs:
   platforms:
     name: macOS and Windows
     uses: ./.github/workflows/ci.yml
+    # ci.yml's cache-prune job asks for `actions: write`; a called workflow
+    # cannot hold more than its caller grants, even for a job that is skipped.
+    permissions:
+      contents: read
+      actions: write
     with:
       whole: true
