@@ -161,3 +161,4 @@ dependency bumps and documentation.
 | 2026-12-11 | [Comparing beside a bookmark start between paragraphs](2026-12-11-docx-compare-body-level-bookmarks.md) | accepted |
 | 2026-12-11 | [One suite, every commit, under five minutes](2026-12-11-one-suite-under-five-minutes.md) | accepted |
 | 2026-12-11 | [docx: what a read costs in memory, and the budget that bounds it](2026-12-11-docx-read-footprint.md) | accepted |
+| 2026-12-12 | [docx: a crate split or no test-mode copy, measured](2026-12-12-docx-crate-split.md) | draft |
