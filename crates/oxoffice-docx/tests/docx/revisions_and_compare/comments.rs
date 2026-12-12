@@ -1018,3 +1018,59 @@ fn comment_ids_follow_in_a_header_and_a_new_comment_avoids_an_id_the_original_us
         );
     }
 }
+
+#[test]
+fn a_paragraph_holding_a_comment_a_bookmark_or_a_link_tracks_its_properties_change() {
+    // Such a paragraph is compared whole at run granularity, and a change
+    // of its properties or of its mark's run properties is tracked there
+    // too, with or without a change of its text.
+    let paragraph = |properties: &str, markers: &str, text: &str| match markers {
+        "bookmark" => format!(
+            r#"<w:p>{properties}<w:bookmarkStart w:id="1" w:name="Here"/><w:r><w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#
+        ),
+        "link" => format!(
+            r#"<w:p>{properties}<w:hyperlink w:anchor="Here"><w:r><w:t>{text}</w:t></w:r></w:hyperlink></w:p>"#
+        ),
+        _ => format!("<w:p>{properties}<w:r><w:t>{text}</w:t></w:r></w:p>"),
+    };
+    let build = |properties: &str, markers: &str, text: &str| {
+        let mut doc = doc_with_body(&format!(
+            "{}{}",
+            paragraph(properties, markers, text),
+            plain("After")
+        ));
+        if markers == "comment" {
+            let at = |run_index| oxoffice_docx::RunPosition {
+                body_index: 0,
+                run_index,
+            };
+            doc.add_comment_with_date(
+                oxoffice_docx::RunRange {
+                    start: at(0),
+                    end: at(1),
+                },
+                "Ada",
+                None,
+                "Note.",
+                oxoffice_docx::CommentDate::Undated,
+            )
+            .unwrap();
+        }
+        doc
+    };
+    for markers in ["comment", "bookmark", "link"] {
+        for properties in [
+            r#"<w:pPr><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr></w:pPr>"#,
+            r#"<w:pPr><w:rPr><w:b/></w:rPr></w:pPr>"#,
+            r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#,
+        ] {
+            for edited_text in ["Text", "Text changed"] {
+                super::no_change::resolves_both_ways(
+                    || build(properties, markers, "Text"),
+                    || build("", markers, edited_text),
+                    &format!("{markers}, {properties}, {edited_text:?}"),
+                );
+            }
+        }
+    }
+}

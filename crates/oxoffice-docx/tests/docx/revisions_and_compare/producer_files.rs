@@ -107,3 +107,53 @@ fn a_cell_spanning_no_column_reads_as_one_column_wide() {
     original.compare(&edited, AUTHOR, DATE).unwrap();
     assert_eq!(original.tables()[0].row(0).unwrap().cell_count(), 2);
 }
+
+#[test]
+fn a_changed_run_keeps_its_unmodelled_child_as_written_when_the_roots_declare_other_namespaces() {
+    // Two versions whose part roots declare different namespaces, as two
+    // producers write them: a changed run's unmodelled child (here VML)
+    // is written with no declaration its destination already makes.
+    let picture = |color: &str, text: &str| {
+        format!(
+            r#"<w:p><w:r><w:pict><v:rect style="width:10pt;height:10pt" fillcolor="{color}"/></w:pict></w:r><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let root = |xml: &str, extra: bool| {
+        let mut declarations = String::new();
+        if !xml.contains("xmlns:v=") {
+            declarations.push_str(r#" xmlns:v="urn:schemas-microsoft-com:vml""#);
+        }
+        if extra {
+            declarations.push_str(
+                r#" xmlns:cx2="http://schemas.microsoft.com/office/drawing/2015/10/21/chartex""#,
+            );
+        }
+        declarations
+    };
+    let build = |story: &str, color: &str, text: &str, extra: bool| {
+        let (mut doc, suffix, tag) = if story == "body" {
+            (doc_with(&["Body."]), "document.xml", "<w:document")
+        } else {
+            let mut doc = doc_with(&["Body."]);
+            doc.set_header("Running title");
+            (doc, "header1.xml", "<w:hdr")
+        };
+        super::fields::with_part(&mut doc, suffix, |xml| {
+            let close = if story == "body" {
+                "<w:sectPr"
+            } else {
+                "</w:hdr>"
+            };
+            let at = xml.find(close).unwrap();
+            let xml = format!("{}{}{}", &xml[..at], picture(color, text), &xml[at..]);
+            xml.replacen(tag, &format!("{tag}{}", root(&xml, extra)), 1)
+        })
+    };
+    for story in ["body", "header"] {
+        super::no_change::resolves_both_ways(
+            || build(story, "red", "As of April 10", false),
+            || build(story, "blue", "As of May 1", true),
+            story,
+        );
+    }
+}

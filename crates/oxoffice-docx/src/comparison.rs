@@ -166,9 +166,9 @@ use signatures::{
     coalesced_postcondition_body, control_content_signature_with_options,
     control_metadata_diagnostics, control_property_signature, control_signature_with_options,
     control_whitespace_slots, has_edge_whitespace, modeled_control_content,
-    normalized_body_with_options, paragraph_formatting, paragraph_signature_with_options,
-    postcondition_body, row_formatting, row_signature_with_options, run_content_signature,
-    run_signature, run_signature_with_options, semantic_run_raw, table_signature_with_options,
+    normalized_body_with_options, paragraph_signature_with_options, postcondition_body,
+    row_formatting, row_signature_with_options, run_content_signature, run_signature,
+    run_signature_with_options, semantic_run_raw, table_signature_with_options,
 };
 use xml::{
     append_word_child, body_content_xml, cell_child_spans, cell_xml, control_xml, deleted_run,
@@ -229,12 +229,11 @@ use paragraph_marks::{
     unmatched_body_owner,
 };
 use paragraph_properties::{
-    clear_default_orientation, compared_paragraph_properties, deleted_paragraph,
-    final_paragraph_properties_xml, inserted_paragraph, modeled_paragraph_properties,
-    nonempty_paragraph_properties, paragraph_children_xml, paragraph_properties_differ,
-    paragraph_properties_xml, place_shared_bookmarks, same_second_paragraph_properties,
-    same_xml_fragment, second_paragraph_properties, section_properties_xml,
-    shared_bookmark_markers,
+    compared_paragraph_properties, deleted_paragraph, final_paragraph_properties_xml,
+    inserted_paragraph, modeled_paragraph_properties, nonempty_paragraph_properties,
+    paragraph_children_xml, paragraph_properties_differ, paragraph_properties_xml,
+    place_shared_bookmarks, same_second_paragraph_properties, same_xml_fragment,
+    second_paragraph_properties, section_properties_xml, shared_bookmark_markers,
 };
 use paragraphs::{
     coalesced_held_owner_equal, coalesced_paragraphs_equal, compare_body_content,

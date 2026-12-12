@@ -386,7 +386,7 @@ fn join_text_fragment(
 /// The paragraph source with `properties` in place of its own `w:pPr`. A
 /// self-closing paragraph, such as an empty one, is opened first, so the
 /// properties and runs go inside it.
-fn paragraph_with_properties(
+pub(super) fn paragraph_with_properties(
     paragraph: &CT_P,
     original_source: Option<&str>,
     properties: &str,
