@@ -497,8 +497,9 @@ pub struct CT_Shape {
     /// A gradient fill (`a:gradFill`) of the shape's own, never of its
     /// outline.
     pub gradient: Option<ShapeGradient>,
-    /// A solid fill written as a theme, system or preset colour, which
-    /// `solid_fill` leaves out.
+    /// A solid fill written as a theme, system or preset colour, or with
+    /// transforms (`a:alpha`...), which `solid_fill` leaves out or reads
+    /// bare; it wins over `solid_fill`.
     pub themed_fill: Option<oxoffice_drawing::color::ColorChoice>,
     /// The outline (`a:ln`) when it is drawn: a solid colour, its width and
     /// dash. `None` for `a:noFill` and for none written.
@@ -945,7 +946,7 @@ fn parse_shape_look(raw: &[u8]) -> ParsedLook {
                 {
                     line_color = themed_color(&mut reader, &e, is_start);
                 }
-                b"schemeClr" | b"sysClr" | b"prstClr"
+                b"srgbClr" | b"schemeClr" | b"sysClr" | b"prstClr"
                     if fill_solid && !in_line && themed_fill.is_none() =>
                 {
                     if let Some(ShapeColor::Themed(choice)) =

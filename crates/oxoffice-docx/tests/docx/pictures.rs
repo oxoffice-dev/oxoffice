@@ -4006,6 +4006,7 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
         paths: usize,
         curves: bool,
         fill_is_black: Option<bool>,
+        fill_alpha: Option<f64>,
         stops: usize,
         stroke: Option<(f64, f64, bool)>,
     }
@@ -4017,6 +4018,7 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
             paths: 0,
             curves: false,
             fill_is_black: None,
+            fill_alpha: None,
             stops: 0,
             stroke: None,
         };
@@ -4026,6 +4028,7 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
             &mut |element, _| match element {
                 PositionedElement::FilledRect { color, .. } => {
                     found.fill_is_black = Some(black(*color));
+                    found.fill_alpha = Some((color.a * 100.0).round() / 100.0);
                 }
                 PositionedElement::Path(path) => {
                     found.paths += 1;
@@ -4069,6 +4072,7 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
                 paths: 1,
                 curves: false,
                 fill_is_black: None,
+                fill_alpha: None,
                 stops: 0,
                 stroke: Some((0.5, 2.0, false)),
             },
@@ -4083,6 +4087,7 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
                 paths: 1,
                 curves: false,
                 fill_is_black: Some(false),
+                fill_alpha: None,
                 stops: 2,
                 stroke: None,
             },
@@ -4097,6 +4102,52 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
                 paths: 0,
                 curves: false,
                 fill_is_black: Some(false),
+                fill_alpha: Some(1.0),
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "a fill of a bare colour with alpha keeps it",
+            drawn(
+                "rect",
+                r#"<a:solidFill><a:srgbClr val="FFCC00"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: Some(false),
+                fill_alpha: Some(0.5),
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "a colour that does not resolve leaves its part out",
+            drawn(
+                "rect",
+                r#"<a:ln w="25400"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: None,
+                fill_alpha: None,
+                stops: 0,
+                stroke: None,
+            },
+        ),
+        (
+            "a preset the geometry does not know draws no body",
+            drawn(
+                "notAShape",
+                r#"<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill>"#,
+            ),
+            Drawn {
+                paths: 0,
+                curves: false,
+                fill_is_black: None,
+                fill_alpha: None,
                 stops: 0,
                 stroke: None,
             },
@@ -4111,6 +4162,7 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
                 paths: 1,
                 curves: true,
                 fill_is_black: Some(false),
+                fill_alpha: None,
                 stops: 0,
                 stroke: Some((1.0, 2.0, false)),
             },
@@ -4125,6 +4177,7 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
                 paths: 1,
                 curves: false,
                 fill_is_black: None,
+                fill_alpha: None,
                 stops: 0,
                 stroke: Some((1.0, 2.0, true)),
             },

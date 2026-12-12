@@ -7,16 +7,17 @@ use oxoffice_docx_oxml::theme::Theme;
 use oxoffice_drawing::color::{ColorChoice, ColorMap, RgbColor, resolve_color};
 use oxoffice_layout::{Color, GradientStop, Paint, Point, Rect, Stroke};
 
-/// A shape colour as a layout colour: a theme colour from `theme` (black
-/// when there is none), its transforms and transparency applied.
-pub(crate) fn color_of(color: &ShapeColor, theme: Option<&Theme>) -> Color {
+/// A shape colour as a layout colour: a theme colour from `theme`, its
+/// transforms and transparency applied. `None` for one that does not resolve
+/// (no theme, a placeholder colour): the part it paints is left out.
+pub(crate) fn color_of(color: &ShapeColor, theme: Option<&Theme>) -> Option<Color> {
     match color {
-        ShapeColor::Rgb(hex) => Color::from_hex(hex),
+        ShapeColor::Rgb(hex) => Some(Color::from_hex(hex)),
         ShapeColor::Themed(choice) => themed_color(choice, theme),
     }
 }
 
-fn themed_color(choice: &ColorChoice, theme: Option<&Theme>) -> Color {
+fn themed_color(choice: &ColorChoice, theme: Option<&Theme>) -> Option<Color> {
     let slots = theme.map(|theme| &theme.colors);
     let lookup: Vec<(&str, RgbColor)> = [
         "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5",
@@ -32,54 +33,54 @@ fn themed_color(choice: &ColorChoice, theme: Option<&Theme>) -> Color {
         ("white", RgbColor::new(255, 255, 255)),
     ])
     .collect();
-    match resolve_color(choice, &ColorMap::default(), &lookup) {
-        Ok(color) => Color {
-            r: f64::from(color.red) / 255.0,
-            g: f64::from(color.green) / 255.0,
-            b: f64::from(color.blue) / 255.0,
-            a: f64::from(color.alpha) / 255.0,
-        },
-        Err(_) => Color::BLACK,
-    }
+    let color = resolve_color(choice, &ColorMap::default(), &lookup).ok()?;
+    Some(Color {
+        r: f64::from(color.red) / 255.0,
+        g: f64::from(color.green) / 255.0,
+        b: f64::from(color.blue) / 255.0,
+        a: f64::from(color.alpha) / 255.0,
+    })
 }
 
-/// The resolved gradient of a shape.
-pub(crate) fn look_gradient(gradient: &ShapeGradient, theme: Option<&Theme>) -> LookGradient {
-    LookGradient {
+/// The resolved gradient of a shape; `None` when a stop does not resolve.
+pub(crate) fn look_gradient(
+    gradient: &ShapeGradient,
+    theme: Option<&Theme>,
+) -> Option<LookGradient> {
+    Some(LookGradient {
         kind: gradient.kind.clone(),
         stops: gradient
             .stops
             .iter()
-            .map(|(offset, color)| GradientStop {
-                offset: *offset,
-                color: color_of(color, theme),
+            .map(|(offset, color)| {
+                Some(GradientStop {
+                    offset: *offset,
+                    color: color_of(color, theme)?,
+                })
             })
-            .collect(),
-    }
+            .collect::<Option<_>>()?,
+    })
 }
 
-/// The colour fill and the look of a DrawingML shape: its solid colour, a
-/// theme one when it is written so, then its gradient and outline.
+/// The colour fill and the look of a DrawingML shape: its solid colour (the
+/// themed or transformed one first), then its gradient and outline.
 pub(crate) fn shape_look(shape: &CT_Shape, theme: Option<&Theme>) -> (Option<Color>, ShapeLook) {
     let fill = shape
-        .solid_fill
-        .as_deref()
-        .map(Color::from_hex)
-        .or_else(|| {
-            shape
-                .themed_fill
-                .as_ref()
-                .map(|choice| themed_color(choice, theme))
-        });
+        .themed_fill
+        .as_ref()
+        .and_then(|choice| themed_color(choice, theme))
+        .or_else(|| shape.solid_fill.as_deref().map(Color::from_hex));
     let look = ShapeLook {
         gradient: shape
             .gradient
             .as_ref()
-            .map(|gradient| look_gradient(gradient, theme)),
-        outline: shape.outline.as_ref().map(|outline| LookOutline {
-            color: color_of(&outline.color, theme),
-            width: outline.width.to_pt(),
-            dash: outline.dash.clone(),
+            .and_then(|gradient| look_gradient(gradient, theme)),
+        outline: shape.outline.as_ref().and_then(|outline| {
+            Some(LookOutline {
+                color: color_of(&outline.color, theme)?,
+                width: outline.width.to_pt(),
+                dash: outline.dash.clone(),
+            })
         }),
     };
     (fill, look)
