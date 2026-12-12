@@ -1265,6 +1265,23 @@ fn bookmark_names_follow_word_rules() {
         .collect();
     assert_eq!(names, [longest.as_str(), "chapter_2"]);
 
+    // A name a start holds between blocks (as Google Docs writes heading
+    // bookmarks) or in a table cell is taken too.
+    let mut taken = doc_with_body(&format!(
+        r#"<w:bookmarkStart w:id="1" w:name="between"/><w:p>{}</w:p><w:bookmarkEnd w:id="1"/><w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl><w:p>{}</w:p>"#,
+        plain("Alpha"),
+        bookmarked(2, "in_cell", &plain("Cell")),
+        plain("Beta"),
+    ));
+    for name in ["BETWEEN", "In_Cell"] {
+        // Beta is the fifth child of the body, after the markers and the table.
+        let error = taken
+            .add_bookmark(name, runs(4, 0, 4, 1))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("already exists"), "{name}: {error}");
+    }
+
     // A bookmark in a header too.
     doc.set_header("Header");
     let header = paragraph_at(&doc, StoryKind::Header, "Header");
