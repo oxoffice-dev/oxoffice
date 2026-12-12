@@ -702,6 +702,9 @@ impl SourceRegistry {
                     continue;
                 };
                 let story = self.text_box_story_of(&path, &part_name, run_index, drawing_index);
+                if let Some(owner) = shape.source_text_box_owner {
+                    self.text_box_owner_indices.insert(story.clone(), owner);
+                }
                 stories.push(Some(story.clone()));
                 if let Some(body) = &shape.text_body {
                     let start = self.nodes.len();
