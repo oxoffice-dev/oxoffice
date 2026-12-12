@@ -391,12 +391,27 @@ pub(super) fn story_break_text(
     Ok(Some('\n'))
 }
 
+/// Whether no element of `stack` hides its text as a deletion or a move
+/// source. Each frame keeps the answer for the path down to it, so that a
+/// text event under controls nested `n` deep does not read `n` frames.
 pub(super) fn accepted_story_text_visible(stack: &[XmlElementFrame]) -> bool {
-    !stack.iter().any(|frame| {
-        !frame.opaque
-            && frame.namespace == StoryNamespace::Word
-            && matches!(frame.local_name.as_ref(), b"del" | b"moveFrom")
-    })
+    let mut known = stack.len();
+    let mut visible = true;
+    while known > 0 {
+        if let Some(remembered) = stack[known - 1].text_visible.get() {
+            visible = remembered;
+            break;
+        }
+        known -= 1;
+    }
+    for frame in &stack[known..] {
+        visible = visible
+            && !(!frame.opaque
+                && frame.namespace == StoryNamespace::Word
+                && matches!(frame.local_name.as_ref(), b"del" | b"moveFrom"));
+        frame.text_visible.set(Some(visible));
+    }
+    visible
 }
 
 pub(crate) fn scan_story_owners(xml: &[u8], root_kind: StoryKind) -> Result<Vec<StoryOwnerSpan>> {
@@ -503,6 +518,7 @@ pub(crate) fn scan_story_owners_with_special(
                     opaque,
                     typed_sdt_content_seen: false,
                     sdt_ends: None,
+                    text_visible: std::cell::Cell::new(None),
                 });
             }
             Event::Empty(element) => {
@@ -1470,6 +1486,7 @@ pub(super) fn scan_story_control_block_spans(
                         opaque,
                         typed_sdt_content_seen: false,
                         sdt_ends: None,
+                        text_visible: std::cell::Cell::new(None),
                     });
                 }
             }
@@ -1677,6 +1694,7 @@ pub(super) fn scan_story_items(
                     opaque,
                     typed_sdt_content_seen: false,
                     sdt_ends: None,
+                    text_visible: std::cell::Cell::new(None),
                 });
             }
             Event::Empty(element) => {
@@ -1983,6 +2001,7 @@ pub(super) fn scan_story_item_links(
                     opaque,
                     typed_sdt_content_seen: false,
                     sdt_ends: None,
+                    text_visible: std::cell::Cell::new(None),
                 });
             }
             Event::Empty(element) => {

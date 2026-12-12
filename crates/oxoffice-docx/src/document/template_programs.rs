@@ -69,6 +69,7 @@ fn template_direct_table_children(
                         opaque: !modeled,
                         typed_sdt_content_seen: false,
                         sdt_ends: None,
+                        text_visible: std::cell::Cell::new(None),
                     });
                 }
             }

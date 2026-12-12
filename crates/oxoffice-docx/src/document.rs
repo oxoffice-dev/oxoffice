@@ -1583,6 +1583,8 @@ struct XmlElementFrame {
     /// Where the content controls inside the element checked last under this one end, so that each of them
     /// is not read again from its own start tag.
     sdt_ends: Option<Arc<HashMap<usize, usize>>>,
+    /// Whether no element from the root to this one hides its text (`accepted_story_text_visible`), once asked.
+    text_visible: std::cell::Cell<Option<bool>>,
 }
 
 #[derive(Clone, Default)]

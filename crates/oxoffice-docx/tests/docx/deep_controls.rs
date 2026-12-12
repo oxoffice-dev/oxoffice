@@ -1,7 +1,8 @@
 //! Block content controls nested far below the nesting limit compare in
 //! time and memory that grow with the depth, not with its power of two.
 
-use crate::support::{doc_with_body, texts};
+use crate::support::{doc_with_body, docx_with_body, texts};
+use oxoffice_docx::Document;
 
 const AUTHOR: &str = "Author";
 const DATE: &str = "2026-01-01T00:00:00Z";
@@ -45,4 +46,18 @@ fn controls_nested_200_deep_read_compare_and_save_at_opt_level_0() {
     assert!(texts(&original).concat().contains("gamma"));
     let saved = original.to_bytes().expect("the compared document saves");
     assert!(!saved.is_empty());
+}
+
+/// The nesting of the controls is bounded by a refusal at the read: 256 levels open, one more does not, so a file
+/// nested ten thousand deep never reaches the recursive walks.
+#[test]
+fn controls_nested_past_the_limit_are_refused_at_read() {
+    let opens = |depth| Document::from_bytes(&docx_with_body(&nested_controls(depth, "alpha")));
+    assert!(opens(256).is_ok(), "256 levels open");
+    let refused = opens(257).err().expect("257 levels are refused");
+    assert!(
+        refused.to_string().contains("content-control nesting"),
+        "the refusal names the nesting: {refused}"
+    );
+    assert!(opens(10_000).is_err(), "ten thousand levels are refused");
 }
