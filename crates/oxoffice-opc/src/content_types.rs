@@ -9,6 +9,7 @@ use quick_xml::reader::NsReader;
 use quick_xml::{Writer, XmlVersion};
 
 use crate::error::{OpcError, Result};
+use crate::shared_map::SharedMap;
 
 pub const RELATIONSHIPS: &str = "application/vnd.openxmlformats-package.relationships+xml";
 pub const XML: &str = "application/xml";
@@ -92,7 +93,7 @@ pub enum ContentType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentTypes {
     pub defaults: HashMap<String, String>,
-    pub overrides: HashMap<String, String>,
+    pub overrides: SharedMap<String>,
 }
 
 impl ContentTypes {
@@ -144,7 +145,7 @@ impl ContentTypes {
 
         Ok(ContentTypes {
             defaults,
-            overrides,
+            overrides: overrides.into(),
         })
     }
 
@@ -200,7 +201,7 @@ impl ContentTypes {
         // Fall back to defaults by extension
         if let Some(dot_pos) = part_name.rfind('.') {
             let ext = &part_name[dot_pos + 1..];
-            if let Some((_, ct)) = deterministic_identity_match(&self.defaults, ext) {
+            if let Some((_, ct)) = deterministic_identity_match(self.defaults.iter(), ext) {
                 return Some(ct.as_str());
             }
         }
@@ -209,7 +210,7 @@ impl ContentTypes {
 
     /// Look up the exact override for a specific part name.
     pub fn override_for(&self, part_name: &str) -> Option<&str> {
-        deterministic_identity_match(&self.overrides, part_name)
+        deterministic_identity_match(self.overrides.iter(), part_name)
             .map(|(_, content_type)| content_type.as_str())
     }
 
@@ -307,7 +308,7 @@ impl ContentTypes {
         let changed = self
             .overrides
             .iter()
-            .filter(|(name, content_type)| read.overrides.get(*name) != Some(content_type))
+            .filter(|(name, content_type)| read.overrides.get(name) != Some(content_type))
             .collect::<Vec<_>>();
         let unique = changed.iter().all(|(name, _)| {
             self.overrides
@@ -335,7 +336,7 @@ impl ContentTypes {
         let removed = read
             .overrides
             .keys()
-            .filter(|name| !self.overrides.contains_key(*name));
+            .filter(|name| !self.overrides.contains_key(name));
         Some(
             changed
                 .into_iter()
@@ -346,8 +347,8 @@ impl ContentTypes {
     }
 
     pub(crate) fn validate_identities(&self) -> Result<()> {
-        validate_identity_map(&self.defaults)?;
-        validate_identity_map(&self.overrides)
+        validate_identity_map(self.defaults.keys())?;
+        validate_identity_map(self.overrides.keys())
     }
 
     /// Create the minimal content types shared by every OPC package.
@@ -358,7 +359,7 @@ impl ContentTypes {
 
         ContentTypes {
             defaults,
-            overrides: HashMap::new(),
+            overrides: SharedMap::new(),
         }
     }
 }
@@ -415,18 +416,17 @@ fn parse_content_type_entry(
 }
 
 fn deterministic_identity_match<'a>(
-    values: &'a HashMap<String, String>,
+    entries: impl Iterator<Item = (&'a String, &'a String)>,
     identity: &str,
 ) -> Option<(&'a String, &'a String)> {
-    values
-        .iter()
+    entries
         .filter(|(candidate, _)| candidate.eq_ignore_ascii_case(identity))
         .min_by(|(left, _), (right, _)| left.cmp(right))
 }
 
-fn validate_identity_map(values: &HashMap<String, String>) -> Result<()> {
-    let mut identities = HashSet::with_capacity(values.len());
-    for identity in values.keys() {
+fn validate_identity_map<'a>(keys: impl Iterator<Item = &'a String>) -> Result<()> {
+    let mut identities = HashSet::new();
+    for identity in keys {
         if !identities.insert(identity.to_ascii_lowercase()) {
             return Err(OpcError::InvalidContentTypes);
         }

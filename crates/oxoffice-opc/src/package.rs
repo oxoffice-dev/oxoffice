@@ -15,6 +15,7 @@ use crate::content_types::ContentTypes;
 use crate::error::{OpcError, Result};
 use crate::relationship::{Relationship, Relationships, rel_types};
 use crate::shared::Shared;
+use crate::shared_map::SharedMap;
 
 const EOCD_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
 const ZIP64_EOCD_LOCATOR_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
@@ -74,12 +75,14 @@ pub struct OpcPackage {
     /// Part-level relationships keyed by the part they belong to.
     /// Key is the part name (e.g. "/word/document.xml"),
     /// value is the parsed relationships. Each owner's relationships are
-    /// shared on their own, so the first write after a clone copies the
-    /// relationships it writes and the map's pointers, not every owner's.
-    pub part_rels: Shared<HashMap<String, Shared<Relationships>>>,
+    /// shared on their own, and the map fragment by fragment, so the first
+    /// write after a clone copies the relationships it writes and one
+    /// fragment of the map, not every owner's.
+    pub part_rels: SharedMap<Shared<Relationships>>,
     /// All parts keyed by their URI (e.g. "/word/document.xml"). The bytes
-    /// are shared, so cloning a package copies pointers, not part content.
-    pub parts: Shared<HashMap<String, Arc<Vec<u8>>>>,
+    /// are shared, and the map fragment by fragment, so cloning a package
+    /// copies pointers, and its first write one fragment of the map.
+    pub parts: SharedMap<Arc<Vec<u8>>>,
     content_types_source: Option<Arc<ContentTypesSource>>,
     /// Set only by a byte read or a reread of such a package. A hand-built
     /// package is not a baseline, and reread then uses the ZIP.
@@ -314,7 +317,7 @@ impl OpcPackage {
     /// ([`Self::record_part_rels`]) records nothing more. Answers whether
     /// the owner holds that relationship.
     pub fn set_relationship_target(&mut self, part_name: &str, id: &str, target: &str) -> bool {
-        let Some(key) = deterministic_part_key(&self.part_rels, part_name).cloned() else {
+        let Some(key) = deterministic_part_key(self.part_rels.keys(), part_name).cloned() else {
             return false;
         };
         let Some(relationship) = self
@@ -348,7 +351,7 @@ impl OpcPackage {
     /// in place ([`Self::get_part_rels_mut`] records nothing), so that the
     /// open journal puts them back. It costs that owner's relationships.
     pub fn record_part_rels(&mut self, part_name: &str) {
-        let key = deterministic_part_key(&self.part_rels, part_name)
+        let key = deterministic_part_key(self.part_rels.keys(), part_name)
             .cloned()
             .unwrap_or_else(|| part_name.to_owned());
         if let Some(journal) = &mut self.part_journal.0
@@ -370,7 +373,7 @@ impl OpcPackage {
         part_name: &str,
         mut remove: impl FnMut(&Relationship) -> bool,
     ) -> Vec<Relationship> {
-        let Some(key) = deterministic_part_key(&self.part_rels, part_name).cloned() else {
+        let Some(key) = deterministic_part_key(self.part_rels.keys(), part_name).cloned() else {
             return Vec::new();
         };
         let mut journal = self
@@ -579,7 +582,7 @@ impl OpcPackage {
         }
 
         // Parse [Content_Types].xml
-        let ct_xml = deterministic_part_key(&raw_parts, "/[Content_Types].xml")
+        let ct_xml = deterministic_part_key(raw_parts.keys(), "/[Content_Types].xml")
             .and_then(|name| raw_parts.get(name))
             .ok_or_else(|| OpcError::PartNotFound("[Content_Types].xml".into()))?;
         let content_types = ContentTypes::from_xml(ct_xml)?;
@@ -602,7 +605,8 @@ impl OpcPackage {
 
         // Parse package-level relationships: _rels/.rels
         let package_rels = if let Some(rels_xml) =
-            deterministic_part_key(&raw_parts, "/_rels/.rels").and_then(|name| raw_parts.get(name))
+            deterministic_part_key(raw_parts.keys(), "/_rels/.rels")
+                .and_then(|name| raw_parts.get(name))
         {
             Relationships::from_xml(rels_xml)?
         } else {
@@ -668,8 +672,8 @@ impl OpcPackage {
             })),
             content_types,
             package_rels,
-            part_rels: Shared::new(part_rels),
-            parts: Shared::new(parts),
+            part_rels: part_rels.into(),
+            parts: parts.into(),
             trusted_baseline: true,
             part_journal: PartJournalSlot::default(),
         })
@@ -764,7 +768,7 @@ impl OpcPackage {
             self.part_rels
                 .iter()
                 .filter(|(owner, relationships)| {
-                    !read.part_rels.get(*owner).is_some_and(|read| {
+                    !read.part_rels.get(owner).is_some_and(|read| {
                         read.ptr_eq(relationships) || read.same_as(relationships)
                     })
                 })
@@ -784,13 +788,13 @@ impl OpcPackage {
             .overrides
             .iter()
             .filter(|(name, content_type)| {
-                read.content_types.overrides.get(*name) != Some(content_type)
+                read.content_types.overrides.get(name) != Some(content_type)
             })
             .chain(
                 read.content_types
                     .overrides
                     .iter()
-                    .filter(|(name, _)| !self.content_types.overrides.contains_key(*name)),
+                    .filter(|(name, _)| !self.content_types.overrides.contains_key(name)),
             )
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>();
@@ -806,7 +810,7 @@ impl OpcPackage {
             .filter(|(name, data)| {
                 let shared = read
                     .parts
-                    .get(*name)
+                    .get(name)
                     .is_some_and(|read| Arc::ptr_eq(read, data));
                 (!shared || retyped(name))
                     && is_xml_entry(&self.content_types, name)
@@ -1055,29 +1059,29 @@ impl OpcPackage {
 
     /// Get raw bytes of a part by its URI.
     pub fn get_part(&self, part_name: &str) -> Option<&[u8]> {
-        let key = deterministic_part_key(&self.parts, part_name)?;
+        let key = deterministic_part_key(self.parts.keys(), part_name)?;
         self.parts.get(key).map(|data| data.as_slice())
     }
 
     /// Get shared raw part bytes by the same case-equivalent URI lookup as [`Self::get_part`].
     pub fn get_part_shared(&self, part_name: &str) -> Option<&Arc<Vec<u8>>> {
-        let key = deterministic_part_key(&self.parts, part_name)?;
+        let key = deterministic_part_key(self.parts.keys(), part_name)?;
         self.parts.get(key)
     }
 
     /// Return whether a case-equivalent normalized part name exists.
     pub fn contains_part(&self, part_name: &str) -> bool {
-        deterministic_part_key(&self.parts, part_name).is_some()
+        deterministic_part_key(self.parts.keys(), part_name).is_some()
     }
 
     #[cfg(feature = "digital-signatures")]
     pub(crate) fn stored_part_name(&self, part_name: &str) -> Option<&str> {
-        deterministic_part_key(&self.parts, part_name).map(String::as_str)
+        deterministic_part_key(self.parts.keys(), part_name).map(String::as_str)
     }
 
     /// Set (or replace) a part's raw bytes, owned or already shared.
     pub fn set_part(&mut self, part_name: &str, data: impl Into<Arc<Vec<u8>>>) {
-        let key = deterministic_part_key(&self.parts, part_name)
+        let key = deterministic_part_key(self.parts.keys(), part_name)
             .cloned()
             .unwrap_or_else(|| part_name.to_owned());
         self.record_part_write(&key);
@@ -1087,7 +1091,7 @@ impl OpcPackage {
     /// Remove and return a case-equivalent normalized part, with the bytes
     /// it may still share with a clone of this package.
     pub fn remove_part(&mut self, part_name: &str) -> Option<Arc<Vec<u8>>> {
-        let key = deterministic_part_key(&self.parts, part_name)?.clone();
+        let key = deterministic_part_key(self.parts.keys(), part_name)?.clone();
         self.record_part_write(&key);
         self.parts.remove(&key)
     }
@@ -1136,7 +1140,7 @@ impl OpcPackage {
 
     /// Get the relationships for a specific part.
     pub fn get_part_rels(&self, part_name: &str) -> Option<&Relationships> {
-        let key = deterministic_part_key(&self.part_rels, part_name)?;
+        let key = deterministic_part_key(self.part_rels.keys(), part_name)?;
         self.part_rels
             .get(key)
             .map(|relationships| &**relationships)
@@ -1144,7 +1148,7 @@ impl OpcPackage {
 
     /// Get mutable relationships for a case-equivalent normalized owner.
     pub fn get_part_rels_mut(&mut self, part_name: &str) -> Option<&mut Relationships> {
-        let key = deterministic_part_key(&self.part_rels, part_name)?.clone();
+        let key = deterministic_part_key(self.part_rels.keys(), part_name)?.clone();
         self.part_rels
             .get_mut(&key)
             .map(|relationships| &mut **relationships)
@@ -1152,12 +1156,12 @@ impl OpcPackage {
 
     #[cfg(feature = "digital-signatures")]
     pub(crate) fn stored_part_rels_owner(&self, part_name: &str) -> Option<&str> {
-        deterministic_part_key(&self.part_rels, part_name).map(String::as_str)
+        deterministic_part_key(self.part_rels.keys(), part_name).map(String::as_str)
     }
 
     /// Get or create the relationships for a specific part.
     pub fn get_or_create_part_rels(&mut self, part_name: &str) -> &mut Relationships {
-        let key = deterministic_part_key(&self.part_rels, part_name)
+        let key = deterministic_part_key(self.part_rels.keys(), part_name)
             .cloned()
             .unwrap_or_else(|| part_name.to_owned());
         self.part_rels.entry(key).or_default()
@@ -1166,7 +1170,7 @@ impl OpcPackage {
     /// Replaces the relationships for a part while preserving the package's
     /// existing spelling for a case-equivalent relationship owner.
     pub fn set_part_rels(&mut self, part_name: &str, relationships: Relationships) {
-        let key = deterministic_part_key(&self.part_rels, part_name)
+        let key = deterministic_part_key(self.part_rels.keys(), part_name)
             .cloned()
             .unwrap_or_else(|| part_name.to_owned());
         self.part_rels.insert(key, Shared::new(relationships));
@@ -1174,7 +1178,7 @@ impl OpcPackage {
 
     /// Remove and return relationships for a case-equivalent normalized owner.
     pub fn remove_part_rels(&mut self, part_name: &str) -> Option<Relationships> {
-        let key = deterministic_part_key(&self.part_rels, part_name)?.clone();
+        let key = deterministic_part_key(self.part_rels.keys(), part_name)?.clone();
         self.record_part_rels(&key);
         self.part_rels.remove(&key).map(Shared::into_inner)
     }
@@ -1217,8 +1221,8 @@ impl OpcPackage {
         OpcPackage {
             content_types: Shared::new(ContentTypes::minimal()),
             package_rels: Relationships::new(),
-            part_rels: Shared::default(),
-            parts: Shared::default(),
+            part_rels: SharedMap::default(),
+            parts: SharedMap::default(),
             content_types_source: None,
             trusted_baseline: false,
             part_journal: PartJournalSlot::default(),
@@ -1277,8 +1281,8 @@ impl OpcPackage {
     }
 
     pub(crate) fn validate_graph(&self) -> Result<()> {
-        validate_part_map_identities(&self.parts)?;
-        validate_part_map_identities(&self.part_rels)?;
+        validate_part_map_identities(self.parts.keys())?;
+        validate_part_map_identities(self.part_rels.keys())?;
         self.content_types.validate_identities()?;
         self.package_rels.validate_ids()?;
         for relationships in self.part_rels.values() {
@@ -1445,14 +1449,12 @@ pub(crate) fn part_identity(part_name: &str) -> String {
     normalize_part_name(part_name).to_ascii_lowercase()
 }
 
-fn deterministic_part_key<'a, T>(
-    values: &'a HashMap<String, T>,
+fn deterministic_part_key<'a>(
+    keys: impl Iterator<Item = &'a String>,
     part_name: &str,
 ) -> Option<&'a String> {
     let identity = part_identity(part_name);
-    values
-        .keys()
-        .filter(|candidate| has_part_identity(candidate, &identity))
+    keys.filter(|candidate| has_part_identity(candidate, &identity))
         .min()
 }
 
@@ -1498,9 +1500,9 @@ fn has_part_identity(candidate: &str, identity: &str) -> bool {
     candidate.eq_ignore_ascii_case(identity) || !normalized && part_identity(candidate) == identity
 }
 
-fn validate_part_map_identities<T>(values: &HashMap<String, T>) -> Result<()> {
-    let mut identities = HashSet::with_capacity(values.len());
-    let mut names = values.keys().collect::<Vec<_>>();
+fn validate_part_map_identities<'a>(keys: impl Iterator<Item = &'a String>) -> Result<()> {
+    let mut names = keys.collect::<Vec<_>>();
+    let mut identities = HashSet::with_capacity(names.len());
     names.sort_unstable();
     for name in names {
         if !identities.insert(part_identity(name)) {

@@ -420,7 +420,7 @@ fn parts_to_package(parts: Vec<FlatPart>) -> Result<OpcPackage> {
             data_parts.push(part);
         }
     }
-    let opaque_parts = alternative_format_targets(&part_rels);
+    let opaque_parts = alternative_format_targets(part_rels.iter());
     for part in data_parts {
         let expected_xml = !opaque_parts.contains(&part_identity(&part.name))
             && xml_content_type(&part.content_type);
@@ -461,7 +461,7 @@ fn parts_to_package(parts: Vec<FlatPart>) -> Result<OpcPackage> {
 
 fn write_flat_package(package: &OpcPackage) -> Result<Vec<u8>> {
     let mut parts = Vec::new();
-    let opaque_parts = alternative_format_targets(&package.part_rels);
+    let opaque_parts = alternative_format_targets(package.part_rels.iter());
     parts.push(FlatPart {
         name: "/_rels/.rels".to_owned(),
         content_type: content_types::RELATIONSHIPS.to_owned(),
@@ -1092,11 +1092,10 @@ fn namespace_is(namespace: ResolveResult<'_>, expected: &[u8]) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(value)) if value == expected)
 }
 
-fn alternative_format_targets(
-    part_relationships: &HashMap<String, Shared<Relationships>>,
+fn alternative_format_targets<'a>(
+    part_relationships: impl Iterator<Item = (&'a String, &'a Shared<Relationships>)>,
 ) -> HashSet<String> {
     part_relationships
-        .iter()
         .flat_map(|(owner, relationships)| {
             relationships.items.iter().filter_map(move |relationship| {
                 let is_internal =

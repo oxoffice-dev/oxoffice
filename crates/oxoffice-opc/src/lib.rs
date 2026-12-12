@@ -22,6 +22,7 @@ mod package;
 pub mod properties;
 pub mod relationship;
 mod shared;
+mod shared_map;
 #[cfg(feature = "digital-signatures")]
 mod signature;
 pub mod strict;
@@ -35,6 +36,7 @@ pub use package::{
 };
 pub use relationship::{Relationship, Relationships};
 pub use shared::Shared;
+pub use shared_map::SharedMap;
 #[cfg(feature = "digital-signatures")]
 pub use signature::{
     CoveredRelationship, SignatureIssue, SignatureReport, SignerCertificateIdentity,

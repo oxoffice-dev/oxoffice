@@ -725,9 +725,7 @@ impl Presentation {
             .chain(std::iter::once((slide_part.as_str(), &relationships)))
             .flat_map(|(source, items)| items.items.iter().map(move |item| (source, item)))
             .filter(|(source, relationship)| {
-                !relationship_is_external(relationship)
-                    && OpcPackage::resolve_rel_target(source, &relationship.target)
-                        .eq_ignore_ascii_case(&old_part)
+                crate::shared_parts::reaches(source, relationship, &old_part)
             })
             .count();
         let extension = old_part

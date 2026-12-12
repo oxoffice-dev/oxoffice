@@ -632,103 +632,20 @@ def deck_16n(tmp_path_factory):
 # an issue and leaves it when a fix makes it flat, which the test reports. The calls of a band have nearly the same
 # slope (measured 2026-12-12, 5 to 20 slides) and the band has a ceiling, about 1.5 times its largest slope, so that a
 # call does not get worse unseen. A commit no longer validates or parses again what it did not write (the incremental
-# commit, specs/2026-12-12-pptx-incremental-commit.md), and the relationships are shared owner by owner (#1024); what
-# is left (traced 2026-12-12 with an allocation profile, issue #999): an edit that writes the package copies, at its
-# first write, the package maps it writes (the parts, the content type overrides, the pointers of the relationship
-# map), which clones share until then; the calls that add or remove parts pay it on more maps.
+# commit, specs/2026-12-12-pptx-incremental-commit.md), and the package maps are shared fragment by fragment, so the
+# first write after a clone copies a fragment, not a map (oxoffice_opc::SharedMap). What is left (traced 2026-12-12
+# with an allocation profile, issue #999): a commit that writes the presentation part again writes its slide list (up
+# to 580 bytes a slide); a reread forgets, on a copy of the presentation relationships, the source bytes their items
+# left, on every call, as the live package keeps them (about 190 bytes a slide); an edit that adds a slide or a
+# relationship to the presentation copies its relationships. TextFrame.fit_text allocates less on every call than
+# before, but its least call at 5 slides is its first, which costs less than the others.
 GROWING_BANDS = {
-    # 0.3 to 0.9 KB a slide (73 calls: 269 to 912 bytes for each slide added from 5 to 20 slides).
-    "0.3 to 0.9 KB a slide": (1500, {
-        "AppProperties.application",
-        "AppProperties.application_version",
-        "AppProperties.characters",
-        "AppProperties.characters_with_spaces",
-        "AppProperties.company",
-        "AppProperties.hidden_slides",
-        "AppProperties.hyperlinks_changed",
-        "AppProperties.lines",
-        "AppProperties.links_up_to_date",
-        "AppProperties.manager",
-        "AppProperties.multimedia_clips",
-        "AppProperties.notes",
-        "AppProperties.pages",
-        "AppProperties.paragraphs",
-        "AppProperties.presentation_format",
-        "AppProperties.scale_crop",
-        "AppProperties.shared_document",
-        "AppProperties.slides",
-        "AppProperties.template",
-        "AppProperties.total_time",
-        "AppProperties.words",
-        "CoreProperties.author",
-        "CoreProperties.category",
-        "CoreProperties.comments",
-        "CoreProperties.content_status",
-        "CoreProperties.created",
-        "CoreProperties.identifier",
-        "CoreProperties.keywords",
-        "CoreProperties.language",
-        "CoreProperties.last_modified_by",
-        "CoreProperties.last_printed",
-        "CoreProperties.modified",
-        "CoreProperties.revision",
-        "CoreProperties.subject",
-        "CoreProperties.title",
-        "CoreProperties.version",
-        "CustomProperties.delete",
-        "CustomProperties.set",
-        "Element.replace_xml (slide)",
-        "FillFormat.solid (slide background)",
-        "Font.size (master text style)",
-        "HeaderFooter.date_format",
-        "NotesTextFrame.text",
-        "Presentation.add_comment_author",
-        "Presentation.apply_theme",
-        "ShapeClickAction.target_slide",
-        "ShapeCollection.add_chart",
-        "ShapeCollection.add_picture",
-        "ShapeCollection.remove",
-        "ShapeHyperlink.address",
-        "Slide.move_comment",
-        "Slide.move_reply",
-        "Slide.remove_comment",
-        "Slide.replace_media",
-        "Slide.reply_to_comment",
-        "Slide.resolve_comment",
-        "Slide.show_master_shapes",
-        "Slide.slide_layout",
-        "SlideLayout.follow_master_background",
-        "SlideLayout.name",
-        "SlideLayout.show_master_shapes",
-        "SlideTransition.advance_after",
-        "SlideTransition.advance_on_click",
-        "SlideTransition.direction",
-        "SlideTransition.duration",
-        "SlideTransition.type",
-        "TextFrame.auto_size (shrink)",
-        "TextFrame.fit_text",
-        "Theme.name",
-        "ThemeColors.__setitem__",
-        "ThemeFontSet.complex_script",
-        "ThemeFontSet.east_asian",
-        "ThemeFontSet.latin",
-    }),
-    # 1 to 2.8 KB a slide (33 calls: 1022 to 2804 bytes for each slide added from 5 to 20 slides).
-    "1 to 2.8 KB a slide": (4400, {
-        "Chart.has_legend",
-        "Chart.legend_overlay",
-        "Chart.legend_position",
+    # 0.3 to 0.9 KB a slide (21 calls: 294 to 885 bytes for each slide added from 5 to 20 slides).
+    "0.3 to 0.9 KB a slide": (1400, {
         "FillFormat.background (table cell)",
-        "FillFormat.picture",
         "FillFormat.solid (table cell)",
-        "HeaderFooter.date",
-        "HeaderFooter.footer",
-        "HeaderFooter.slide_number",
         "Paragraph.add_field",
-        "Presentation.embed_font",
-        "Presentation.embed_true_type_fonts",
         "Presentation.save_subset_fonts",
-        "Presentation.slide_number_start",
         "Shape.begin_connect",
         "Shape.end_connect",
         "Shape.flip_h",
@@ -736,28 +653,31 @@ GROWING_BANDS = {
         "Shape.insert_picture",
         "Shape.replace_image",
         "ShapeCollection.add_movie",
+        "ShapeCollection.add_picture",
         "ShapeCollection.align",
         "ShapeCollection.distribute",
         "ShapeCollection.duplicate",
-        "Slide.add_comment",
-        "Slide.follow_master_background",
         "Slide.notes_text",
         "Slide.remove_media",
         "SlideCollection.add_slide",
         "SlideCollection.add_slide_at",
         "SlideCollection.duplicate",
-        "SlideLayoutCollection.duplicate",
-        "SlideLayoutCollection.remove",
+        "TextFrame.fit_text",
     }),
-    # 3.1 to 4.2 KB a slide (4 calls: 3076 to 4200 bytes for each slide added from 5 to 20 slides).
-    "3.1 to 4.2 KB a slide": (6500, {
-        "Chart.replace_data",
+    # 1.1 to 3.1 KB a slide (9 calls: 1047 to 3101 bytes for each slide added from 5 to 20 slides).
+    "1.1 to 3.1 KB a slide": (4700, {
+        "FillFormat.picture",
+        "Presentation.embed_font",
+        "Presentation.embed_true_type_fonts",
         "Presentation.remove_embedded_font",
         "Presentation.remove_font",
+        "Presentation.slide_number_start",
+        "Slide.follow_master_background",
         "SlideCollection.remove",
+        "SlideLayoutCollection.remove",
     }),
-    # 11.4 KB a slide (3 calls: 11397 bytes for each slide added from 5 to 20 slides).
-    "11.4 KB a slide": (17500, {
+    # 10.3 KB a slide (3 calls: 10267 to 10267 bytes for each slide added from 5 to 20 slides).
+    "10.3 KB a slide": (15500, {
         "SlideCollection.import_slide",
         "SlideCollection.import_slide_with_diagnostics",
         "SlideCollection.import_slides",

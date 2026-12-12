@@ -447,9 +447,9 @@ impl MediaStore {
 
     /// This store, as [`MediaStore::scan`] gives it for `package`, when
     /// `package` holds the very media it holds: the same parts with the same
-    /// bytes and content types, none inserted since. Only the namers are
-    /// scanned again, so an edit that leaves the media alone does not copy
-    /// the store.
+    /// bytes and content types, none inserted since. The namers, which read
+    /// only the media part names, are this store's: an edit that leaves the
+    /// media alone copies neither the store nor its namers.
     fn carried(&self, package: &OpcPackage) -> Option<Self> {
         let mut held = 0;
         for entry in self.by_id.values().flatten() {
@@ -464,14 +464,7 @@ impl MediaStore {
             held += 1;
         }
         let media = package.parts.keys().filter(|name| is_media_part(name));
-        (media.count() == held).then(|| {
-            let (namer, media_namer) = Self::namers(package);
-            Self {
-                by_id: self.by_id.clone(),
-                namer,
-                media_namer,
-            }
-        })
+        (media.count() == held).then(|| self.clone())
     }
 
     fn namers(package: &OpcPackage) -> (MediaNamer, MediaNamer) {

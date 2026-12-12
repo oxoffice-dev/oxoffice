@@ -1,13 +1,15 @@
 //! Format-neutral image metadata and media naming.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// Allocates collision-free numbered media part names.
 #[derive(Clone, Debug)]
 pub struct MediaNamer {
     directory: String,
     stem: String,
-    occupied: HashSet<usize>,
+    /// Shared between clones until one of them names a part.
+    occupied: Arc<HashSet<usize>>,
     next: usize,
 }
 
@@ -31,7 +33,7 @@ impl MediaNamer {
         Self {
             directory,
             stem: stem.to_owned(),
-            occupied,
+            occupied: Arc::new(occupied),
             next,
         }
     }
@@ -43,7 +45,7 @@ impl MediaNamer {
         }
 
         let index = self.next;
-        self.occupied.insert(index);
+        Arc::make_mut(&mut self.occupied).insert(index);
         self.next = index.checked_add(1).unwrap_or(1);
         let separator = if self.directory == "/" { "" } else { "/" };
         format!(

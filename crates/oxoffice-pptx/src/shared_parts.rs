@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use oxoffice_opc::OpcPackage;
-use oxoffice_opc::relationship::rel_types;
+use oxoffice_opc::relationship::{Relationship, rel_types};
 
 use crate::{Error, Result, relationship_is_external, relative_part_target};
 
@@ -23,11 +23,22 @@ pub(super) fn part_users(package: &OpcPackage, target: &str) -> usize {
                 .map(|(source, items)| (source.as_str(), &**items)),
         )
         .flat_map(|(source, items)| items.items.iter().map(move |item| (source, item)))
-        .filter(|(source, item)| {
-            !relationship_is_external(item)
-                && OpcPackage::resolve_rel_target(source, &item.target).eq_ignore_ascii_case(target)
-        })
+        .filter(|(source, item)| reaches(source, item, target))
         .count()
+}
+
+/// Whether `relationship`, of the part `source`, is internal and reaches the
+/// part `target` (compared ignoring case). Resolving a target keeps its last
+/// segment unless that is empty or a dot segment, so a relationship whose
+/// last segment names another file is told apart without resolving it,
+/// which allocates: a walk over every relationship allocates only for those
+/// that name the file.
+pub(super) fn reaches(source: &str, relationship: &Relationship, target: &str) -> bool {
+    let file_name = target.rsplit('/').next().unwrap_or_default();
+    let last = relationship.target.rsplit('/').next().unwrap_or_default();
+    !relationship_is_external(relationship)
+        && (matches!(last, "" | "." | "..") || last.eq_ignore_ascii_case(file_name))
+        && OpcPackage::resolve_rel_target(source, &relationship.target).eq_ignore_ascii_case(target)
 }
 
 /// A numbered part name `{prefix}{n}{suffix}` that no part, relationship part
