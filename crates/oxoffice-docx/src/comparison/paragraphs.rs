@@ -862,11 +862,11 @@ fn compare_complex_paragraph(
         == paragraph_signature_with_options(edited, metadata.options)
         && !SourceMetadata::paragraph_contains_fields(original, metadata.options)?
     {
-        if !metadata.options.ignore_formatting
-            && paragraph_formatting(original) != paragraph_formatting(edited)
-        {
-            formatting_diagnostic(diagnostics, location.to_owned());
-        }
+        let properties_changed = !metadata.options.ignore_formatting
+            && paragraph_properties_differ(
+                original.properties.as_deref(),
+                edited.properties.as_deref(),
+            );
         for (index, (left, right)) in original.runs.iter().zip(&edited.runs).enumerate() {
             if !metadata.options.ignore_formatting && run_formatting(left) != run_formatting(right)
             {
@@ -887,25 +887,36 @@ fn compare_complex_paragraph(
                 diagnostics,
             )?;
         }
+        if properties_changed {
+            let properties =
+                paragraph_properties_xml(original, edited, location, metadata, diagnostics)?;
+            return granular_units::paragraph_with_properties(
+                original,
+                original_source,
+                &properties,
+            );
+        }
         return original_source
             .map(str::to_owned)
             .map_or_else(|| paragraph_xml(original), Ok);
     }
-    if paragraph_boundaries_differ(original, edited, metadata.options)
-        || (!metadata.options.ignore_formatting
-            && paragraph_properties_differ(
-                original.properties.as_deref(),
-                edited.properties.as_deref(),
-            ))
-    {
+    if paragraph_boundaries_differ(original, edited, metadata.options) {
         return Err(Error::Other(format!(
             "comparison cannot revise paragraph boundary structures at {location}"
         )));
     }
 
-    let source = original_source
-        .map(str::to_owned)
-        .map_or_else(|| paragraph_xml(original), Ok)?;
+    let source = if !metadata.options.ignore_formatting
+        && paragraph_properties_differ(original.properties.as_deref(), edited.properties.as_deref())
+    {
+        let properties =
+            paragraph_properties_xml(original, edited, location, metadata, diagnostics)?;
+        granular_units::paragraph_with_properties(original, original_source, &properties)?
+    } else {
+        original_source
+            .map(str::to_owned)
+            .map_or_else(|| paragraph_xml(original), Ok)?
+    };
     let run_spans = modeled_paragraph_run_spans(original, &source)?;
     if run_spans.len() != original.runs.len() {
         return Err(Error::Other(format!(

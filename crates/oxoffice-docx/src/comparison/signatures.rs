@@ -1089,25 +1089,6 @@ pub(super) fn control_content_signature_with_options(
     }
 }
 
-pub(super) fn paragraph_formatting(paragraph: &CT_P) -> Option<CT_PPr> {
-    paragraph.properties.clone().and_then(|mut properties| {
-        properties.num_id = None;
-        properties.num_ilvl = None;
-        properties.num_id_raw = None;
-        properties.num_ilvl_raw = None;
-        properties.numbering_revision = None;
-        properties.numbering_revision_xml.clear();
-        properties.numbering_revision_xml_positions.clear();
-        properties.numbering_revision_position = None;
-        properties.change = None;
-        properties.revision_xml.clear();
-        if let Some(section) = properties.sect_pr.as_mut() {
-            clear_default_orientation(section);
-        }
-        nonempty_paragraph_properties(*properties)
-    })
-}
-
 /// Row properties as the model writes them, without their revision records.
 /// An empty container, such as the `<w:trPr></w:trPr>` LibreOffice writes,
 /// reads as no properties.
