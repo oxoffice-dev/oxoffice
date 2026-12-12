@@ -136,6 +136,48 @@ fn a_heading_that_keeps_its_bookmark_and_gains_another_is_replaced_whole() {
 }
 
 #[test]
+fn a_heading_replaced_whole_after_a_section_deleted_or_inserted_before_it_keeps_its_bookmark() {
+    // The heading's bookmark names it on both sides: the deleted heading
+    // pairs with the inserted one, not with the section before it, and the
+    // bookmark written once across the two covers the heading alone.
+    let section = format!(
+        "{}{}",
+        plain_paragraph("Section text."),
+        plain_paragraph("More section text.")
+    );
+    let version = |section: &str, marks: &[(u32, &str)]| {
+        format!(
+            "{}{section}{}{}",
+            plain_paragraph("One"),
+            heading_with("Heading", marks),
+            plain_paragraph("Two")
+        )
+    };
+    for (original, edited) in [
+        (
+            version(&section, &[(1, "Kept")]),
+            version("", &[(2, "Added"), (1, "Kept")]),
+        ),
+        (
+            version("", &[(1, "Kept")]),
+            version(&section, &[(2, "Added"), (1, "Kept")]),
+        ),
+    ] {
+        let xml = compare_both_ways(&original, &edited);
+        assert_shared_bookmark_layout(&xml, "Kept", false);
+        let mut doc = doc_with_body(&original);
+        doc.compare(&doc_with_body(&edited), AUTHOR, DATE).unwrap();
+        let copy = rejected(&mut doc);
+        let kept = copy
+            .bookmarks()
+            .into_iter()
+            .find(|bookmark| bookmark.name() == Some("Kept"))
+            .expect("the heading keeps its bookmark");
+        assert_eq!(kept.text().trim_end_matches('\n'), "Heading");
+    }
+}
+
+#[test]
 fn a_paragraph_inserted_before_a_heading_that_gains_a_bookmark_is_compared() {
     // As a contents rebuilt after the insertion gives the heading a new
     // bookmark beside the one the producer wrote (Google's copy of #448).

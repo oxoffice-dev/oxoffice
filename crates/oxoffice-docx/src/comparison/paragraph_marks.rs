@@ -582,6 +582,7 @@ pub(super) fn final_paragraph<'a>(
     output.push_str(&final_paragraph_properties_xml(
         &own, &accepted, &rejected, metadata,
     )?);
+    output.push_str(&second_paragraph_properties(paragraph)?);
     let (mut children, mut published) = paragraph_children_xml(
         paragraph,
         kind == "del",

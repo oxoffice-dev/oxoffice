@@ -62,18 +62,110 @@ pub(super) fn pair_gaps_by_kind(
     original: &[String],
     edited: &[String],
 ) -> Alignment {
+    pair_gaps(aligned, original, edited, &|_, _| false)
+}
+
+/// [`pair_gaps_by_kind`] that first pairs, in each gap, the paragraphs both
+/// sides hold a bookmark in, a bookmark both inputs hold (`shared`, by id).
+///
+/// Such a bookmark names a place of the document, such as the heading of a
+/// section: the paragraph that holds it on one side is the one that holds
+/// it on the other, however far a section deleted or inserted beside it
+/// moved it in the gap. Paired by kind alone, a heading inserted again
+/// whole would pair with the first deleted paragraph of the gap, and the
+/// bookmark written once across the two (see `place_shared_bookmarks`)
+/// would cover the deleted section between them.
+pub(super) fn pair_gaps_by_kind_and_bookmark(
+    aligned: Alignment,
+    signatures: [&[String]; 2],
+    paragraphs: [&[Option<&CT_P>]; 2],
+    shared: &HashSet<i32>,
+) -> Alignment {
+    let held = |paragraphs: &[Option<&CT_P>]| {
+        paragraphs
+            .iter()
+            .map(|paragraph| {
+                paragraph
+                    .iter()
+                    .flat_map(|paragraph| &paragraph.bookmark_markers)
+                    .filter_map(|marker| marker.id())
+                    .filter(|id| shared.contains(id))
+                    .collect::<HashSet<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let (left, right) = (held(paragraphs[0]), held(paragraphs[1]));
+    pair_gaps(aligned, signatures[0], signatures[1], &|i, j| {
+        left.get(i)
+            .zip(right.get(j))
+            .is_some_and(|(left, right)| !left.is_disjoint(right))
+    })
+}
+
+fn pair_gaps(
+    aligned: Alignment,
+    original: &[String],
+    edited: &[String],
+    anchored: &dyn Fn(usize, usize) -> bool,
+) -> Alignment {
     fn kind(signature: &str) -> &str {
         signature
             .split_once(':')
             .map_or(signature, |(kind, _)| kind)
     }
+    /// The pairs of a gap that holds anchored entries: the most anchors,
+    /// then the most entries of a kind, in order.
+    fn anchored_pairs(
+        left: &[usize],
+        right: &[usize],
+        original: &[String],
+        edited: &[String],
+        anchored: &dyn Fn(usize, usize) -> bool,
+    ) -> Vec<(usize, usize)> {
+        let anchor = left.len() + right.len() + 1;
+        let weight = |i: usize, j: usize| {
+            if anchored(left[i], right[j]) {
+                Some(anchor)
+            } else {
+                (kind(&original[left[i]]) == kind(&edited[right[j]])).then_some(1)
+            }
+        };
+        let mut best = vec![vec![0usize; right.len() + 1]; left.len() + 1];
+        for i in (0..left.len()).rev() {
+            for j in (0..right.len()).rev() {
+                let skip = best[i + 1][j].max(best[i][j + 1]);
+                best[i][j] =
+                    weight(i, j).map_or(skip, |weight| skip.max(weight + best[i + 1][j + 1]));
+            }
+        }
+        let mut pairs = Vec::new();
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < left.len() && j < right.len() {
+            if weight(i, j).is_some_and(|weight| weight + best[i + 1][j + 1] == best[i][j]) {
+                pairs.push((i, j));
+                i += 1;
+                j += 1;
+            } else if best[i + 1][j] >= best[i][j + 1] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        pairs
+    }
     fn flush(
         gap: &mut (Vec<usize>, Vec<usize>),
         original: &[String],
         edited: &[String],
+        anchored: &dyn Fn(usize, usize) -> bool,
         result: &mut Alignment,
     ) {
         let (left, right) = std::mem::take(gap);
+        if left.iter().any(|&i| right.iter().any(|&j| anchored(i, j))) {
+            let pairs = anchored_pairs(&left, &right, original, edited, anchored);
+            emit(&left, &right, pairs, result);
+            return;
+        }
         let mut lcs = vec![vec![0usize; right.len() + 1]; left.len() + 1];
         for i in (0..left.len()).rev() {
             for j in (0..right.len()).rev() {
@@ -97,6 +189,11 @@ pub(super) fn pair_gaps_by_kind(
                 j += 1;
             }
         }
+        emit(&left, &right, pairs, result);
+    }
+    /// The gap's pairs, each after the entries of each side left before it,
+    /// deleted then inserted.
+    fn emit(left: &[usize], right: &[usize], pairs: Vec<(usize, usize)>, result: &mut Alignment) {
         let (mut deleted, mut inserted) = (0usize, 0usize);
         for (i, j) in pairs
             .into_iter()
@@ -115,7 +212,7 @@ pub(super) fn pair_gaps_by_kind(
     for pair in aligned {
         match pair {
             (Some(i), Some(j)) if original[i] == edited[j] => {
-                flush(&mut gap, original, edited, &mut result);
+                flush(&mut gap, original, edited, anchored, &mut result);
                 result.push(pair);
             }
             (left, right) => {
@@ -124,7 +221,7 @@ pub(super) fn pair_gaps_by_kind(
             }
         }
     }
-    flush(&mut gap, original, edited, &mut result);
+    flush(&mut gap, original, edited, anchored, &mut result);
     result
 }
 

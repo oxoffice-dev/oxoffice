@@ -81,10 +81,11 @@ fn compare_body_impl(
     let original_paragraphs = paragraphs(&original.body.content);
     let edited_paragraphs = paragraphs(&edited.body.content);
     let (aligned, carried) = replace_changed_paragraph_runs(
-        pair_gaps_by_kind(
+        pair_gaps_by_kind_and_bookmark(
             align(&original_signatures, &edited_signatures),
-            &original_signatures,
-            &edited_signatures,
+            [&original_signatures, &edited_signatures],
+            [&original_paragraphs, &edited_paragraphs],
+            &metadata.shared_bookmarks,
         ),
         &original_paragraphs,
         &edited_paragraphs,
@@ -1113,6 +1114,7 @@ pub(super) fn moved_paragraph(
     )?;
     let (mut output, closing) = paragraph_shell(metadata.paragraph_source(paragraph))?;
     output.push_str(&properties);
+    output.push_str(&second_paragraph_properties(paragraph)?);
     let (children, published) = paragraph_children_xml(paragraph, false, false, metadata)?;
     output.push_str(&crate::revision::tracked_paragraph_children(
         &children,

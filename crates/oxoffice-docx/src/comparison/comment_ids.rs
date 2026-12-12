@@ -3,11 +3,48 @@
 use super::bookmarks::{bookmark_parts, rewritten_opening, word_attributes};
 use super::*;
 
-/// A comment definition: its id, and what makes it the same comment apart
-/// from its id (its attributes and its content as written).
+/// A comment definition: its id, what makes it the same comment apart from
+/// its id (its attributes and its content as written), and what makes it the
+/// same comment, edited, under the same id (its attributes and the paragraph
+/// ids of its content).
 struct Definition {
     id: i32,
     key: Vec<u8>,
+    identity: Vec<u8>,
+}
+
+/// The `paraId` values of the paragraphs inside the comment at `index`, in
+/// document order, whatever prefix declares them.
+fn paragraph_ids(
+    tree: &crate::revision::XmlTree<'_>,
+    xml: &[u8],
+    index: usize,
+) -> Result<Vec<String>> {
+    let comment = &tree.elements[index];
+    let mut ids = Vec::new();
+    for node in &tree.elements {
+        if node.start <= comment.start || node.end > comment.end || !node.word || node.local != "p"
+        {
+            continue;
+        }
+        let mut reader =
+            oxoffice_core::xml_reader::Reader::from_reader(&xml[node.start..node.open_end]);
+        let (Event::Start(start) | Event::Empty(start)) = reader
+            .read_event()
+            .map_err(|error| Error::Other(error.to_string()))?
+        else {
+            continue;
+        };
+        for attribute in start.attributes() {
+            let attribute = attribute.map_err(|error| Error::Other(error.to_string()))?;
+            if attribute.key.local_name().as_ref() == b"paraId" {
+                let value = oxoffice_core::xml::attribute_text(&attribute)
+                    .map_err(|error| Error::Other(error.to_string()))?;
+                ids.push(value.into_owned());
+            }
+        }
+    }
+    Ok(ids)
 }
 
 /// The part that holds the comments of `document` and its definitions.
@@ -43,9 +80,11 @@ fn definitions(document: &Document) -> Result<Option<(String, Vec<Definition>)>>
         else {
             return Ok(None);
         };
+        let identity =
+            format!("{attributes:?}{:?}", paragraph_ids(&tree, xml, index)?).into_bytes();
         let mut key = format!("{attributes:?}").into_bytes();
         key.extend_from_slice(&xml[node.open_end..node.close_start]);
-        definitions.push(Definition { id, key });
+        definitions.push(Definition { id, key, identity });
     }
     Ok(Some((part, definitions)))
 }
@@ -55,8 +94,12 @@ fn definitions(document: &Document) -> Result<Option<(String, Vec<Definition>)>>
 /// whatever its id. Before comparing, the edited input's comments that the
 /// original holds written the same take the original's id for them, in its
 /// comments part and in every range mark and reference that names them. A
-/// comment the original does not hold keeps its id, or a fresh one where
-/// the original, or another comment of the edited input, uses that.
+/// comment the original holds under the same id, with the same attributes
+/// and paragraph ids, is that comment edited and keeps its id (its content
+/// is compared). Any other comment the original does not hold keeps its id,
+/// or a fresh one where the original, or another comment of the edited
+/// input, uses that: an unrelated comment never takes the id of one the
+/// original holds, which stays in the redline as written.
 pub(super) fn reconcile_comment_ids(original: &Document, edited: &mut Document) -> Result<()> {
     let (Some((_, left)), Some((comments_part, right))) =
         (definitions(original)?, definitions(edited)?)
@@ -92,23 +135,39 @@ pub(super) fn reconcile_comment_ids(original: &Document, edited: &mut Document) 
             None => kept.push(comment),
         }
     }
-    // A comment the original does not hold: its id, unless that is taken.
-    let mut allocator = None;
+    // The same comment edited: the same id, attributes and paragraph ids.
+    let mut unrelated = Vec::new();
     for comment in kept {
-        let target = if taken.contains(&comment.id) {
-            let allocator = allocator.get_or_insert_with(|| {
-                IdAllocator::new(
-                    left.iter()
-                        .chain(&right)
-                        .map(|comment| i64::from(comment.id))
-                        .chain(taken.iter().map(|&id| i64::from(id)))
-                        .collect(),
-                )
-            });
-            allocator.allocate_i32()?
+        if !taken.contains(&comment.id)
+            && left
+                .iter()
+                .any(|other| other.id == comment.id && other.identity == comment.identity)
+        {
+            taken.insert(comment.id);
+            ids.insert(comment.id, comment.id);
         } else {
-            comment.id
-        };
+            unrelated.push(comment);
+        }
+    }
+    // A comment the original does not hold: its id, unless the original or
+    // an earlier comment uses it.
+    let mut allocator = None;
+    for comment in unrelated {
+        let target =
+            if taken.contains(&comment.id) || left.iter().any(|other| other.id == comment.id) {
+                let allocator = allocator.get_or_insert_with(|| {
+                    IdAllocator::new(
+                        left.iter()
+                            .chain(&right)
+                            .map(|comment| i64::from(comment.id))
+                            .chain(taken.iter().map(|&id| i64::from(id)))
+                            .collect(),
+                    )
+                });
+                allocator.allocate_i32()?
+            } else {
+                comment.id
+            };
         taken.insert(target);
         ids.insert(comment.id, target);
     }
