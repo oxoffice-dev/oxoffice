@@ -909,7 +909,7 @@ impl PyDocument {
         self.revisions
             .commit_scopes(prepared.revision)
             .map_err(revision_to_pyerr)?;
-        self.owners = prepared.owners;
+        replace_owners(&mut self.owners, prepared.owners);
         self.indexes = prepared.indexes;
         self.snapshot_scope = Some(prepared.snapshot_scope);
         self.pending_pieces = Some(prepared.pieces.unwrap_or_default());
@@ -2220,7 +2220,7 @@ impl PyDocument {
             if let Some(owners) = relocated_property_owners(&self.owners, &locations, &items) {
                 let indexes = WordOwnerIndexes::prepare(&owners, items, projections)?;
                 self.pending_pieces = Some(pieces);
-                self.owners = owners;
+                replace_owners(&mut self.owners, owners);
                 self.indexes = indexes;
                 self.install_inner(candidate);
                 return Ok(());
@@ -2949,7 +2949,7 @@ impl PyDocument {
                 .by_generation
                 .insert(owner.owner.generation(), index);
         }
-        self.owners = owners;
+        replace_owners(&mut self.owners, owners);
         self.indexes = indexes;
         self.snapshot_scope = Some(snapshot_scope);
         self.pieces = Some(pieces);
@@ -3399,4 +3399,12 @@ impl PyDocument {
         document.install_inner(candidate);
         Ok(result)
     }
+}
+
+/// Put `next` in place of `owners`, keeping the allocation of `owners`: a
+/// vector the size of its owners would make the next owner born, by any
+/// edit after this one, copy every owner to a larger one.
+fn replace_owners(owners: &mut Vec<WordOwner>, next: Vec<WordOwner>) {
+    owners.clear();
+    owners.extend(next);
 }

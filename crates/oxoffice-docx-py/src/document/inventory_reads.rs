@@ -7,7 +7,7 @@ impl PyDocument {
         self.owners
             .iter()
             .find(
-                |owner| matches!(*owner.location(),WordOwnerLocation::Section(value) if value==index),
+                |owner| matches!(owner.route_shape(), WordOwnerLocation::Section(value) if *value == index),
             )
             .and_then(|owner| owner.content.clone())
             .ok_or_else(|| PyValueError::new_err("section furniture owner is absent"))
@@ -25,7 +25,7 @@ impl PyDocument {
             .owners
             .iter()
             .find(
-                |owner| matches!(*owner.location(),WordOwnerLocation::Section(value) if value==index),
+                |owner| matches!(owner.route_shape(), WordOwnerLocation::Section(value) if *value == index),
             )
             .and_then(|owner| owner.content.clone())
             .ok_or_else(|| PyValueError::new_err("prepared section furniture owner is absent"))

@@ -628,12 +628,14 @@ def deck_16n(tmp_path_factory):
     return Deck(edit_cost_pptx(tmp_path_factory.mktemp("scaling") / "16n.pptx", 16 * N, picture_side=600))
 
 
-# Calls whose bytes grow with the deck: over SLOPE, none over LINEAR times their bytes at N. Counting showed what the
-# clock had hidden under its 5 ms floor: 90 of the 250 calls are flat, 160 allocate 3 to 41 KB more for each slide, the
-# same calls at 20 and at 80 slides (the calls of SLIDE_ORDER at 80). A call enters GROWING with an issue and leaves it
-# when a fix makes it flat, which the test reports. The calls of a band have nearly the same slope (measured
-# 2026-12-11, 5 to 20 slides) and the band has a ceiling, about 1.5 times its largest slope, so that a call does not get
-# worse unseen; the cause of each is not traced, the library is left as it is.
+# Calls whose bytes grow with the deck: over SLOPE, none over LINEAR times their bytes at N. A call enters GROWING with
+# an issue and leaves it when a fix makes it flat, which the test reports. The calls of a band have nearly the same
+# slope (measured 2026-12-12, 5 to 20 slides) and the band has a ceiling, about 1.5 times its largest slope, so that a
+# call does not get worse unseen. Their causes (traced 2026-12-12 with an allocation profile, not fixed): an edit that
+# writes the package copies, at its first write, the package map it writes (the relationships of every part, about
+# 1.4 KB a slide, the content type overrides, the part names), which clones share until then; a commit then stages the
+# package and opens it again (Presentation::reopen), which validates every part name and relationship, hashes the
+# media again and lists the field identities of every part.
 GROWING_BANDS = {
     # 0.3 to 1.4 KB a slide (3 calls: 266 to 1419 bytes for each slide added from 5 to 20 slides).
     "0.3 to 1.4 KB a slide": (2500, {

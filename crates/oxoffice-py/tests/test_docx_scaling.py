@@ -924,28 +924,22 @@ def documents(tmp_path_factory):
 # Calls whose bytes grow with the body, measured on a build without debug assertions: over SLOPE, none over LINEAR. A
 # call enters it with an issue, and leaves it when a fix makes it flat, which the strict xfail reports as an XPASS. The
 # calls of one route have the same slope to the byte, so they are grouped by it (bytes for each paragraph added, from
-# 25 to 100 paragraphs, 2026-12-11); the same calls are over the bound at 400 paragraphs.
+# 25 to 100 paragraphs, 2026-12-12); the same calls are over the bound at 400 paragraphs.
 # Each route has a ceiling (bytes for each paragraph added, about 1.5 times its largest slope), so that a growing call
 # does not get worse unseen.
 GROWING_ROUTES = {
-    # Notes, comments, bookmarks and links: a few hundred bytes a paragraph, 306 removing a note or a comment, 347 to
-    # 616 adding a bookmark, a link, a note, a comment or a reply (cause not traced: the library is left as it is).
-    "a few hundred bytes a paragraph": (1000, {
-        "Document.remove_comment", "Document.remove_endnote", "Document.remove_footnote", "FootnoteEndnote.delete",
+    # A bookmark name checked against every bookmark: 347 to 423 bytes a paragraph adding a bookmark or a link to one
+    # (Document.bookmarks lists them all, with their text, to compare one name).
+    "checks the name against every bookmark": (1000, {
         "Document.add_bookmark", "Paragraph.add_internal_hyperlink", "Document.add_heading_hyperlink",
-        "FootnoteEndnote.add_paragraph", "Document.fill_form (legacy header field)",
-        "Document.reset_form (legacy header field)", "Document.add_comment", "Document.add_endnote",
-        "Document.reply_to", "Document.add_footnote", "FootnoteEndnote.add_table",
     }),
-    # Adds to a header, a footer or a note (1.3 to 5.1 KB a paragraph under a tracked session or in a header or footer,
-    # and the text watermark, which is a header's content).
-    "header, footer and tracked note adds": (8000, {
-        "FootnoteEndnote.add_table (tracked)", "HeaderFooter.add_paragraph", "HeaderFooter.add_table",
-        "SectionHandle.set_text_watermark", "FootnoteEndnote.add_paragraph (tracked)",
+    # Adds to a header or a footer (0.8 to 4.6 KB a paragraph, tracked or not, and the text watermark, which is a
+    # header's content): the publication of the story part reads it again from the package and gives every owner of
+    # the document a new slot (traced 2026-12-12, not fixed).
+    "header and footer adds": (7000, {
+        "HeaderFooter.add_paragraph", "HeaderFooter.add_table", "SectionHandle.set_text_watermark",
         "HeaderFooter.add_paragraph (tracked)", "HeaderFooter.add_table (tracked)",
     }),
-    # A fragment or a document brought in: 4.2 KB a paragraph.
-    "brings in a fragment": (6500, {"Document.import_fragment", "Document.insert_document"}),
 }
 GROWING = {name: ceiling for ceiling, names in GROWING_ROUTES.values() for name in names}
 

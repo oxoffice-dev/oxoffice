@@ -309,7 +309,7 @@ pub(super) fn unchanged_related_owner_parts(
 }
 
 /// The story an owner's root names, if its route is in a story.
-fn owner_root_story(owners: &[WordOwner], index: usize) -> Option<oxoffice_docx::StoryId> {
+fn owner_root_story(owners: &[WordOwner], index: usize) -> Option<&oxoffice_docx::StoryId> {
     let mut root = index;
     while let Some(parent) = owners[root].parent {
         root = parent;
@@ -318,8 +318,8 @@ fn owner_root_story(owners: &[WordOwner], index: usize) -> Option<oxoffice_docx:
         WordOwnerLocation::Paragraph(location)
         | WordOwnerLocation::Table(location)
         | WordOwnerLocation::Run(location, _)
-        | WordOwnerLocation::Hyperlink(location, _) => Some(location.story().clone()),
-        WordOwnerLocation::Cell { story, .. } => Some(story.clone()),
+        | WordOwnerLocation::Hyperlink(location, _) => Some(location.story()),
+        WordOwnerLocation::Cell { story, .. } => Some(story),
         WordOwnerLocation::Section(_) => None,
     }
 }
@@ -368,7 +368,7 @@ impl PyDocument {
         for (index, address) in locations.iter().enumerate() {
             let kept = matches[index].filter(|&before| {
                 !owner_root_story(&self.owners, before)
-                    .is_some_and(|owned| same_story_owner(&owned, story))
+                    .is_some_and(|owned| same_story_owner(owned, story))
             });
             let states = address
                 .location
@@ -586,7 +586,7 @@ impl PyDocument {
         (0..self.owners.len())
             .filter(|&key| {
                 owner_root_story(&self.owners, key)
-                    .is_some_and(|owned| same_story_owner(&owned, story))
+                    .is_some_and(|owned| same_story_owner(owned, story))
             })
             .collect()
     }
