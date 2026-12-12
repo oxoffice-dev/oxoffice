@@ -816,6 +816,84 @@ fn a_compound_border_is_drawn_as_its_bands_wherever_borders_go() {
     assert!(close((lines[0].0.1 - lines[1].0.1).abs(), 6.0), "{lines:?}");
 }
 
+/// A line two cells share is drawn once, by the edge that wins on it (ECMA-376
+/// 17.4.66): the heavier by width times style number, then the darker.
+#[test]
+fn a_line_two_cells_share_is_drawn_once_by_the_winning_edge() {
+    let tc = |borders: &str, text: &str| {
+        format!(
+            r#"<w:tc><w:tcPr><w:tcBorders>{borders}</w:tcBorders></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"#
+        )
+    };
+    let edge = |tag: &str, val: &str, sz: u32, colour: &str| {
+        format!(r#"<w:{tag} w:val="{val}" w:sz="{sz}" w:color="{colour}"/>"#)
+    };
+    // A 2 x 2 table; A and B, then C, set the edges the case gives.
+    let table = |a: &str, b: &str, c: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblBorders>{}{}</w:tblBorders></w:tblPr>"#,
+                r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
+                r#"<w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl><w:p/>"#
+            ),
+            edge("insideV", "single", 4, "000000"),
+            edge("insideH", "single", 4, "000000"),
+            tc(a, "A"),
+            tc(b, "B"),
+            tc(c, "C"),
+            tc("", "D"),
+        ))
+    };
+    let counts = |doc: &Document, rgb: (f64, f64, f64)| {
+        let lines = lines_of_colour(doc, rgb);
+        let upright = lines.iter().filter(|l| l.0.0 == l.1.0).count();
+        let widest = lines.iter().map(|l| l.2).fold(0.0, f64::max);
+        (upright, lines.len() - upright, widest)
+    };
+    let (red, blue) = ((1.0, 0.0, 0.0), (0.0, 0.0, 170.0 / 255.0));
+    // (A's edge, B's edge, C's edge, the winner's colour and what it draws:
+    // vertical lines, horizontal lines, widest), the other draws nothing.
+    let cases = [
+        // The wider of two vertical edges.
+        (
+            edge("right", "single", 24, "FF0000"),
+            edge("left", "single", 8, "0000AA"),
+            String::new(),
+            (red, (1, 0, 3.0)),
+            blue,
+        ),
+        // The same width: the darker colour.
+        (
+            edge("right", "single", 8, "FF0000"),
+            edge("left", "single", 8, "0000AA"),
+            String::new(),
+            (blue, (1, 0, 1.0)),
+            red,
+        ),
+        // A double edge outweighs a single one of its size, below it.
+        (
+            edge("bottom", "double", 8, "FF0000"),
+            String::new(),
+            edge("top", "single", 8, "0000AA"),
+            (red, (0, 2, 1.0)),
+            blue,
+        ),
+    ];
+    for (a, b, c, (colour, expected), loser) in cases {
+        let doc = table(&a, &b, &c);
+        assert_eq!(counts(&doc, colour), expected, "{a} {b} {c}");
+        assert_eq!(
+            counts(&doc, loser).0 + counts(&doc, loser).1,
+            0,
+            "{a} {b} {c}"
+        );
+    }
+    // Without a conflict the inside lines are drawn once each: one vertical
+    // line in each of the two rows, one horizontal line for each column.
+    let doc = table("", "", "");
+    assert_eq!(counts(&doc, (0.0, 0.0, 0.0)), (2, 2, 0.5));
+}
+
 #[test]
 fn the_paragraphs_of_a_note_are_spaced_like_those_of_the_body() {
     let distance = |after: u32, before: u32| {

@@ -260,6 +260,7 @@ pub(super) fn paginate_pass_from<B: LayoutBlockLike>(
                             body_index,
                             first_fragment,
                             false,
+                            false,
                         );
                         pending = rest;
                         pending_semantics = rest_semantics;
@@ -275,6 +276,13 @@ pub(super) fn paginate_pass_from<B: LayoutBlockLike>(
                         repeat_table_headers(&mut pager, &table, row_idx, body_index);
                         continue;
                     }
+                    // The row below draws the lines the two share, when it
+                    // starts on this page: it takes the room that is left, or
+                    // splits, and in both cases paints its top here.
+                    let next_row_draws_shared = table
+                        .rows
+                        .get(row_idx + 1)
+                        .is_some_and(|next| next.height <= space - pending.height + 0.01);
                     paint_flowed_table_row(
                         &mut pager,
                         &table,
@@ -283,6 +291,7 @@ pub(super) fn paginate_pass_from<B: LayoutBlockLike>(
                         body_index,
                         first_fragment,
                         true,
+                        next_row_draws_shared,
                     );
                     break;
                 }
