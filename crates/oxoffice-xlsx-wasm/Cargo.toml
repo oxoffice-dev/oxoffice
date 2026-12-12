@@ -15,6 +15,7 @@ publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+test = false
 
 [dependencies]
 # No system fonts: a browser has none, and a render must not depend on them.

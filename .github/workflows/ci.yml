@@ -86,6 +86,12 @@ jobs:
       # The legs of the test jobs are written by hand (below): no shard dropped, no guide file without a leg.
       - name: The legs of the test jobs are whole
         run: python3 scripts/check_ci_legs.py
+      # A crate whose library has `test = false` builds no unit-test binary: no test may be added to it unseen. The
+      # script that dates the sources for the compile cache has tests of its own.
+      - name: Test targets and cache dates
+        run: |
+          python3 scripts/check_test_targets.py
+          python3 scripts/test_ci_source_dates.py
       - uses: ./.github/actions/pinned-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -203,10 +209,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/pinned-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/workspace-cache
         with:
-          shared-key: test
-          save-if: false
+          mode: restore
+          leg: test
       - name: Build the CLI for the reference PDFs
         run: |
           cargo build --locked --profile scaling -p oxoffice-cli
@@ -235,10 +241,10 @@ jobs:
         with:
           python-version: "3.12"
       - uses: ./.github/actions/pinned-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/workspace-cache
         with:
-          shared-key: test
-          save-if: false
+          mode: restore
+          leg: test
       - name: Build the Python package and make the samples
         run: |
           python -m pip install --require-hashes -r .github/requirements/ci.txt
@@ -400,14 +406,16 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-      # The cache `main` saves (the Python job's filling leg, below):
-      # downloaded crates and the third-party crates of both builds. A key
+      # The cache `main` saves (the Python job's filling leg, below): the
+      # downloaded crates and the build of the third-party crates and of the
+      # workspace's own crates, which a pull request rebuilds only where its
+      # change reaches (specs/2026-12-12-workspace-compile-cache.md). A leg
       # for Linux (the whole workspace), another for macOS and Windows (the
       # crates of the system tests).
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/workspace-cache
         with:
-          shared-key: ${{ runner.os == 'Linux' && 'test' || 'system' }}
-          save-if: false
+          mode: restore
+          leg: ${{ runner.os == 'Linux' && 'test' || 'system' }}
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.152
@@ -512,22 +520,14 @@ jobs:
         shell: bash
         run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
       # Only a run on main saves the cache (the filling leg of each platform:
-      # the first shard on Linux, the system leg on macOS and Windows; on a
-      # key miss, and it compiles the Rust tests too, right after the wheel,
-      # so that the cache holds both builds); pull requests and the full
+      # the first shard on Linux, the system leg on macOS and Windows), once
+      # both builds are in: it compiles the Rust tests too, right after the
+      # wheel, so that the cache holds both; pull requests and the full
       # checks restore it.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        id: cache
+      - uses: ./.github/actions/workspace-cache
         with:
-          shared-key: ${{ runner.os == 'Linux' && 'test' || 'system' }}
-          # `== true`: a leg with no `fill` (the guide legs) must give false here, not an empty value, which
-          # the action reads as true: such a leg then saves a cache without the Rust tests' build before the
-          # filling leg does, and every Rust leg compiles the third-party crates again.
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.fill == true }}
-          # Off: a cache is saved only once both builds succeeded (the step
-          # after the compile turns it on for the rest of the job, so that a
-          # failing test still saves it).
-          cache-on-failure: false
+          mode: restore
+          leg: ${{ runner.os == 'Linux' && 'test' || 'system' }}
       - name: Build the wheel
         shell: bash
         run: |
@@ -536,7 +536,7 @@ jobs:
           maturin build --profile scaling --locked -m crates/oxoffice-py/Cargo.toml --features alloc-counter -o dist
           python -m pip install dist/*.whl
       - name: Compile the Rust tests into the cache
-        if: ${{ github.ref == 'refs/heads/main' && matrix.fill && steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ github.ref == 'refs/heads/main' && matrix.fill }}
         shell: bash
         run: |
           # What the Rust legs of this platform build on a commit: the whole workspace on Linux, the crates of the
@@ -544,12 +544,12 @@ jobs:
           packages=(--workspace $PY_CRATES --exclude oxoffice-py-support)
           if [ "$RUNNER_OS" != Linux ]; then packages=($(bash scripts/system_crates.sh)); fi
           cargo test --profile scaling --locked "${packages[@]}" --lib --test '*' --no-run
-      # Both builds are in: the cache is worth saving whatever the tests say
-      # (rust-cache's post step runs on success, or when this is 'true').
-      - name: Save the cache even if a test fails
+      # Both builds are in: the cache is worth saving whatever the tests say.
+      - uses: ./.github/actions/workspace-cache
         if: ${{ github.ref == 'refs/heads/main' && matrix.fill }}
-        shell: bash
-        run: echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+        with:
+          mode: save
+          leg: ${{ runner.os == 'Linux' && 'test' || 'system' }}
       - name: Smoke test
         shell: bash
         run: |
@@ -585,6 +585,29 @@ jobs:
               for file in ${{ matrix.apart }}; do apart+=(--ignore="$tests/$file"); done
               python -m pytest "$tests" "${apart[@]}" -q -n auto --dist worksteal --durations=10 ;;
           esac
+
+  # The caches of the workspace builds, one per commit of `main` and leg: only the two newest of each are kept, and the
+  # `Swatinem/rust-cache` caches `test` and `system` that nothing restores any more are deleted. A cache that is
+  # deleted while a run restores it is a cold build for that run, never a wrong one.
+  cache-prune:
+    name: Prune the build caches
+    needs: [python]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && !inputs.whole }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Delete the older caches
+        run: |
+          gh cache list --limit 100 --sort created_at --order desc --json id,key --jq '
+            ( [ .[] | select(.key | test("^ws1-")) ] | group_by(.key[:-40]) | map(.[2:]) | add // [] | .[].id ),
+            ( .[] | select(.key | test("^v0-rust-(test|system)-")) | .id )' \
+            | while read -r id; do gh cache delete "$id" || true; done
 
   # Every job is meant to end in under five minutes. This one lists the jobs
   # of the run with their durations on the run page, and warns for each one

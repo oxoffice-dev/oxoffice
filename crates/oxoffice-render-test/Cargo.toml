@@ -10,6 +10,9 @@ repository.workspace = true
 homepage.workspace = true
 publish = false
 
+[lib]
+test = false
+
 [dependencies]
 lopdf = { workspace = true }
 png = { workspace = true }

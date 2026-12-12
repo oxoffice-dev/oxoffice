@@ -28,6 +28,7 @@ bundled-fonts = [
 [lib]
 name = "oxoffice_cli"
 path = "src/lib.rs"
+test = false
 
 [[bin]]
 name = "oxoffice"

@@ -13,6 +13,9 @@ keywords = ["pptx", "powerpoint", "ooxml", "presentation"]
 categories = ["parser-implementations", "text-processing"]
 publish = true
 
+[lib]
+test = false
+
 [dependencies]
 oxoffice-drawing.workspace = true
 oxoffice-layout.workspace = true

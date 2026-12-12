@@ -11,6 +11,9 @@ repository.workspace = true
 homepage.workspace = true
 publish = true
 
+[lib]
+test = false
+
 [dependencies]
 oxoffice-opc.workspace = true
 quick-xml.workspace = true

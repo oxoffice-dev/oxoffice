@@ -13,6 +13,9 @@ keywords = ["pptx", "powerpoint", "ooxml", "presentation"]
 categories = ["parser-implementations", "text-processing"]
 publish = true
 
+[lib]
+test = false
+
 [features]
 default = ["default-template", "render", "system-fonts", "bundled-fonts", "svg"]
 agile-encryption = ["oxoffice-opc/agile-encryption"]
