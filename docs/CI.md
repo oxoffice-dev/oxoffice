@@ -9,58 +9,86 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   compiled with hashes: `uv pip compile --universal --python-version 3.12
   --generate-hashes X.in -o X.txt`, installed with `pip install
   --require-hashes -r X.txt`.
-- **One CI for pull requests and main** (`ci.yml`): every pull request,
-  drafts and stacked ones included, every push to `main` and every
-  dispatch run lint (with the WebAssembly check and the PowerPoint tests
-  without the `render` feature: the WebAssembly bindings build the facade,
-  so an edit must not need the rendering crates), the Rust tests, the Python
-  tests and, on Linux, `Timings` (the QUICK scaling sets). Tests build
-  without debug assertions (`--profile scaling`). Debug assertions run in
-  every local debug build and `cargo test`, in lint's pptx tests without
-  `render`, and in the full checks (the Rust tests but the writings walk, and
-  the Python tests of the Word edits made in place).
-  - **Rust tests and Python tests are separate jobs, each split into
-    shards** that run side by side: the Rust tests with cargo-nextest
-    (`--partition hash:N/3`, by test name, the tests of one binary
-    included; `.config/nextest.toml`; on Linux without the `render::`
-    tests, which run together in a fourth leg, one libtest process that
-    renders the corpus once, not once per test), the Python tests with
-    `OXOFFICE_SHARD=N/4` (`conftest.py`: a test goes to the shard its
-    id's checksum picks). Every Python shard builds the wheel itself.
-    The number of shards is in the `plan` job of `ci.yml`.
-  - **On a pull request, Linux runs the whole suites** (the Rust jobs
-    take 3 to 5 minutes, the Python shards about 3 to 4), **macOS and Windows a
-    smoke** each: the Rust tests of the code that touches
-    the operating system (`cargo nextest run --profile smoke`, the profile
-    is in `.config/nextest.toml`: files written in place, paths, the
-    command line, system fonts, the save and stack tests of the facades)
-    and a few Python test files, on a wheel built there. A pull request
-    took 6.9 minutes on the run that measured it (17 to 20 before),
-    bounded by the Linux Rust shards, then lint (5.5 minutes).
-  - **On every push to `main`, the whole suites run on Linux, macOS and
-    Windows**, sharded the same way (macOS in at most 5 jobs, the org's
-    cap on concurrent macOS jobs): a failure that only one platform shows
-    outside the smoke shows there, after the merge. No test run is
-    scheduled.
-  - **The JavaScript package and the demo page** run when the `plan` job's
-    `js` output says so (the paths in [JAVASCRIPT.md](JAVASCRIPT.md), every push
-    to `main`): two builds
-    side by side, `js-package` (the WebAssembly modules, its own cache) and
-    `js-native` (the CLI for the reference PDFs, the font list, the wheel and
-    the samples of the page, on the `test` cache it only reads), then "JavaScript package and
-    demo" (the smoke test of the tarball against that CLI, the site, the
-    Chrome check). The builds hand their output
-    on as artifacts; the CLI and the wheel share one job because together
-    they are shorter than the package build. A pull request that runs them
-    took 6.9 and 8.2 minutes on the runs that measured it (7.3 to 9.9
-    before, with a warm cache), about as long as the Linux Rust shards. See
+- **One CI for pull requests and main** (`ci.yml`): the same jobs run on
+  every pull request, drafts and stacked ones included, every push to
+  `main` and every dispatch. Each job is meant to end in under five
+  minutes ([the spec](../specs/2026-12-11-one-suite-under-five-minutes.md)).
+  - **Lint** is two jobs side by side: "Format and clippy", and "Licences,
+    WebAssembly, PowerPoint without render" (the WebAssembly bindings build
+    the facade, so an edit must not need the rendering crates).
+  - **Linux runs the whole suites**, each split into shards that run side by
+    side. The Rust tests run with cargo-nextest in 5 shards (`--partition
+    hash:N/5`, by test name, the tests of one binary included;
+    `.config/nextest.toml`) and a `render` leg: the `render::` tests run
+    together in one libtest process that renders the corpus once, not once
+    per test. The Python tests run in 6 shards (`OXOFFICE_SHARD=N/6`,
+    `conftest.py`: a test goes to the shard its id's checksum picks) and
+    three legs for the two guide files, which the shards leave out: they
+    are a few long tests, one runs every block of a guide, and in a shard
+    one of them would be that shard's floor. The Word examples are a leg,
+    the rest of that file another, the output page the third. Python
+    legs run `pytest -n auto --dist worksteal`
+    (pytest-xdist, one worker per CPU, an idle worker taking the tests
+    queued behind a long one). Every Python shard builds the wheel itself.
+    The legs are written in the `matrix` of the `rust` and `python` jobs,
+    so that they start with the run and wait for no job;
+    `scripts/check_ci_legs.py`, a step of the lint job, refuses shards
+    that are not whole and a guide file with no leg.
+  - **macOS and Windows run the system tests on every commit**, on a build
+    made there: the Rust tests in `mod system` blocks plus the stack tests
+    (`cargo nextest run --profile system`, in `.config/nextest.toml`; the
+    leg builds only the crates that hold a `mod system` block,
+    `scripts/system_crates.sh`, and fails under a floor of 57 tests: 59 on
+    macOS, 57 on Windows, where two are for Unix only), and the Python tests
+    marked
+    `system` (`pytest -m system`: the test files named in the `SYSTEM` list
+    of `conftest.py`; a name that is no file is refused). They reach the
+    operating system: files and paths, the command line as a process, the
+    stack of a thread, system fonts, error mapping. A Rust test is one
+    because of where it sits, a Python test file because the list names it
+    ([TESTING.md](TESTING.md#system-tests)).
+  - **`whole`** (a dispatch input, also how `full-checks.yml` calls
+    `ci.yml`) runs only the whole Rust and Python suites on macOS and
+    Windows, in shards (2 and 3 on macOS, 3 and 4 on Windows, each platform
+    with the guide legs), and nothing else. For a change to platform
+    code:
+    `gh workflow run ci.yml --ref BRANCH -f whole=true`.
+  - **The JavaScript package and the demo page** run when the `scope` job's
+    `js` output says so (the paths in [JAVASCRIPT.md](JAVASCRIPT.md), every
+    push to `main`): three builds side by side, `js-package` (the three
+    WebAssembly modules, post-processed side by side in
+    `scripts/build_js_package.py`; its own cache), `js-reference` (the CLI
+    for the reference PDFs and the font list) and `js-samples` (the wheel
+    and the samples of the page), both on the `test` cache they only read,
+    then two checks side by side:
+    the smoke test of the packed tarball against that CLI, and the demo
+    page in Chrome. The builds hand their output on as artifacts; the CLI
+    and the wheel build in two jobs because in one they outlast the package
+    build. See
     [the spec](../specs/2026-12-01-parallel-javascript-builds.md).
+  - **The budget**: the `budget` job ("Five-minute budget") lists the
+    duration of every job of the run on the run page and writes a warning
+    for each job over 300 seconds. It never fails a run, and a timeout is
+    not the budget.
+  - Tests build without debug assertions (`--profile scaling`). Debug
+    assertions run in every local debug build and `cargo test`, in the
+    PowerPoint tests without `render` of the second lint job, and in the
+    full checks (the Rust tests but the writings walk, and the Python tests
+    of the Word edits made in place).
+  - The scaling tests count bytes in the Python jobs, on a wheel built with
+    `--features alloc-counter` (see
+    [TESTING.md](TESTING.md#scaling-tests)).
   A push to `main` runs in full, beside the runs before it, so every merge
   has its own verdict. See
   [the spec](../specs/2026-11-28-faster-pull-request-ci.md) and
   [the earlier one](../specs/2026-11-22-one-ci-for-pull-requests-and-main.md).
-- **The full sets run on demand** (`full-checks.yml`, "Full checks", about
-  25 minutes, no schedule), on Linux but for one job:
+- **The suite stays under five minutes a job.** When the budget job warns
+  for a job on several runs, add a shard (the `matrix` of its
+  job) or make the tests cheaper. A test leaves the per-commit suite only
+  with a spec that says what replaces it.
+- **The full checks** (`full-checks.yml`, "Full checks", about 25 minutes,
+  no schedule) hold what a commit does not run, on Linux but for the last
+  set:
   - the Rust tests under debug assertions, with the whole render corpus and
     every producer's copy in the workflow walks, in one job built at
     `opt-level` 1 (the jobs of `ci.yml` build at 0): under debug assertions
@@ -72,35 +100,35 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     assertions: the checks of the bindings (every kept handle names its
     element) and the tests that make a publication fail on request run
     nowhere else. The other Python tests run on a wheel without them in
-    `ci.yml` (a sample on a pull request, the whole suites on main);
-  - every scaling call on Linux; on Windows the quick set, one call per area.
-    The slower Windows runner shows growths that the 5 ms floor of the check
-    hides on Linux: in a call outside that set, they are no longer seen;
-  - the stack of a release-profile wheel over the whole corpus.
+    `ci.yml`;
+  - the scaling tests in their timed mode (`OXOFFICE_SCALING=timed`, `-n 0`,
+    two shards of about 9 minutes): the CI counts the bytes every call
+    allocates and does not see a cost that grows in time and allocates
+    nothing, the clock does ([TESTING.md](TESTING.md#scaling-tests));
+  - the stack of a release-profile wheel over the whole corpus;
+  - the whole Rust and Python suites on macOS and Windows (`ci.yml` called
+    with `whole`).
 
   The render is the same bytes on every platform and the walks are
-  platform-free, so macOS and Windows run the tests in `ci.yml` only.
+  platform-free, so macOS and Windows run the whole suites and no more.
 - **The full checks do not grow.** Their budget is about 23 minutes a
   job on an ordinary runner (a slow one takes up to 27, for the unchanged
   jobs too); a set added to them takes the place of another or runs a
   sample, and the pull request that adds one says which, with the timings
   of a run on its branch. Before splitting a job, look at what it computes
   twice and at the `opt-level` of its build.
-- **When to run them**: before a release ([RELEASE.md](RELEASE.md)), and
-  on a pull request whose change the CI of pull requests does not cover: a
-  call that leaves or joins `GROWING`, a change to the corpus walks, a
-  snapshot, the render. Run it on a branch or
-  a tag with `gh workflow run full-checks.yml --ref BRANCH`; to find the
+- **When they run**: the release runs them as a gate, beside its build
+  jobs ([RELEASE.md](RELEASE.md)); and on dispatch on any branch or tag,
+  for a pull request whose change the CI of a commit does not cover (a
+  change to the corpus walks, a snapshot, the render), or on `main` between
+  two releases: `gh workflow run full-checks.yml --ref REF`. To find the
   commit that broke it, push a branch at each candidate commit and run it
-  there. On `main` with `-f report=true`, a failure opens or comments one
-  issue labelled `ci-full-checks`, closed by the next green reporting run;
-  whoever sees it fixes it the same day. Another workflow can call it with
-  `workflow_call`, granting `issues: write`.
+  there.
 - **Merge only once `gh pr checks` is all green**: `main` requires no status
   check, so nothing stops a merge whose macOS or Windows run is red or still
-  queued. The smoke of those two is not the whole suites, so a failure only
-  one platform shows lands on `main` by design, and a red CI run on `main`
-  opens no issue: whoever merged watches the run on `main`
+  queued. Those two run the system tests, not the whole suites, so a
+  failure only one platform shows outside them surfaces at the release (or
+  with `-f whole=true`), and a red CI run on `main` opens no issue: whoever merged watches the run on `main`
   (`gh run list --branch main`) and fixes a red one the same day.
 - **A change of base to `main` runs nothing**, whether GitHub moves a stacked
   pull request when its base merges or the author changes it by hand. Push a
@@ -116,13 +144,16 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   request, and the skills follow at the next release.
 - **Rust caches are saved by runs on `main` only** (pushes, a dispatch on
   `main`), even when a test fails after the compile; pull requests and the
-  full checks restore them and save nothing. One key, `test`, holds the
-  third-party crates of the wheel build and of the test build; on a key
-  miss, the first Python shard of each platform on `main` compiles the Rust
-  tests right after its wheel, so that it saves both, and only once both
-  builds have succeeded. A new pull request used to save
-  about 2.25 GB of caches that only its own later runs could read: five of
-  them filled the 10 GB of the Actions cache and evicted `main`'s.
+  full checks restore them and save nothing. One key a platform holds the
+  third-party crates of the wheel build and of the test build: `test` on
+  Linux (the whole workspace), `system` on macOS and Windows (the crates of
+  the system tests: fewer crates selected means other features of the
+  third-party crates). On a key miss, the filling Python leg on `main` (the
+  first shard on Linux, the system leg on macOS and Windows) compiles the
+  Rust tests right after its wheel, so that it saves both, and only once
+  both builds have succeeded. A pull request that saved would write about 2.25 GB of
+  caches that only its own later runs could read: five of them would fill
+  the 10 GB of the Actions cache and evict `main`'s.
 - **The cache key changes only with the code**: `Swatinem/rust-cache`
   hashes the version of every installed toolchain, and the runner images
   carry a stable Rust of their own, so every job that restores a Rust cache
@@ -143,10 +174,9 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   test jobs build without debug assertions but only their own targets and
   features: an item under `#[cfg(debug_assertions)]` used or re-exported
   without the cfg, or crate-private code dead without it, fails here.
-- **Python tests run in parallel** (`pytest -n auto`, pytest-xdist, one
-  worker per CPU). A test writes only under `tmp_path` (or
-  `tmp_path_factory`). The scaling tests stay sequential: their timings need
-  a quiet runner.
+- **Python tests run in parallel**, so a test writes only under `tmp_path`
+  (or `tmp_path_factory`). The scaling tests run in them like the others:
+  they count allocated bytes, which the load of the runner does not change.
 - On macOS the test jobs set `MACOSX_DEPLOYMENT_TARGET=11.0`, the value
   maturin builds the wheel with, meant to let `cargo test` share the units
   both builds have in common. On a warm run it did not: the workspace

@@ -83,45 +83,6 @@ fn docx_validate_json_gives_the_verdict_with_its_errors_and_warnings() {
 }
 
 #[test]
-fn docx_validate_json_keeps_the_failing_exit_status() {
-    // A style id no style defines is an error, a numbering instance the
-    // document does not define a warning.
-    let source = corpus("word/contract.docx");
-    let mut package =
-        oxoffice_opc::OpcPackage::from_reader(Cursor::new(fs::read(source).unwrap())).unwrap();
-    let mut xml =
-        String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec()).unwrap();
-    for (attribute, value) in [
-        ("<w:pStyle w:val=\"", "NoSuchStyle"),
-        ("<w:numId w:val=\"", "4242"),
-    ] {
-        let at = xml.find(attribute).expect("the attribute") + attribute.len();
-        let end = at + xml[at..].find('"').unwrap();
-        xml.replace_range(at..end, value);
-    }
-    package.set_part("/word/document.xml", xml.into_bytes());
-    let mut bytes = Cursor::new(Vec::new());
-    package.write_to(&mut bytes).unwrap();
-    let path = scratch("docx-invalid").join("contract.docx");
-    fs::write(&path, bytes.into_inner()).unwrap();
-
-    let output = oxoffice(&["docx", "validate", "--json"], &[&path]);
-    assert_eq!(output.status.code(), Some(1));
-    let record: Value = serde_json::from_slice(&output.stdout).expect("one JSON record");
-    assert_eq!(record["schema"], 1);
-    assert_eq!(record["valid"], false);
-    let holds = |key: &str, text: &str| {
-        record[key]
-            .as_array()
-            .unwrap_or_else(|| panic!("{key} in {record}"))
-            .iter()
-            .any(|issue| issue.as_str().unwrap().contains(text))
-    };
-    assert!(holds("errors", "NoSuchStyle"), "{record}");
-    assert!(holds("warnings", "4242"), "{record}");
-}
-
-#[test]
 fn docx_convert_json_lists_the_files_written_with_their_pages() {
     let dir = scratch("docx-convert");
     let report = corpus("word/report.docx");
@@ -268,16 +229,6 @@ fn pptx_diff_json_gives_the_counts_and_differences_docx_diff_gives() {
 }
 
 #[test]
-fn pptx_validate_json_gives_the_verdict_with_its_issues() {
-    let deck = corpus("powerpoint/deck.pptx");
-    let record = json_record(&oxoffice(&["pptx", "validate", "--json"], &[&deck]));
-    assert_eq!(record["file"], deck.display().to_string());
-    assert_eq!(record["valid"], true);
-    assert_eq!(record["errors"], serde_json::json!([]));
-    assert_eq!(record["warnings"], serde_json::json!([]));
-}
-
-#[test]
 fn pptx_convert_json_lists_the_files_written_with_their_slides() {
     let dir = scratch("pptx-convert");
     let deck = corpus("powerpoint/deck.pptx");
@@ -376,20 +327,6 @@ fn pptx_convert_names_the_slide_each_image_of_a_range_holds() {
 }
 
 #[test]
-fn pptx_render_json_lists_each_slide_image() {
-    let dir = scratch("pptx-render");
-    let deck = corpus("powerpoint/deck.pptx");
-    let record = json_record(&oxoffice(
-        &["pptx", "render", "--slide", "2", "--json", "-o"],
-        &[&dir, &deck],
-    ));
-    assert_eq!(record["file"], deck.display().to_string());
-    assert_eq!(record["format"], "png");
-    assert_eq!(record["dpi"], 150.0);
-    assert_outputs(&record, "slides", &[&[2]]);
-}
-
-#[test]
 fn pptx_thumbnail_json_names_the_image_of_slide_one() {
     let dir = scratch("pptx-thumbnail");
     let deck = corpus("powerpoint/deck.pptx");
@@ -411,4 +348,71 @@ fn pptx_thumbnail_json_names_the_image_of_slide_one() {
         / 12_700.0;
     let dpi = record["dpi"].as_f64().expect("dpi");
     assert_eq!((dpi * width_points / 72.0).round(), 320.0, "{record}");
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn docx_validate_json_keeps_the_failing_exit_status() {
+        // A style id no style defines is an error, a numbering instance the
+        // document does not define a warning.
+        let source = corpus("word/contract.docx");
+        let mut package =
+            oxoffice_opc::OpcPackage::from_reader(Cursor::new(fs::read(source).unwrap())).unwrap();
+        let mut xml =
+            String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec()).unwrap();
+        for (attribute, value) in [
+            ("<w:pStyle w:val=\"", "NoSuchStyle"),
+            ("<w:numId w:val=\"", "4242"),
+        ] {
+            let at = xml.find(attribute).expect("the attribute") + attribute.len();
+            let end = at + xml[at..].find('"').unwrap();
+            xml.replace_range(at..end, value);
+        }
+        package.set_part("/word/document.xml", xml.into_bytes());
+        let mut bytes = Cursor::new(Vec::new());
+        package.write_to(&mut bytes).unwrap();
+        let path = scratch("docx-invalid").join("contract.docx");
+        fs::write(&path, bytes.into_inner()).unwrap();
+
+        let output = oxoffice(&["docx", "validate", "--json"], &[&path]);
+        assert_eq!(output.status.code(), Some(1));
+        let record: Value = serde_json::from_slice(&output.stdout).expect("one JSON record");
+        assert_eq!(record["schema"], 1);
+        assert_eq!(record["valid"], false);
+        let holds = |key: &str, text: &str| {
+            record[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("{key} in {record}"))
+                .iter()
+                .any(|issue| issue.as_str().unwrap().contains(text))
+        };
+        assert!(holds("errors", "NoSuchStyle"), "{record}");
+        assert!(holds("warnings", "4242"), "{record}");
+    }
+
+    #[test]
+    fn pptx_validate_json_gives_the_verdict_with_its_issues() {
+        let deck = corpus("powerpoint/deck.pptx");
+        let record = json_record(&oxoffice(&["pptx", "validate", "--json"], &[&deck]));
+        assert_eq!(record["file"], deck.display().to_string());
+        assert_eq!(record["valid"], true);
+        assert_eq!(record["errors"], serde_json::json!([]));
+        assert_eq!(record["warnings"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn pptx_render_json_lists_each_slide_image() {
+        let dir = scratch("pptx-render");
+        let deck = corpus("powerpoint/deck.pptx");
+        let record = json_record(&oxoffice(
+            &["pptx", "render", "--slide", "2", "--json", "-o"],
+            &[&dir, &deck],
+        ));
+        assert_eq!(record["file"], deck.display().to_string());
+        assert_eq!(record["format"], "png");
+        assert_eq!(record["dpi"], 150.0);
+        assert_outputs(&record, "slides", &[&[2]]);
+    }
 }

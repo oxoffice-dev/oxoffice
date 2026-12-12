@@ -172,7 +172,7 @@ by type.
 cargo check -p <crate> --all-targets
 cargo test -p <crate>                     # one crate
 cargo test -p <crate> --test <binary>     # one integration binary, `<module>::` after it for one module
-cargo nextest run --profile smoke ...     # what macOS and Windows run on a pull request (CI uses cargo-nextest)
+cargo nextest run --profile system ...    # the system tests, what macOS and Windows run on every commit (CI uses cargo-nextest)
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --workspace --all-targets --all-features --profile scaling -- -D warnings   # without debug assertions, as lint does
 cargo fmt --all
@@ -226,7 +226,12 @@ itself is `oxoffice_cli_support::api`.
 - Run the tests you touched locally (`cargo test -p <crate>` runs the unit
   tests in `src/` too). CI runs the unit tests (`--lib`), the integration
   tests (`--test '*'`) and the Python tests; the unit tests gated on debug
-  assertions run in the full checks.
+  assertions run in the full checks. A Rust test that reaches the operating
+  system (files and paths, the command line as a process, fonts, the stack of
+  a thread, error mapping) goes in a `mod system { use super::*; ... }` block
+  of its test file, a Python test file that does in `SYSTEM` of `conftest.py`:
+  macOS and Windows run those on every commit, the rest at the release
+  ([TESTING.md](TESTING.md#system-tests)).
 - The JavaScript package and the demo page (`site/`): [JAVASCRIPT.md](JAVASCRIPT.md).
 - Never `cargo clean` the shared target directory. Use one target
   directory per worktree.
@@ -361,11 +366,14 @@ merge variant).
 
 ## CI
 
-- A pull request runs lint, the Rust and Python tests on Linux and a smoke on
-  macOS and Windows; a push to `main` runs the whole suites on the three. The
-  full sets (about 25 minutes) run on demand: before a release, and on a pull
-  request that moves `GROWING`, the corpus walks, a snapshot or the render
-  (`gh workflow run full-checks.yml --ref BRANCH`).
+- Every pull request, every push to `main` and every dispatch run the same
+  jobs, each meant to end in under five minutes: lint, the whole Rust and
+  Python suites on Linux, the system tests on macOS and Windows. The full
+  sets (about 25 minutes) run as a gate of the release, and on dispatch on a
+  pull request that moves the corpus walks, a snapshot or the render
+  (`gh workflow run full-checks.yml --ref BRANCH`). A change to platform code
+  runs the whole suites on macOS and Windows with
+  `gh workflow run ci.yml --ref BRANCH -f whole=true`.
 - Nothing on `main` stops a merge while a check is red or queued: whoever merges
   waits for `gh pr checks` to be all green, then watches the run on `main`
   (`gh run list --branch main`) and fixes a red one the same day.

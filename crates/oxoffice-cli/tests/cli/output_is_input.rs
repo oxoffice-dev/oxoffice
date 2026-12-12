@@ -35,10 +35,14 @@ fn assert_replace_refuses_its_input(family: &str, path: &Path) {
     assert_eq!(fs::read(path).unwrap(), before, "{family}: input changed");
 }
 
-#[test]
-fn replace_refuses_to_write_over_its_input() {
-    let report = copy_of("word/report.docx", "report.docx");
-    assert_replace_refuses_its_input("docx", &report);
-    assert_replace_refuses_its_input("pptx", &copy_of("powerpoint/deck.pptx", "deck.pptx"));
-    let _ = fs::remove_dir_all(report.parent().unwrap());
+mod system {
+    use super::*;
+
+    #[test]
+    fn replace_refuses_to_write_over_its_input() {
+        let report = copy_of("word/report.docx", "report.docx");
+        assert_replace_refuses_its_input("docx", &report);
+        assert_replace_refuses_its_input("pptx", &copy_of("powerpoint/deck.pptx", "deck.pptx"));
+        let _ = fs::remove_dir_all(report.parent().unwrap());
+    }
 }

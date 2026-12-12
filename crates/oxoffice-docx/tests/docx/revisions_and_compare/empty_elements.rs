@@ -432,3 +432,38 @@ fn a_paragraph_holding_an_empty_text_written_with_an_end_tag_is_compared() {
         |_, _| {},
     );
 }
+
+// ---- Empty paragraphs, in every form a producer writes them ----
+
+#[test]
+fn an_empty_paragraph_compares_whichever_way_it_is_written() {
+    let text = |text: &str| format!(r#"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+    let edited_body = format!("{}{}", text("Mid CHANGED."), text("Moved"));
+    for form in [
+        "<w:p/>",
+        "<w:p></w:p>",
+        "<w:p> </w:p>",
+        r#"<w:p w:rsidR="00A00001"></w:p>"#,
+        "<w:p><w:pPr></w:pPr></w:p>",
+    ] {
+        let original_body = format!("{form}{}{}", text("Mid."), text("Moved"));
+        for granularity in [
+            ComparisonGranularity::Run,
+            ComparisonGranularity::Word,
+            ComparisonGranularity::Character,
+        ] {
+            let context = format!("{form}, {granularity:?}");
+            let mut doc = doc_with_body(&original_body);
+            let options = ComparisonOptions {
+                granularity,
+                ..Default::default()
+            };
+            doc.compare_with_options(&doc_with_body(&edited_body), AUTHOR, DATE, &options)
+                .unwrap_or_else(|error| panic!("{context}: {error}"));
+            let wanted = texts(&reopen(&mut doc_with_body(&edited_body)));
+            assert_eq!(texts(&accepted(&mut doc)), wanted, "{context}");
+            let original = texts(&reopen(&mut doc_with_body(&original_body)));
+            assert_eq!(texts(&rejected(&mut doc)), original, "{context}");
+        }
+    }
+}

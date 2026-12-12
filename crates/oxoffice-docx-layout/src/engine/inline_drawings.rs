@@ -22,11 +22,19 @@ pub(super) fn push_inline_drawing(
     let height = inline.extent_cy.to_pt();
     // A picture also carries a `pic:spPr`, so a parsed shape alone does not
     // make a text box: an embed id makes a picture, and that wins.
-    let shape = inline
-        .shape
-        .as_ref()
-        .filter(|_| inline.embed_id.is_empty() && inline.chart_rel_id.is_none());
-    let item = if let Some(relationship_id) = inline.chart_rel_id.as_deref() {
+    let shape = inline.shape.as_ref().filter(|_| {
+        inline.embed_id.is_empty() && inline.chart_rel_id.is_none() && inline.vml.is_none()
+    });
+    let item = if let Some(vml) = inline.vml.as_deref() {
+        InlineItem::Group {
+            width,
+            height,
+            // Like a picture, it stands on the baseline.
+            baseline: Some(height),
+            math: false,
+            group: super::vml_shapes::vml_group(vml, media, diagnostics),
+        }
+    } else if let Some(relationship_id) = inline.chart_rel_id.as_deref() {
         InlineItem::Group {
             width,
             height,
@@ -54,11 +62,23 @@ pub(super) fn push_inline_drawing(
         }
     } else {
         media.record_picture_draw_owner(&inline.embed_id);
-        InlineItem::Image {
-            form_mark,
-            width,
-            height,
-            media_id: media.id_for_relationship_with_diagnostic(&inline.embed_id, diagnostics),
+        let media_id = media.id_for_relationship_with_diagnostic(&inline.embed_id, diagnostics);
+        match inline.source_rect.and_then(|crop| {
+            super::cropped_picture::cropped_picture(&crop, width, height, media_id, media)
+        }) {
+            Some(group) => InlineItem::Group {
+                width,
+                height,
+                baseline: None,
+                math: false,
+                group,
+            },
+            None => InlineItem::Image {
+                form_mark,
+                width,
+                height,
+                media_id,
+            },
         }
     };
     if let Some(alternate_text) = inline

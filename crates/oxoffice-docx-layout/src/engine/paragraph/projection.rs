@@ -79,7 +79,7 @@ pub(super) fn bind_prepared_runs<'a>(
                 if let (RunContent::Field(field), Some(source_index)) =
                     (&run.content[*slot], source_index)
                 {
-                    let mut pending = vec![field];
+                    let mut pending = vec![&**field];
                     let mut next = *source_index;
                     while let Some(field) = pending.pop() {
                         field_indices.insert(std::ptr::from_ref(field), next);
@@ -110,7 +110,7 @@ pub(super) fn compute_fields(
         for content in &projected.run.content {
             if let RunContent::Field(field) = content {
                 let source = source_node
-                    .zip(field_indices.get(&std::ptr::from_ref(field)).copied())
+                    .zip(field_indices.get(&std::ptr::from_ref(&**field)).copied())
                     .map(|(node, index)| FieldSource { node, index });
                 let computed = if matches!(
                     projected.revision,
@@ -120,7 +120,7 @@ pub(super) fn compute_fields(
                 } else {
                     computed_layout_field(field, source, source_node, input, num_state, diagnostics)
                 };
-                computed_fields.insert(std::ptr::from_ref(field), computed);
+                computed_fields.insert(std::ptr::from_ref(&**field), computed);
             }
         }
     }
@@ -165,7 +165,7 @@ pub(super) fn stored_displays(
             }
             let cache = stored_note_cache_runs(
                 field,
-                projected.run.properties.as_ref(),
+                projected.run.properties.as_deref(),
                 input.revision_view,
                 source,
                 matches!(

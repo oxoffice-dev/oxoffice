@@ -524,15 +524,19 @@ fn the_tasks_page_lists_every_command_and_a_search_finds_its_section() {
     assert!(text.contains("- comment: "), "{text}");
 }
 
-#[test]
-fn python_says_the_standalone_binary_has_none() {
-    let output = oxoffice(&["python"]);
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("runs without Python"), "{stderr}");
-    assert!(
-        stderr.contains(&format!("oxoffice=={}", env!("CARGO_PKG_VERSION"))),
-        "{stderr}"
-    );
+mod system {
+    use super::*;
+
+    #[test]
+    fn python_says_the_standalone_binary_has_none() {
+        let output = oxoffice(&["python"]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("runs without Python"), "{stderr}");
+        assert!(
+            stderr.contains(&format!("oxoffice=={}", env!("CARGO_PKG_VERSION"))),
+            "{stderr}"
+        );
+    }
 }

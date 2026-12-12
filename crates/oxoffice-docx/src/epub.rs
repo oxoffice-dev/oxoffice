@@ -2575,7 +2575,7 @@ fn render_body_projection(content: &BodyContent) -> Option<BodyContent> {
 fn render_paragraph_projection(paragraph: &CT_P) -> CT_P {
     let mut properties = paragraph
         .properties
-        .as_ref()
+        .as_deref()
         .map(render_paragraph_properties);
     if properties
         .as_ref()
@@ -2590,7 +2590,7 @@ fn render_paragraph_projection(paragraph: &CT_P) -> CT_P {
     // insertions, smart tags and custom XML included, deleted ones left out.
     let view = paragraph.accepted_view();
     CT_P {
-        properties,
+        properties: properties.map(Box::new),
         runs: view.runs.iter().map(render_run_projection).collect(),
         hyperlinks: view
             .hyperlinks
@@ -2652,7 +2652,11 @@ fn render_paragraph_properties(
 
 fn render_run_projection(run: &CT_R) -> CT_R {
     CT_R {
-        properties: run.properties.as_ref().map(render_run_properties),
+        properties: run
+            .properties
+            .as_deref()
+            .map(render_run_properties)
+            .map(Box::new),
         content: run.content.iter().map(render_run_content).collect(),
         extra_xml: Vec::new(),
         extra_xml_positions: Vec::new(),
@@ -2712,7 +2716,7 @@ fn render_run_content(content: &RunContent) -> RunContent {
         RunContent::Field(field) => {
             let mut projected = Field::new("", &field.cached_result);
             projected.dirty = field.dirty;
-            RunContent::Field(projected)
+            RunContent::Field(Box::new(projected))
         }
         RunContent::FootnoteRef { id, custom_mark } => RunContent::FootnoteRef {
             id: *id,
@@ -2796,6 +2800,7 @@ fn render_drawing_projection(drawing: &CT_Drawing) -> CT_Drawing {
         raw_xml: None,
         doc_pr_id_unallocated: false,
         shape: None,
+        vml: None,
     })
 }
 
@@ -2809,7 +2814,8 @@ fn render_table_projection(table: &CT_Tbl) -> CT_Tbl {
                 borders: source.borders.clone(),
                 shading: source.shading.as_ref().map(render_shading_projection),
                 ..Default::default()
-            }),
+            })
+            .map(Box::new),
         grid: None,
         // Rows and cells that content controls wrap are exported in place.
         rows: table

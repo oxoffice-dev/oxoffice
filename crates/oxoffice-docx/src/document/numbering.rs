@@ -732,11 +732,11 @@ impl Document {
     #[doc(hidden)]
     pub fn list_item_paragraph(text: &str, num_id: u32, level: u32) -> CT_P {
         let mut p = Self::detached_text_paragraph(text);
-        p.properties = Some(CT_PPr {
+        p.properties = Some(Box::new(CT_PPr {
             num_id: Some(num_id),
             num_ilvl: Some(level),
             ..Default::default()
-        });
+        }));
         p
     }
 
@@ -2119,7 +2119,7 @@ fn shown_numbering(styles: &CT_Styles, paragraph: &CT_P) -> Option<(u32, u32)> {
     let direct = CT_PPr::default();
     super::numbering_types::effective_numbering_reference(
         styles,
-        paragraph.properties.as_ref().unwrap_or(&direct),
+        paragraph.properties.as_deref().unwrap_or(&direct),
     )
 }
 

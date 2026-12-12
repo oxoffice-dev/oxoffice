@@ -2459,7 +2459,11 @@ impl PyDocument {
     /// are tagged for screen readers. Pictures in PNG (interlaced too) and JPEG are drawn. A chart number format
     /// oxoffice cannot apply draws its labels as General, with a diagnostic, and Wingdings 2 bullets are mapped to
     /// Unicode. Every render has a ``..._with_diagnostics`` twin that returns ``(result, diagnostics)``.
-    #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", fillable_forms = false))]
+    ///
+    /// comments="margin" prints the comments of the body in a pane on the right of each page, as Word prints its
+    /// markup; the page shrinks to leave room on the same paper. The default is "none". It excludes fillable_forms
+    /// (ValueError), as does any other value than "none" or "margin".
+    #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none", fillable_forms = false))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf<'py>(
         &self,
@@ -2471,11 +2475,12 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
         fillable_forms: bool,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let mut options = parse_render_options(revision_view, revision_style)?;
+        let mut options = parse_render_options(revision_view, revision_style, comments)?;
         options = with_font_switches(options, system_fonts, bundled_fonts_only)?;
-        options.fillable_forms = check_fillable_forms(fillable_forms, revision_view)?;
+        options.fillable_forms = check_fillable_forms(fillable_forms, revision_view, comments)?;
         let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
         let font_refs = caller_fonts.as_ref().map(|files| {
             files
@@ -2496,8 +2501,9 @@ impl PyDocument {
     /// is a tuple of strings such as the font substitutions made (for example ``"Font 'Calibri' substituted: selected
     /// 'Carlito' from the bundled tier"``). ``revision_view`` is ``"accepted"`` (default) or ``"tracked"``,
     /// ``revision_style`` ``"plain"`` or ``"legal"`` (only with ``"tracked"``), and ``fillable_forms`` (only with
-    /// ``"accepted"``) writes form fields as fillable.
-    #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", fillable_forms = false))]
+    /// ``"accepted"``) writes form fields as fillable. ``comments`` is ``"none"`` (default) or ``"margin"``, as for
+    /// ``to_pdf``.
+    #[pyo3(signature = (*, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none", fillable_forms = false))]
     #[allow(clippy::too_many_arguments)]
     fn to_pdf_with_diagnostics<'py>(
         &self,
@@ -2509,11 +2515,12 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
         fillable_forms: bool,
     ) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyTuple>)> {
-        let mut options = parse_render_options(revision_view, revision_style)?;
+        let mut options = parse_render_options(revision_view, revision_style, comments)?;
         options = with_font_switches(options, system_fonts, bundled_fonts_only)?;
-        options.fillable_forms = check_fillable_forms(fillable_forms, revision_view)?;
+        options.fillable_forms = check_fillable_forms(fillable_forms, revision_view, comments)?;
         let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
         let font_refs = caller_fonts.as_ref().map(|files| {
             files
@@ -2560,8 +2567,8 @@ impl PyDocument {
 
     /// Render the page at the zero-based ``page_index`` to PNG at ``dpi`` (default 150) and return the ``bytes``, or
     /// ``None`` when the document has no such page. ``revision_view`` is ``"accepted"`` (default) or ``"tracked"``,
-    /// ``revision_style`` ``"plain"`` or ``"legal"`` (tracked view only); the font arguments are those of ``to_pdf``.
-    #[pyo3(signature = (page_index, dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain"))]
+    /// ``revision_style`` ``"plain"`` or ``"legal"`` (tracked view only); the font arguments and ``comments`` are those of ``to_pdf``.
+    #[pyo3(signature = (page_index, dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none"))]
     #[allow(clippy::too_many_arguments)]
     fn render_page_to_png<'py>(
         &self,
@@ -2575,8 +2582,9 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-        let mut options = parse_render_options(revision_view, revision_style)?;
+        let mut options = parse_render_options(revision_view, revision_style, comments)?;
         options = with_font_switches(options, system_fonts, bundled_fonts_only)?;
         let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
         let font_refs = caller_fonts.as_ref().map(|files| {
@@ -2601,7 +2609,8 @@ impl PyDocument {
 
     /// Like ``render_page_to_png``, returning ``(png, diagnostics)``: the PNG ``bytes`` (``None`` for a page that
     /// does not exist) and a tuple of ``str`` messages about the render, such as a font that was substituted.
-    #[pyo3(signature = (page_index, dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain"))]
+    /// ``comments="margin"`` prints the comments in a pane on the right of each page, as for ``to_pdf``.
+    #[pyo3(signature = (page_index, dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none"))]
     #[allow(clippy::too_many_arguments)]
     fn render_page_to_png_with_diagnostics<'py>(
         &self,
@@ -2615,8 +2624,9 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
     ) -> PyResult<(Option<Bound<'py, PyBytes>>, Bound<'py, PyTuple>)> {
-        let mut options = parse_render_options(revision_view, revision_style)?;
+        let mut options = parse_render_options(revision_view, revision_style, comments)?;
         options = with_font_switches(options, system_fonts, bundled_fonts_only)?;
         let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
         let font_refs = caller_fonts.as_ref().map(|files| {
@@ -2688,8 +2698,9 @@ impl PyDocument {
     /// Render every page to PNG at ``dpi`` (default 150) and return a list of ``bytes``, one per page in order. The
     /// font arguments are those of ``to_pdf`` (``system_fonts`` and ``bundled_fonts_only`` exclude each other,
     /// ``ValueError``); ``revision_view`` is ``"accepted"`` (default) or ``"tracked"``, and ``revision_style`` is
-    /// ``"plain"`` (default) or ``"legal"``, which needs the tracked view (``ValueError`` otherwise).
-    #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain"))]
+    /// ``"plain"`` (default) or ``"legal"``, which needs the tracked view (``ValueError`` otherwise). ``comments="margin"`` prints the comments in a pane on
+    /// the right of each page, as for ``to_pdf``.
+    #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none"))]
     #[allow(clippy::too_many_arguments)] // Explicit public rendering keyword operands.
     fn render_all_pages<'py>(
         &self,
@@ -2702,8 +2713,9 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
     ) -> PyResult<Bound<'py, PyList>> {
-        let mut options = parse_render_options(revision_view, revision_style)?;
+        let mut options = parse_render_options(revision_view, revision_style, comments)?;
         options = with_font_switches(options, system_fonts, bundled_fonts_only)?;
         let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
         let font_refs = caller_fonts.as_ref().map(|files| {
@@ -2727,8 +2739,9 @@ impl PyDocument {
     }
 
     /// Like ``render_all_pages``, returning ``(pages, diagnostics)``: the list of PNG ``bytes`` and a tuple of
-    /// ``str`` messages about the render, such as a font that was substituted.
-    #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain"))]
+    /// ``str`` messages about the render, such as a font that was substituted. ``comments="margin"`` prints the
+    /// comments in a pane on the right of each page, as for ``to_pdf``.
+    #[pyo3(signature = (dpi = 150.0, *, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none"))]
     #[allow(clippy::too_many_arguments)] // Explicit public rendering keyword operands.
     fn render_all_pages_with_diagnostics<'py>(
         &self,
@@ -2741,8 +2754,9 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
     ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyTuple>)> {
-        let mut options = parse_render_options(revision_view, revision_style)?;
+        let mut options = parse_render_options(revision_view, revision_style, comments)?;
         options = with_font_switches(options, system_fonts, bundled_fonts_only)?;
         let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
         let font_refs = caller_fonts.as_ref().map(|files| {
@@ -2771,8 +2785,9 @@ impl PyDocument {
     /// zero-based page indices, rendered in the order given (all pages when None). ``dpi`` defaults to 150,
     /// ``quality`` (JPEG) to 90, and ``transparent=True`` leaves a PNG background transparent. ``LayoutError`` for a
     /// page out of range, a repeated page or an empty list, ``DocxError`` for another ``format``; ``revision_view``
-    /// and ``revision_style`` as for ``render_page_to_png``.
-    #[pyo3(signature = (*, dpi = 150.0, format = "png", quality = 90, transparent = false, pages = None, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain"))]
+    /// and ``revision_style`` as for ``render_page_to_png``; ``comments="margin"`` prints the comments in a pane on
+    /// the right of each page, as for ``to_pdf``.
+    #[pyo3(signature = (*, dpi = 150.0, format = "png", quality = 90, transparent = false, pages = None, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none"))]
     #[allow(clippy::too_many_arguments)]
     fn render_pages<'py>(
         &self,
@@ -2789,6 +2804,7 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
     ) -> PyResult<Py<PyAny>> {
         // The twin selects page indices from the exact layout it paints.
         // Reuse that path so caller fonts cannot leave stale page bounds.
@@ -2806,13 +2822,15 @@ impl PyDocument {
             bundled_fonts_only,
             revision_view,
             revision_style,
+            comments,
         )
         .map(|(payload, _)| payload)
     }
 
     /// Like ``render_pages``, returning ``(images, diagnostics)``: the rendered pages (a list of ``bytes``, or one
     /// TIFF ``bytes``) and a tuple of ``str`` messages about the render, such as a font that was substituted.
-    #[pyo3(signature = (*, dpi = 150.0, format = "png", quality = 90, transparent = false, pages = None, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain"))]
+    /// ``comments="margin"`` prints the comments in a pane on the right of each page, as for ``to_pdf``.
+    #[pyo3(signature = (*, dpi = 150.0, format = "png", quality = 90, transparent = false, pages = None, fonts = None, font_dir = None, font_dirs = None, system_fonts = false, bundled_fonts_only = false, revision_view = "accepted", revision_style = "plain", comments = "none"))]
     #[allow(clippy::too_many_arguments)]
     fn render_pages_with_diagnostics<'py>(
         &self,
@@ -2829,8 +2847,9 @@ impl PyDocument {
         bundled_fonts_only: bool,
         revision_view: &str,
         revision_style: &str,
+        comments: &str,
     ) -> PyResult<(Py<PyAny>, Bound<'py, PyTuple>)> {
-        let mut options = parse_render_options(revision_view, revision_style)?;
+        let mut options = parse_render_options(revision_view, revision_style, comments)?;
         options = with_font_switches(options, system_fonts, bundled_fonts_only)?;
         let caller_fonts = collect_caller_fonts(py, fonts, font_dir, font_dirs)?;
         let font_refs = caller_fonts.as_ref().map(|files| {

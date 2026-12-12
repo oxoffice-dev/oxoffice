@@ -627,10 +627,10 @@ impl Document {
         };
 
         let mut tbl = CT_Tbl::new();
-        tbl.properties = Some(CT_TblPr {
+        tbl.properties = Some(Box::new(CT_TblPr {
             width: Some(CT_TblWidth::dxa(col_width.0 * cols as i32)),
             ..Default::default()
-        });
+        }));
         tbl.grid = Some(grid);
 
         for _ in 0..rows {

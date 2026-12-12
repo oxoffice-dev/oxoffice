@@ -294,7 +294,7 @@ impl<'a> PropertySide<'a> {
         } else {
             paragraph
                 .properties
-                .as_ref()
+                .as_deref()
                 .map(property_xml)
                 .transpose()?
                 .filter(|xml| !xml.is_empty())
@@ -302,7 +302,7 @@ impl<'a> PropertySide<'a> {
                 .transpose()?
         };
         Ok(Self {
-            typed: paragraph.properties.as_ref(),
+            typed: paragraph.properties.as_deref(),
             xml,
         })
     }
@@ -316,7 +316,7 @@ impl<'a> PropertySide<'a> {
         let mut accepted = Self::of(edited, metadata)?;
         let before = original
             .properties
-            .as_ref()
+            .as_deref()
             .map(property_xml)
             .transpose()?
             .unwrap_or_default();
@@ -328,16 +328,21 @@ impl<'a> PropertySide<'a> {
         current.numbering_revision_xml_positions = left.numbering_revision_xml_positions;
         current.numbering_revision_position = left.numbering_revision_position;
         let mut mark = CT_R {
-            properties: current.rpr.take(),
+            properties: current.rpr.take().map(Box::new),
             ..CT_R::new("")
         };
         let original_mark = CT_R {
-            properties: original.properties.as_ref().and_then(|p| p.rpr.clone()),
+            properties: original
+                .properties
+                .as_ref()
+                .and_then(|p| p.rpr.clone())
+                .map(Box::new),
             ..CT_R::new("")
         };
         preserve_unmodeled_run_properties(&mut mark, &original_mark);
         current.rpr = mark
             .properties
+            .map(|properties| *properties)
             .filter(|properties| *properties != oxoffice_docx_oxml::properties::CT_RPr::default());
         let after = property_xml(&current)?;
         let xml = patch_property_source(&before, &after, rejected.xml.as_deref(), &metadata.ids)?;

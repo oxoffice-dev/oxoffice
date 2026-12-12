@@ -26,7 +26,7 @@ pub(super) fn publish_run_source(
         };
         preserve_run_source(
             &generated,
-            &run_property_xml(original.properties.as_ref())?,
+            &run_property_xml(original.properties.as_deref())?,
             [source, content_source],
             content,
             raw,
@@ -125,7 +125,7 @@ fn field_result_scope(
         .find_map(|frame| {
             frame
                 .field_scopes
-                .get(&(std::ptr::from_ref(field) as usize))
+                .get(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
         })
         .cloned()
         .unwrap_or_else(|| vec![("xmlns:w".into(), W_NS.into())])
@@ -245,7 +245,7 @@ fn compare_field_xml(
             metadata.source_frames.iter().rev().find_map(|frame| {
                 frame
                     .field_occurrences
-                    .get(&(std::ptr::from_ref(field) as usize))
+                    .get(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
             })
         };
         let left = actual(original).ok_or_else(|| {
@@ -309,9 +309,9 @@ fn compare_field_xml(
                 .iter()
                 .rev()
                 .find_map(|frame| {
-                    frame
-                        .field_occurrences
-                        .get(&(std::ptr::from_ref(field) as usize))
+                    frame.field_occurrences.get(
+                        &(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize),
+                    )
                 })
                 .cloned()
         };
@@ -1045,7 +1045,7 @@ pub(super) fn whole_simple_field(
             .find_map(|frame| {
                 frame
                     .field_occurrences
-                    .get(&(std::ptr::from_ref(field) as usize))
+                    .get(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
             })
             .cloned()
             .ok_or_else(|| {
@@ -1595,7 +1595,7 @@ fn qualified_complete_field_payload(
 fn field_xml(field: &oxoffice_docx_oxml::text::Field) -> Result<String> {
     paragraph_owned_run_xml(&CT_R {
         properties: None,
-        content: vec![RunContent::Field(field.clone())],
+        content: vec![RunContent::Field(Box::new(field.clone()))],
         extra_xml: Vec::new(),
         extra_xml_positions: Vec::new(),
         alt_drawings: Vec::new(),
@@ -1748,6 +1748,7 @@ fn tracked_field_result(
         relocated_bookmarks: HashSet::new(),
         carried_bookmarks: Default::default(),
         whole_hyperlinks: metadata.whole_hyperlinks.scope(),
+        final_pair: false,
     };
     let mut diagnostics = Vec::new();
     let result = compare_paragraph(

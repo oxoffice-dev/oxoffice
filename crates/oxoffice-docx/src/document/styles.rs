@@ -1451,7 +1451,7 @@ impl Document {
         paragraph: &ParagraphRef<'_>,
         run: &RunRef<'_>,
     ) -> CT_RPr {
-        self.effective_run_properties_from_direct(paragraph, run.inner.properties.as_ref(), None)
+        self.effective_run_properties_from_direct(paragraph, run.inner.properties.as_deref(), None)
     }
 
     /// As [`Self::effective_run_properties`] for a bare run, with the layer

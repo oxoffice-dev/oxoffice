@@ -929,6 +929,63 @@ pub(super) fn paired_run_replacement(
 
 /// Qualified paths include every physical child ordinal. Only outermost boxes
 /// are returned, so nested work descends through the existing story comparator.
+const WPC_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
+const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+
+/// The `w:txbxContent` spans of the shapes of a drawing canvas (`wpc:wpc`,
+/// Word's "new drawing canvas", as its flowcharts are). The story reader
+/// does not own them, but they are text boxes like the boxes of a group: the
+/// guard reads each as a body and the canvas around them once.
+fn canvas_text_boxes(xml: &str) -> Result<Vec<Range<usize>>> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Role {
+        Canvas,
+        CanvasBox,
+        Content,
+        Other,
+    }
+    let mut reader = NsReader::from_str(xml);
+    let mut path = Vec::<(Role, usize)>::new();
+    let mut spans = Vec::new();
+    loop {
+        let before = reader.buffer_position() as usize;
+        let (namespace, event) = reader
+            .read_resolved_event()
+            .map_err(|error| Error::Other(error.to_string()))?;
+        match event {
+            Event::Start(element) => {
+                let uri = match namespace {
+                    ResolveResult::Bound(Namespace(uri)) => uri,
+                    _ => b"",
+                };
+                let local = element.local_name();
+                let in_canvas = path.iter().any(|(role, _)| *role == Role::Canvas);
+                let role = match (uri, local.as_ref()) {
+                    (uri, b"wpc") if uri == WPC_NS.as_bytes() => Role::Canvas,
+                    (uri, b"txbx") if in_canvas && uri == WPS_NS.as_bytes() => Role::CanvasBox,
+                    (uri, b"txbxContent")
+                        if uri == W_NS.as_bytes()
+                            && path
+                                .last()
+                                .is_some_and(|(role, _)| *role == Role::CanvasBox) =>
+                    {
+                        Role::Content
+                    }
+                    _ => Role::Other,
+                };
+                path.push((role, before));
+            }
+            Event::End(_) => {
+                if let Some((Role::Content, start)) = path.pop() {
+                    spans.push(start..reader.buffer_position() as usize);
+                }
+            }
+            Event::Eof => return Ok(spans),
+            _ => {}
+        }
+    }
+}
+
 #[allow(clippy::type_complexity)]
 pub(super) fn policy_textbox_intervals(
     xml: &str,
@@ -950,6 +1007,7 @@ pub(super) fn policy_textbox_intervals(
         .map(|owner| owner.full.start.saturating_sub(offset)..owner.full.end.saturating_sub(offset))
         .filter(|span| span.end <= xml.len())
         .collect::<Vec<_>>();
+    admitted.extend(canvas_text_boxes(xml)?);
     admitted.sort_by_key(|span| (span.start, std::cmp::Reverse(span.end)));
     let mut outermost: Vec<Range<usize>> = Vec::new();
     for span in admitted {

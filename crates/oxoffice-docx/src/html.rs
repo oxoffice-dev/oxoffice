@@ -4140,10 +4140,10 @@ impl Importer<'_> {
 
         let width = Twips(9360 / column_count.max(1) as i32);
         let mut output = CT_Tbl::new();
-        output.properties = Some(CT_TblPr {
+        output.properties = Some(Box::new(CT_TblPr {
             width: Some(CT_TblWidth::dxa(width.0 * column_count as i32)),
             ..CT_TblPr::default()
-        });
+        }));
         output.grid = Some(CT_TblGrid {
             columns: (0..column_count).map(|_| CT_TblGridCol { width }).collect(),
             ..Default::default()

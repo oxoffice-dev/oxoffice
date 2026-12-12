@@ -6,7 +6,9 @@ name: Release
 #      for every platform; each wheel is installed on its platform, opens,
 #      edits and saves four corpus files, and its conda package is built and
 #      tested into a local channel; the JavaScript package is built, installed
-#      from its tarball and run in Node.js, and the demo page is run in a browser
+#      from its tarball and run in Node.js, and the demo page is run in a browser;
+#      beside the builds, the full checks (full-checks.yml) run on the
+#      dispatched commit: the tests a commit does not run
 #   2. once all of it is green, one job commits the version and CHANGELOG.md
 #      on top of the dispatched commit, tags that commit vX.Y.Z, builds the
 #      installers, the known limitations page, an SBOM, SHA256SUMS and a
@@ -18,10 +20,10 @@ name: Release
 #      both through trusted publishers
 # Nothing reaches main or the tags before the push of step 2. Merging into
 # main during the run is fine: those merges are not in the release, and the
-# tag holds exactly the tree that was built. No test suite runs here: run
-# the full checks (full-checks.yml) on the commit first. See docs/RELEASE.md,
-# specs/2026-11-21-release-pushes-after-the-builds.md and
-# specs/2026-11-22-a-short-release.md.
+# tag holds exactly the tree that was built. See docs/RELEASE.md,
+# specs/2026-11-21-release-pushes-after-the-builds.md,
+# specs/2026-11-22-a-short-release.md and
+# specs/2026-12-11-one-suite-under-five-minutes.md.
 
 on:
   workflow_dispatch:
@@ -83,9 +85,17 @@ jobs:
         run: |
           python3 scripts/set_version.py "$VERSION"
           cargo metadata --format-version 1 > /dev/null
-      # The tests do not run in the release. Running the full checks
-      # (full-checks.yml) on the commit first is the maintainer's habit, not a gate
-      # (docs/RELEASE.md).
+
+  # The gate: what a commit does not run (full-checks.yml: debug assertions,
+  # the whole render corpus, every producer's copy in the workflow walks,
+  # every writing, the timed scaling, the release wheel, the whole suites on
+  # macOS and Windows). It runs beside the builds, on the commit the release
+  # is made from; nothing is committed, tagged or published unless it is
+  # green (specs/2026-12-11-one-suite-under-five-minutes.md).
+  tests:
+    name: Full checks
+    needs: check
+    uses: ./.github/workflows/full-checks.yml
 
   cli:
     name: CLI ${{ matrix.target }}
@@ -339,7 +349,7 @@ jobs:
 
   release:
     name: Commit, tag and GitHub release
-    needs: [cli, js, wheels, sdist, wheel-check]
+    needs: [tests, cli, js, wheels, sdist, wheel-check]
     runs-on: ubuntu-latest
     permissions:
       contents: write

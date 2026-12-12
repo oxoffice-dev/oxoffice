@@ -1,17 +1,15 @@
 """Shared pytest wiring of the Python tests.
 
-The scaling tests (test_*_scaling.py) time every public mutating call at N and 16N (docx) or 4N (pptx, 16N for the
-calls that shift every slide), and the reads of a workbook at N and 4N rows (xlsx). They need a build without debug assertions (`maturin build --profile scaling` or
-`--release`): debug builds check every edit against a copy of the whole document, so every call grows with it.
-OXOFFICE_SCALING picks what runs:
-
-- unset: only the checks that every mutating call is timed, and each timed docx call made once, untimed
-- quick: also the calls of each module's QUICK set, for pull requests and main (ci.yml)
-- full: every call, in the full checks (full-checks.yml)
+The scaling tests (test_*_scaling.py) count the bytes every public mutating call allocates in a small and in a large
+document (scaling_bytes.py). They need a wheel built without debug assertions and with the `alloc-counter` feature:
+`maturin build --profile scaling --features alloc-counter`.
 
 OXOFFICE_SHARD=I/N runs the I-th of N shards of the tests (the CI of pull requests and main runs them on parallel
 runners, specs/2026-11-28-faster-pull-request-ci.md): each test goes to the shard its id's checksum picks, so the
 shards' union is every test and a new test moves no other.
+
+`-m system` runs the tests that reach the operating system (the SYSTEM list below): what macOS and Windows run on
+every commit, Linux running every test (specs/2026-12-11-one-suite-under-five-minutes.md).
 """
 import os
 import threading
@@ -19,32 +17,25 @@ import zlib
 
 import pytest
 
-SCALING = os.environ.get("OXOFFICE_SCALING", "")
-TIMED_TESTS = (
-    "test_call_cost_does_not_grow_with_the_document",
-    "test_call_cost_does_not_grow_with_the_deck",
-    "test_read_cost_follows_the_cells_read",
+
+# The test files that reach the operating system: files and paths, the command line as a process, the platform's
+# dates, fonts and characters, the stack of a thread, the errors the system gives. A file that reaches the system in
+# a new way is added here; a name that is no file is refused, so a rename cannot drop one unseen.
+SYSTEM = (
+    "test_core_property_dates.py", "test_docx_conversion_copies.py", "test_docx_diff.py", "test_docx_field_list.py",
+    "test_error_messages.py", "test_limitations.py", "test_missing_glyphs.py", "test_non_xml_characters.py",
+    "test_package_errors.py", "test_removed_content_parts.py", "test_render_left_out.py", "test_save.py",
+    "test_small_thread_stack.py", "test_xlsx_edits.py", "test_xlsx_render.py", "test_xlsx_sheets.py",
+    "test_xlsx_workbook.py",
 )
 
 
-def debug_build():
-    import oxoffice.docx._native as native
-
-    return native._debug_build
-
-
 def pytest_configure(config):
-    if SCALING not in ("", "quick", "full"):
-        raise pytest.UsageError(f"OXOFFICE_SCALING={SCALING!r}: use quick or full")
-    if SCALING and debug_build():
-        raise pytest.UsageError("OXOFFICE_SCALING needs a build without debug assertions: "
-                                "maturin build --profile scaling (or --release)")
-
-
-def selected(item):
-    if item.originalname not in TIMED_TESTS or SCALING == "full":
-        return True
-    return SCALING == "quick" and item.callspec.params["name"] in item.module.QUICK
+    config.addinivalue_line("markers", "system: reaches the operating system (macOS and Windows run these too)")
+    here = os.path.dirname(os.path.abspath(__file__))
+    missing = [name for name in SYSTEM if not os.path.isfile(os.path.join(here, name))]
+    if missing:
+        raise pytest.UsageError(f"SYSTEM in conftest.py names no file: {', '.join(missing)}")
 
 
 def shard():
@@ -63,9 +54,13 @@ def in_shard(item, wanted):
     return wanted is None or zlib.crc32(item.nodeid.encode()) % wanted[1] == wanted[0]
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if item.path.name in SYSTEM:
+            item.add_marker(pytest.mark.system)
     wanted = shard()
-    kept = [item for item in items if selected(item) and in_shard(item, wanted)]
+    kept = [item for item in items if in_shard(item, wanted)]
     kept_ids = {id(item) for item in kept}
     config.hook.pytest_deselected(items=[item for item in items if id(item) not in kept_ids])
     items[:] = kept

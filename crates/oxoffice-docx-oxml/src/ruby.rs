@@ -517,7 +517,9 @@ impl CT_RubyRun {
             let mut properties_run = raw[..open].to_vec();
             properties_run.extend_from_slice(&raw[range]);
             properties_run.extend_from_slice(&raw[close..]);
-            run.properties = parse_run_raw(&properties_run, word_prefixes, None)?.properties;
+            run.properties = parse_run_raw(&properties_run, word_prefixes, None)?
+                .properties
+                .map(|properties| *properties);
         }
         Ok(Some((run, ruby)))
     }

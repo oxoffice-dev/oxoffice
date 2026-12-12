@@ -144,6 +144,21 @@ What the first measures say, before any pull request merges:
   output page already runs once, and their time is that of the commands.
   One case per block was tried (390 cases for 18): the same CPU, and locks
   between workers to share the files. They gain from the test wheel only.
+- The test wheel with four crates optimised (decision 8) is not taken. On
+  CI the four Python shards spend 770 s in their tests and about 80 s each
+  building the wheel. Tests 1.5 times faster save about 65 s a shard; the
+  four crates at `opt-level` 1 cost 78 CPU seconds more to build, 35 to 60 s
+  of a runner's time (estimated from the local build, not run on CI). A gain
+  of 5 to 30 s a shard does not pay for a second profile and a second copy
+  of the dependencies in the cache; one more shard gives more.
+- The count stands where the clock stood, with two changes from decision 3:
+  the documents are N and 4 N (the calls class the same at 16 N, measured on
+  all 317), and the clock stays in a timed mode of the same tests
+  (`OXOFFICE_SCALING=timed`), run by the release gate: a review planted a
+  loop that allocates nothing in `Run.add_break`, which the count passes and
+  the timed mode fails (176 ms against 25 ms). PowerPoint has 160 of its 250
+  calls growing with the deck (3 to 41 KB a slide), which the 5 ms floor of
+  the clock hid; they are named, in four bands with a ceiling each.
 - The system tests derived from coverage around the system and math calls:
   49 Rust tests, 29 s on Linux, against 365 tests and 149 s for the smoke
   set of today, which runs 59 % of the lines of the system files.
@@ -155,6 +170,68 @@ Open risks, said plainly: the Windows and macOS build floor leaves little
 room, and the system tests are where five minutes may be missed first; the
 debug cross-checks and the writings walk cost 12 to 25 minutes on demand
 today, and what runs of them on every commit is not decided yet.
+
+## Outcome
+
+What the three pull requests built (#978, #989, #996), and where it differs
+from the decision above. The measures decided each difference.
+
+- **`full-checks.yml` stays, as a gate of the release.** Running the full
+  sets on every commit was measured and not taken: every corpus copy and
+  every writing cost 4,500 CPU seconds against 720 for what a commit runs
+  (nine more Linux jobs); the debug cross-checks cost 4.4 times the docx
+  tests (four or five more Linux jobs for Rust, six or seven for Python).
+  A commit keeps the level it had. The full sets were a habit before a
+  release: the release workflow runs them itself, beside its builds, and
+  commits, tags and publishes nothing unless they are green. Decisions 4
+  and 7 are not taken as written.
+- **Linux**: Rust in five shards and the render leg (not folded: under
+  nextest every render test would render the corpus again); Python in six
+  shards and three legs for the two guide files (the Word examples apart).
+  The legs are written in the workflow, no job computes them, so that
+  they start with the run; a lint step refuses shards that are not whole.
+- **System tests** are `mod system` blocks in the test files (Rust) and a
+  list of files in `conftest.py` (Python), not a `tests/system` folder: a
+  test stays beside the tests of its subject. 59 Rust tests (57 on Windows)
+  and 172 Python tests. The Rust leg builds only the six crates that hold
+  one, on a cache filled with that selection: 94 s on macOS and 158 s on
+  Windows, against 350 and 339 for the smoke set.
+- **Scaling** is counted at N and 4 N, and timed at the gate (see the
+  measures above). No test wheel profile (decision 8, see above).
+- **The budget is a warning, not a timeout** (decision 9). The same job on
+  the same commit varies by 30 % from one runner to the next, and a cold
+  cache doubles a build: a six-minute timeout would fail changes that are
+  not at fault. The `budget` job lists the duration of every job and warns
+  over 300 s; the Python legs list their slowest tests.
+- **The whole suites on macOS and Windows** run at the release and on
+  demand (`ci.yml` with `whole`), on the test build; the release wheels are
+  installed and exercised on each platform by the release as before.
+- **A run takes about six minutes, not five.** No test job is over five
+  minutes (the Word examples of the guide, 363 s in one leg, have a leg of
+  their own: 248 s). But every job first builds the workspace's crates
+  again, 100 to 165 s (the cache keeps the third-party crates only), which
+  leaves two to three minutes of tests a job and no margin for a runner
+  30 % slower than the last. The JavaScript chain is the longest: the
+  package build (250 to 290 s), then the checks in a browser on a second
+  runner (about a minute). Under five minutes needs the workspace's crates
+  out of every job's build (a compile cache): #1000.
+- **Light optimisation of the test build is not taken**: opt-level 1 for
+  the workspace's crates makes their build 3.2 times longer (56 s to 177 s
+  on four CPUs), more than the tests gain.
+
+A run on a commit, before and after (seconds, the longest job of each
+kind, caches warm):
+
+| | Before | After |
+| --- | --- | --- |
+| Python, Linux | 517 | 301 (guide legs: 248, 180, 211) |
+| Rust, Linux | 310 | 280 |
+| Rust, macOS and Windows | 350, 339 | 97, 265 |
+| Python, macOS and Windows | 182, 189 | 213, 241 |
+| Timings | 310 | gone |
+| JavaScript, build then checks | 255 + 104 | 291 + 57 |
+| Push to `main`, longest job | 794 (Windows, whole suite) | as a pull request |
+| A run, start to end | about 9 min (pull request), 13 to 17 (`main`) | about 6 min |
 
 ## Links
 
