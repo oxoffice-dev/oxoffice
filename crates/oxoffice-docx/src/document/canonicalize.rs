@@ -403,9 +403,9 @@ impl Document {
         visit_authored_drawings_mut(&mut masked.body.content, &mut |drawing| {
             if let Some(mut drawing) = drawing
                 .inline
-                .as_mut()
+                .as_deref_mut()
                 .map(DrawingMut::Inline)
-                .or_else(|| drawing.anchor.as_mut().map(DrawingMut::Anchor))
+                .or_else(|| drawing.anchor.as_deref_mut().map(DrawingMut::Anchor))
             {
                 drawing.remap_relationship(&remap);
             }

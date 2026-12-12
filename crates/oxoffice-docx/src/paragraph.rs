@@ -1228,10 +1228,10 @@ impl<'a> Paragraph<'a> {
             } else {
                 "FootnoteReference"
             };
-            Some(oxoffice_docx_oxml::properties::CT_RPr {
+            Some(Box::new(oxoffice_docx_oxml::properties::CT_RPr {
                 style_id: Some(style.into()),
                 ..Default::default()
-            })
+            }))
         });
         let mut run = CT_R::new("");
         run.properties = properties;
@@ -1293,10 +1293,10 @@ impl<'a> Paragraph<'a> {
         }];
         // Styled as a note mark, as `Document::create_footnote` writes it;
         // saving adds the style when the document lacks it.
-        r.properties = Some(oxoffice_docx_oxml::properties::CT_RPr {
+        r.properties = Some(Box::new(oxoffice_docx_oxml::properties::CT_RPr {
             style_id: Some("FootnoteReference".into()),
             ..Default::default()
-        });
+        }));
         self.inner.runs.push(r);
     }
 
@@ -1358,7 +1358,7 @@ impl<'a> Paragraph<'a> {
             .as_ref()
             .and_then(|properties| properties.rpr.clone());
         let mut run = CT_R::new(&strip_non_xml_characters(text));
-        run.properties = properties;
+        run.properties = properties.map(Box::new);
         self.inner.runs.push(run);
         Run {
             inner: self.inner.runs.last_mut().unwrap(),
@@ -1429,10 +1429,10 @@ impl<'a> Paragraph<'a> {
         }
         let run_start = self.inner.runs.len();
         let mut run = CT_R::new(text);
-        run.properties = Some(oxoffice_docx_oxml::properties::CT_RPr {
+        run.properties = Some(Box::new(oxoffice_docx_oxml::properties::CT_RPr {
             style_id: Some("Hyperlink".into()),
             ..Default::default()
-        });
+        }));
         self.inner.runs.push(run);
         self.inner.hyperlinks.push(HyperlinkSpan {
             rel_id: Some(relationship_id.to_string()),
@@ -1464,10 +1464,10 @@ impl<'a> Paragraph<'a> {
     ) -> Run<'_> {
         let run_start = self.inner.runs.len();
         let mut run = CT_R::new(&strip_non_xml_characters(text));
-        run.properties = Some(oxoffice_docx_oxml::properties::CT_RPr {
+        run.properties = Some(Box::new(oxoffice_docx_oxml::properties::CT_RPr {
             style_id: Some("Hyperlink".into()),
             ..Default::default()
-        });
+        }));
         self.inner.runs.push(run);
         self.inner.hyperlinks.push(HyperlinkSpan {
             rel_id: None,
@@ -2868,7 +2868,7 @@ impl<'a> Paragraph<'a> {
     }
 
     fn ensure_ppr(&mut self) -> &mut CT_PPr {
-        self.inner.properties.get_or_insert_with(CT_PPr::default)
+        self.inner.properties.get_or_insert_with(Default::default)
     }
 
     fn ensure_sect_pr(&mut self) -> &mut CT_SectPr {

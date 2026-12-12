@@ -385,7 +385,7 @@ impl<'a> Evaluator<'a> {
             self.field_sources
                 .extend(fields.into_iter().enumerate().map(|(index, (field, _))| {
                     (
-                        std::ptr::from_ref(field) as usize,
+                        std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
                         oxoffice_layout::FieldSource {
                             node,
                             index: index as u32,
@@ -504,10 +504,11 @@ impl<'a> Evaluator<'a> {
         let (source, locked) = occurrence.unwrap_or_else(|| {
             (
                 self.field_sources
-                    .get(&(std::ptr::from_ref(field) as usize))
+                    .get(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
                     .copied(),
-                self.locked_fields
-                    .contains(&(std::ptr::from_ref(field) as usize)),
+                self.locked_fields.contains(
+                    &(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize),
+                ),
             )
         });
         let prepared = if occurrence.is_some() {
@@ -859,7 +860,10 @@ impl<'a> Evaluator<'a> {
             self.nested_outcomes
                 .last_mut()
                 .expect("field evaluation frame exists")
-                .insert(std::ptr::from_ref(nested) as usize, outcome);
+                .insert(
+                    std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(nested) as usize,
+                    outcome,
+                );
             let mut subtree = Vec::new();
             collect_preorder_fields(nested, false, &mut subtree);
             let count = u32::try_from(subtree.len())

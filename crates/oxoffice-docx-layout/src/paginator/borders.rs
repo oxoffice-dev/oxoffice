@@ -5,6 +5,52 @@ use super::*;
 /// A resolved border edge: (thickness in pt, color, optional dash pattern as (dash, gap)).
 type BorderEdge = (f64, Color, Option<(f64, f64)>);
 
+/// Draw the bands of a compound edge as solid lines: `low` is where the first
+/// band starts across the edge, `along` the extent of the edge.
+fn push_bands(
+    elements: &mut Vec<PositionedElement>,
+    bands: &[(f64, f64)],
+    color: Color,
+    horizontal: bool,
+    low: f64,
+    along_start: f64,
+    along_end: f64,
+) {
+    for (offset, width) in bands {
+        let center = low + offset + width / 2.0;
+        let (start, end) = if horizontal {
+            (
+                Point {
+                    x: along_start,
+                    y: center,
+                },
+                Point {
+                    x: along_end,
+                    y: center,
+                },
+            )
+        } else {
+            (
+                Point {
+                    x: center,
+                    y: along_start,
+                },
+                Point {
+                    x: center,
+                    y: along_end,
+                },
+            )
+        };
+        elements.push(PositionedElement::Line {
+            start,
+            end,
+            width: *width,
+            color,
+            dash_pattern: None,
+        });
+    }
+}
+
 /// Render borders for a table cell.
 pub(super) fn render_cell_borders(
     x: f64,
@@ -37,6 +83,27 @@ pub(super) fn render_cell_borders(
         Some((thickness, color, dash))
     };
 
+    // A compound edge is its bands, drawn side by side across the edge.
+    let compound = |cell_edge: Option<&oxoffice_docx_oxml::borders::CT_BorderEdge>,
+                    table_edge: Option<&oxoffice_docx_oxml::borders::CT_BorderEdge>|
+     -> Option<(Vec<(f64, f64)>, Color)> {
+        let edge = crate::table::resolved_cell_edge(cell_edge, table_edge)?;
+        let thickness = edge.sz.unwrap_or(4) as f64 / 8.0;
+        let bands = if edge.val == ST_Border::Double {
+            // Two lines with a gap as wide as one of them between.
+            vec![(0.0, thickness), (2.0 * thickness, thickness)]
+        } else {
+            crate::block::compound_border_bands(edge.val, thickness)?
+        };
+        let color = edge
+            .color
+            .as_ref()
+            .filter(|c| c.as_str() != "auto")
+            .map(|c| Color::from_hex(c))
+            .unwrap_or(Color::BLACK);
+        Some((bands, color))
+    };
+
     // Top border: use table top for first row, table insideH otherwise
     let table_top = table_borders.and_then(|b| {
         if is_first_row {
@@ -48,7 +115,10 @@ pub(super) fn render_cell_borders(
     // A horizontal border fills the band below the row boundary it sits on,
     // which the row heights reserve, rather than straddling the boundary.
     let cell_top = cell_borders.as_ref().and_then(|b| b.top.as_ref());
-    if draw_top_border && let Some((thickness, color, dash_pattern)) = get_edge(cell_top, table_top)
+    if draw_top_border && let Some((bands, color)) = compound(cell_top, table_top) {
+        push_bands(elements, &bands, color, true, y, x, x + w);
+    } else if draw_top_border
+        && let Some((thickness, color, dash_pattern)) = get_edge(cell_top, table_top)
     {
         let line_y = y + thickness / 2.0;
         elements.push(PositionedElement::Line {
@@ -72,7 +142,11 @@ pub(super) fn render_cell_borders(
         }
     });
     let cell_bottom = cell_borders.as_ref().and_then(|b| b.bottom.as_ref());
-    if draw_bottom_border
+    if draw_bottom_border && let Some((bands, color)) = compound(cell_bottom, table_bottom) {
+        let total = bands.last().map_or(0.0, |(offset, width)| offset + width);
+        let base = if is_last_row { y + h - total } else { y + h };
+        push_bands(elements, &bands, color, true, base, x, x + w);
+    } else if draw_bottom_border
         && let Some((thickness, color, dash_pattern)) = get_edge(cell_bottom, table_bottom)
     {
         // The table's bottom band is the last row's own, so its line sits
@@ -103,7 +177,10 @@ pub(super) fn render_cell_borders(
         }
     });
     let cell_left = cell_borders.as_ref().and_then(|b| b.left.as_ref());
-    if let Some((thickness, color, dash_pattern)) = get_edge(cell_left, table_left) {
+    if let Some((bands, color)) = compound(cell_left, table_left) {
+        let total = bands.last().map_or(0.0, |(offset, width)| offset + width);
+        push_bands(elements, &bands, color, false, x - total / 2.0, y, y + h);
+    } else if let Some((thickness, color, dash_pattern)) = get_edge(cell_left, table_left) {
         elements.push(PositionedElement::Line {
             start: Point { x, y },
             end: Point { x, y: y + h },
@@ -122,7 +199,18 @@ pub(super) fn render_cell_borders(
         }
     });
     let cell_right = cell_borders.as_ref().and_then(|b| b.right.as_ref());
-    if let Some((thickness, color, dash_pattern)) = get_edge(cell_right, table_right) {
+    if let Some((bands, color)) = compound(cell_right, table_right) {
+        let total = bands.last().map_or(0.0, |(offset, width)| offset + width);
+        push_bands(
+            elements,
+            &bands,
+            color,
+            false,
+            x + w - total / 2.0,
+            y,
+            y + h,
+        );
+    } else if let Some((thickness, color, dash_pattern)) = get_edge(cell_right, table_right) {
         elements.push(PositionedElement::Line {
             start: Point { x: x + w, y },
             end: Point { x: x + w, y: y + h },
@@ -151,12 +239,15 @@ pub(super) fn render_paragraph_border_edges(
     let outer_right = rect.x + rect.width + 1.5 + padding(right);
     let outer_top = rect.y - padding(top) - if top.is_none() { fragment.2 } else { 0.0 };
     let outer_bottom = rect.y + rect.height + padding(bottom);
-    let inner_inset = |edge: Option<&CT_BorderEdge>, layer: usize| {
-        if layer == 1 && edge.is_some_and(|edge| edge.val == ST_Border::Double) {
-            band(edge) * 2.0 / 3.0
-        } else {
-            0.0
-        }
+    // A frame's layers, outermost first; a horizontal layer stops short of the
+    // corner by what the vertical edge's layer of the same rank starts at.
+    let layers = |edge: Option<&CT_BorderEdge>, outer_low: bool| {
+        crate::block::border_edge_layers(edge.filter(|edge| band(Some(edge)) > 0.0), outer_low)
+    };
+    let inner_inset = |edge: Option<&CT_BorderEdge>, outer_low: bool, layer: usize| {
+        layers(edge, outer_low)
+            .get(layer)
+            .map_or(0.0, |layer| layer.0)
     };
     // Horizontal bands own the corner paint, as in the independent Word frame.
     for (edge, horizontal, trailing) in [
@@ -165,21 +256,19 @@ pub(super) fn render_paragraph_border_edges(
         (top, true, false),
         (bottom, true, true),
     ] {
-        let full_width = band(edge);
-        let Some(edge) = edge.filter(|_| full_width > 0.0) else {
+        let Some(edge) = edge.filter(|edge| band(Some(edge)) > 0.0) else {
             continue;
         };
-        let double = edge.val == ST_Border::Double;
-        let width = if double { full_width / 3.0 } else { full_width };
         let color = edge
             .color
             .as_ref()
             .filter(|color| color.as_str() != "auto")
             .map(|color| Color::from_hex(color))
             .unwrap_or(Color::BLACK);
-        let dash_pattern = border_dash_pattern(edge.val, width);
-        for layer in 0..if double { 2 } else { 1 } {
-            let offset = width / 2.0 + layer as f64 * width * 2.0;
+        for (layer, (layer_offset, width)) in layers(Some(edge), !trailing).into_iter().enumerate()
+        {
+            let dash_pattern = border_dash_pattern(edge.val, width);
+            let offset = layer_offset + width / 2.0;
             let (start, end) = if horizontal {
                 let y = if trailing {
                     outer_bottom - offset
@@ -188,11 +277,11 @@ pub(super) fn render_paragraph_border_edges(
                 };
                 (
                     Point {
-                        x: outer_left + inner_inset(left, layer),
+                        x: outer_left + inner_inset(left, true, layer),
                         y,
                     },
                     Point {
-                        x: outer_right - inner_inset(right, layer),
+                        x: outer_right - inner_inset(right, false, layer),
                         y,
                     },
                 )
@@ -205,11 +294,11 @@ pub(super) fn render_paragraph_border_edges(
                 (
                     Point {
                         x,
-                        y: outer_top + inner_inset(top, layer),
+                        y: outer_top + inner_inset(top, true, layer),
                     },
                     Point {
                         x,
-                        y: outer_bottom - inner_inset(bottom, layer),
+                        y: outer_bottom - inner_inset(bottom, false, layer),
                     },
                 )
             };
@@ -224,9 +313,19 @@ pub(super) fn render_paragraph_border_edges(
     }
 }
 
+/// Where a page border's rectangle puts the edge it is given: the border is
+/// drawn outward from it (a frame measured from the text) or inward from it (one
+/// measured from the page edge).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum BorderReference {
+    InnerEdge,
+    OuterEdge,
+}
+
 /// Render paragraph border edges as positioned lines.
 pub(super) fn render_border_edges(
     borders: &oxoffice_docx_oxml::borders::CT_PBdr,
+    reference: BorderReference,
     x: f64,
     y: f64,
     w: f64,
@@ -234,6 +333,7 @@ pub(super) fn render_border_edges(
     elements: &mut Vec<PositionedElement>,
 ) {
     let render_edge = |edge: &oxoffice_docx_oxml::borders::CT_BorderEdge,
+                       outer_low: bool,
                        start: Point,
                        end: Point,
                        elements: &mut Vec<PositionedElement>| {
@@ -251,7 +351,57 @@ pub(super) fn render_border_edges(
             .unwrap_or(Color::BLACK);
         let dash_pattern = border_dash_pattern(edge.val, thickness);
 
-        if edge.val == ST_Border::Double {
+        if crate::block::compound_border_bands(edge.val, thickness).is_some() {
+            // A compound border is its bands side by side, each shorter than
+            // the one outside it by its offset, as nested frames are.
+            let horizontal = start.y == end.y;
+            let line = if horizontal { start.y } else { start.x };
+            let layers = crate::block::border_edge_layers(Some(edge), outer_low);
+            let total = crate::block::paragraph_border_width(Some(edge));
+            // The coordinate of the outer side of the border.
+            let outer = match (reference, outer_low) {
+                (BorderReference::InnerEdge, true) => line - total,
+                (BorderReference::InnerEdge, false) => line + total,
+                (BorderReference::OuterEdge, _) => line,
+            };
+            for (offset, width) in layers {
+                let center = if outer_low {
+                    outer + offset + width / 2.0
+                } else {
+                    outer - offset - width / 2.0
+                };
+                let (start, end) = if horizontal {
+                    (
+                        Point {
+                            x: start.x + offset,
+                            y: center,
+                        },
+                        Point {
+                            x: end.x - offset,
+                            y: center,
+                        },
+                    )
+                } else {
+                    (
+                        Point {
+                            x: center,
+                            y: start.y + offset,
+                        },
+                        Point {
+                            x: center,
+                            y: end.y - offset,
+                        },
+                    )
+                };
+                elements.push(PositionedElement::Line {
+                    start,
+                    end,
+                    width,
+                    color,
+                    dash_pattern: None,
+                });
+            }
+        } else if edge.val == ST_Border::Double {
             // Double border: emit two parallel lines
             let gap = thickness * 2.0;
             let dx = end.x - start.x;
@@ -304,6 +454,7 @@ pub(super) fn render_border_edges(
         let space = edge.space.unwrap_or(0) as f64;
         render_edge(
             edge,
+            true,
             Point { x, y: y - space },
             Point {
                 x: x + w,
@@ -316,6 +467,7 @@ pub(super) fn render_border_edges(
         let space = edge.space.unwrap_or(0) as f64;
         render_edge(
             edge,
+            false,
             Point {
                 x,
                 y: y + h + space,
@@ -331,6 +483,7 @@ pub(super) fn render_border_edges(
         let space = edge.space.unwrap_or(0) as f64;
         render_edge(
             edge,
+            true,
             Point { x: x - space, y },
             Point {
                 x: x - space,
@@ -343,6 +496,7 @@ pub(super) fn render_border_edges(
         let space = edge.space.unwrap_or(0) as f64;
         render_edge(
             edge,
+            false,
             Point {
                 x: x + w + space,
                 y,

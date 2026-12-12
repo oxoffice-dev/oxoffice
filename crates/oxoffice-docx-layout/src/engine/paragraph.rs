@@ -368,7 +368,7 @@ fn layout_paragraph_with_source_and_table(
         block_before,
         block_after,
         para_style_id,
-        direct_ppr: para.properties.as_ref(),
+        direct_ppr: para.properties.as_deref(),
         properties,
     };
     let heading = record_heading(&ctx, navigation_node, num_state);

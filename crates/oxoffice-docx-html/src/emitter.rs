@@ -39,7 +39,7 @@ pub(crate) fn emit_body(
     for block in body_blocks(body, false) {
         match block {
             Block::Paragraph(p, _, carried) => {
-                let heading = detect_heading_level(p.properties.as_ref(), styles).is_some();
+                let heading = detect_heading_level(p.properties.as_deref(), styles).is_some();
                 let counted = counter.paragraph(&p);
                 // A heading numbered through its style, as Word numbers its
                 // headings, stays a heading; only its own numbering makes it
@@ -260,7 +260,7 @@ fn emit_paragraph(
     equations: &dyn EquationWriter,
     behind: Option<Color>,
 ) {
-    let heading_level = detect_heading_level(para.properties.as_ref(), styles);
+    let heading_level = detect_heading_level(para.properties.as_deref(), styles);
 
     let tag = match heading_level {
         Some(1) => "h1",
@@ -272,7 +272,7 @@ fn emit_paragraph(
         _ => "p",
     };
 
-    let style = css::paragraph_style(para.properties.as_ref());
+    let style = css::paragraph_style(para.properties.as_deref());
     let direction = direction_attribute(para, styles);
     if style.is_empty() {
         out.push_str(&format!("<{tag}{direction}>"));
@@ -403,7 +403,7 @@ fn emit_paragraph_content(
     behind: Option<Color>,
 ) {
     // The fill behind the runs: the paragraph's shading, or the cell's.
-    let behind = css::paragraph_fill(para.properties.as_ref(), behind);
+    let behind = css::paragraph_fill(para.properties.as_deref(), behind);
     // The runs the text readers read, those of content controls, tracked
     // insertions, smart tags and custom XML included, deleted ones left out,
     // with the bookmarks they start: a link's target gets an anchor.
@@ -499,8 +499,8 @@ fn emit_run(
     options: &HtmlOptions,
     behind: Option<Color>,
 ) {
-    let tags = css::run_tags(run.properties.as_ref());
-    let style = css::run_style(run.properties.as_ref(), behind);
+    let tags = css::run_tags(run.properties.as_deref());
+    let style = css::run_style(run.properties.as_deref(), behind);
 
     // Open semantic tags
     let has_style = !style.is_empty();

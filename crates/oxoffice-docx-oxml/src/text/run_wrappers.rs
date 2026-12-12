@@ -377,6 +377,6 @@ pub(crate) fn set_simple_field_source_in(
         let facts = registry.original_for(previous);
         registry.register_forwarded(&field, mapped.projection_parts().0.clone(), facts)?;
     }
-    run.content = vec![RunContent::Field(field)];
+    run.content = vec![RunContent::Field(Box::new(field))];
     Ok(true)
 }

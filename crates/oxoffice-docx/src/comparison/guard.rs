@@ -304,7 +304,11 @@ impl GuardProjection<'_> {
                         path: Vec<usize>,
                         output: &mut Vec<(usize, Vec<usize>, usize)>,
                     ) {
-                        output.push((root, path.clone(), std::ptr::from_ref(field) as usize));
+                        output.push((
+                            root,
+                            path.clone(),
+                            std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
+                        ));
                         for (slot, child) in field
                             .cached_fields_in_source_order()
                             .into_iter()
@@ -322,7 +326,8 @@ impl GuardProjection<'_> {
                         document: &Document,
                         owner: &str,
                     ) -> Result<()> {
-                        let key = std::ptr::from_ref(field) as usize;
+                        let key =
+                            std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize;
                         if let Some(graphs) = sources.field_graphs.get(&key) {
                             identity.graphs = graphs.clone();
                             for (_, id) in &mut identity.graphs {

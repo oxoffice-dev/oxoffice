@@ -593,7 +593,7 @@ fn prepare_complete_complex_result(
                     .iter()
                     .flat_map(|run| &run.content)
                     .filter_map(|content| match content {
-                        RunContent::Field(child) => Some(child),
+                        RunContent::Field(child) => Some(&**child),
                         _ => None,
                     })
                     .nth(*slot)
@@ -625,7 +625,7 @@ impl CompleteResultTransferFrame {
                 .into_iter()
                 .flat_map(|run| run.content)
                 .filter_map(|content| match content {
-                    RunContent::Field(child) => Some(Some(child)),
+                    RunContent::Field(child) => Some(Some(*child)),
                     _ => None,
                 })
                 .collect()
@@ -1489,9 +1489,10 @@ pub(super) fn project_complex_fields(projection: ComplexFieldProjection<'_>) -> 
                 parent
                     .cached_child_ranges
                     .push(end - child.cached_result.len()..end);
-                parent
-                    .cached_runs
-                    .push(field_run(child.clone(), runs[run_index].properties.clone()));
+                parent.cached_runs.push(field_run(
+                    *child.clone(),
+                    runs[run_index].properties.clone(),
+                ));
                 parent.cached_physical_runs.push(run_index);
                 parent.cached_run_index = None;
             }
@@ -1628,7 +1629,7 @@ pub(super) fn project_complex_fields(projection: ComplexFieldProjection<'_>) -> 
                                 &mut field.cached_segments,
                                 run_index,
                                 display,
-                                runs[run_index].properties.as_ref(),
+                                runs[run_index].properties.as_deref(),
                             );
                         }
                     }
@@ -1651,7 +1652,7 @@ pub(super) fn project_complex_fields(projection: ComplexFieldProjection<'_>) -> 
                                 &mut field.cached_segments,
                                 run_index,
                                 display,
-                                runs[run_index].properties.as_ref(),
+                                runs[run_index].properties.as_deref(),
                             );
                         }
                     }
@@ -1884,7 +1885,7 @@ pub(super) fn project_complex_fields(projection: ComplexFieldProjection<'_>) -> 
                                         .into_iter()
                                         .flat_map(|run| run.content)
                                         .filter_map(|content| match content {
-                                            RunContent::Field(child) => Some(child),
+                                            RunContent::Field(child) => Some(*child),
                                             _ => None,
                                         }),
                                 )
@@ -1902,7 +1903,7 @@ pub(super) fn project_complex_fields(projection: ComplexFieldProjection<'_>) -> 
                                     .into_iter()
                                     .flat_map(|run| run.content)
                                     .filter_map(|content| match content {
-                                        RunContent::Field(child) => Some(child),
+                                        RunContent::Field(child) => Some(*child),
                                         _ => None,
                                     }),
                             )
@@ -2423,7 +2424,7 @@ fn legacy_ordinary_bookmarked_child(field: &Field) -> bool {
                     .flat_map(|run| &run.content)
                     .all(|content| match content {
                         RunContent::Text(_) | RunContent::Tab | RunContent::Break(..) => true,
-                        RunContent::Field(nested) => std::ptr::eq(nested, child),
+                        RunContent::Field(nested) => std::ptr::eq(&**nested, child),
                         _ => false,
                     })
             })
@@ -3396,7 +3397,7 @@ fn field_span_runs(
         return Ok(fields
             .into_iter()
             .zip(summaries)
-            .map(|((field, properties), _summary)| field_run(field, properties))
+            .map(|((field, properties), _summary)| field_run(field, properties.map(Box::new)))
             .collect());
     };
     let mut fields = fields.into_iter().zip(summaries).enumerate();
@@ -3423,7 +3424,7 @@ fn field_span_runs(
                         .expect("field origin registry poisoned")
                         .register_publication_ranges(&field, std::mem::take(ranges));
                 }
-                field_run(field, properties)
+                field_run(field, properties.map(Box::new))
             }
         })
         .collect())
@@ -3559,7 +3560,7 @@ mod deleted_field_tests {
             let content = revision.physical_content_paragraph_mut().unwrap();
             for run in content.into_iter().flat_map(|content| &content.runs) {
                 fields.extend(run.content.iter().filter_map(|item| match item {
-                    RunContent::Field(field) => Some(field.clone()),
+                    RunContent::Field(field) => Some((**field).clone()),
                     _ => None,
                 }));
             }

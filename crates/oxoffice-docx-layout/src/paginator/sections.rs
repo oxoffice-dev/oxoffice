@@ -587,7 +587,7 @@ pub(crate) fn paginate_shared_sections(
         }
         let mut blocks = sections[section_index..group_end]
             .iter()
-            .flat_map(|section| section.blocks.iter().cloned())
+            .flat_map(|member| blocks_at_group_margins(member, &section.geometry))
             .collect::<Vec<_>>();
         let boundary = &sections[group_end - 1];
         let section_endnotes = if boundary.endnotes_at_section_end {
@@ -777,20 +777,65 @@ pub(crate) fn paginate_shared_sections(
     }
 }
 
+/// Whether a continuous section continues on the page of the one before.
+///
+/// Word continues on the same page when only the margins change. The text
+/// after the break takes the new left and right margins from the line where it
+/// starts, in single-column sections; the top and bottom margins are those of
+/// the page, which the section that starts it sets. Anything else that
+/// differs, the page size and its direction first, starts a page.
 fn continuous_geometry_matches(left: &PageGeometry, right: &PageGeometry) -> bool {
+    let same_margins =
+        left.margin_left == right.margin_left && left.margin_right == right.margin_right;
+    let single_columns = left.columns.len() <= 1 && right.columns.len() <= 1;
     left.page_width == right.page_width
         && left.page_height == right.page_height
-        && left.margin_left == right.margin_left
-        && left.margin_right == right.margin_right
-        && left.margin_top == right.margin_top
-        && left.margin_bottom == right.margin_bottom
         && left.body_rotation == right.body_rotation
         && left.columns.len() == right.columns.len()
-        && left
-            .columns
-            .iter()
-            .zip(&right.columns)
-            .all(|(left, right)| left.width == right.width && left.x == right.x)
+        && if same_margins {
+            left.columns
+                .iter()
+                .zip(&right.columns)
+                .all(|(left, right)| left.width == right.width && left.x == right.x)
+        } else {
+            single_columns
+        }
+}
+
+/// The blocks of a section that continues on the page of an earlier one with
+/// other left and right margins, moved by the difference as indents: the
+/// lines were broken at the width of their own section, and the group draws
+/// at the margins of its first.
+fn blocks_at_group_margins(
+    section: &SharedSection,
+    group: &PageGeometry,
+) -> Vec<SharedLayoutBlock> {
+    let shift_left = section.geometry.margin_left - group.margin_left;
+    let shift_right = section.geometry.margin_right - group.margin_right;
+    let mut blocks = section.blocks.to_vec();
+    if shift_left == 0.0 && shift_right == 0.0 {
+        return blocks;
+    }
+    let shift = |paragraph: &mut ParagraphBlock| {
+        paragraph.indent_left += shift_left;
+        paragraph.indent_right += shift_right;
+        for line in &mut paragraph.lines {
+            line.indent_left += shift_left;
+        }
+    };
+    for block in &mut blocks {
+        match block {
+            SharedLayoutBlock::Owned { block, .. } => match block.as_mut() {
+                LayoutBlock::Paragraph(paragraph) => shift(paragraph),
+                LayoutBlock::Table(table) => table.table_indent += shift_left,
+            },
+            SharedLayoutBlock::Paragraph { block, .. } => shift(Arc::make_mut(block)),
+            SharedLayoutBlock::Table { block, .. } => {
+                Arc::make_mut(block).table_indent += shift_left;
+            }
+        }
+    }
+    blocks
 }
 
 pub(crate) fn paginate_shared_single_section_recorded(

@@ -125,7 +125,7 @@ impl SourceSnapshots {
             bounds
         };
         self.field_occurrences.insert(
-            std::ptr::from_ref(field) as usize,
+            std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
             FieldSourceOccurrence {
                 input_role: self.input_role,
                 story: self.story.clone(),
@@ -147,7 +147,7 @@ impl SourceSnapshots {
         );
         let occurrence = self
             .field_occurrences
-            .get(&(std::ptr::from_ref(field) as usize))
+            .get(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
             .cloned()
             .expect("captured field occurrence");
         self.capture_result_descendants(field, &occurrence)?;
@@ -209,10 +209,10 @@ impl SourceSnapshots {
                             prefix: &str,
                             graphs: &mut Vec<(String, String)>,
                         ) {
-                            if let Some(owned) = sources
-                                .field_graphs
-                                .get(&(std::ptr::from_ref(field) as usize))
-                            {
+                            if let Some(owned) = sources.field_graphs.get(
+                                &(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field)
+                                    as usize),
+                            ) {
                                 graphs.extend(
                                     owned
                                         .iter()
@@ -404,7 +404,7 @@ impl SourceSnapshots {
     }
 
     fn graph_owner(&mut self, field: &oxoffice_docx_oxml::text::Field) -> Result<Option<CT_P>> {
-        let key = std::ptr::from_ref(field) as usize;
+        let key = std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize;
         if self.field_graphs.contains_key(&key) {
             return Ok(None);
         }
@@ -426,7 +426,7 @@ impl SourceSnapshots {
     fn graph_tree(&mut self, field: &oxoffice_docx_oxml::text::Field) -> Result<()> {
         if self
             .field_graphs
-            .contains_key(&(std::ptr::from_ref(field) as usize))
+            .contains_key(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
         {
             return Ok(());
         }
@@ -502,7 +502,7 @@ impl SourceSnapshots {
         let carrier = field_carrier_source_budget(&outer.source, &outer.scope)?;
         if let Some(occurrence) = self
             .field_occurrences
-            .get_mut(&(std::ptr::from_ref(field) as usize))
+            .get_mut(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
         {
             occurrence.result_budget = budget;
             occurrence.carrier_budget = Some(carrier);
@@ -775,7 +775,10 @@ impl SourceSnapshots {
                         self.shared_root_runs.insert(run as *const CT_R as usize);
                         for content in &run.content {
                             if let RunContent::Field(field) = content {
-                                shared_fields.insert(field as *const _ as usize);
+                                shared_fields
+                                    .insert(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(
+                                        field,
+                                    ) as usize);
                             }
                         }
                     }
@@ -918,19 +921,26 @@ impl SourceSnapshots {
                     };
                     let raw = std::str::from_utf8(&raw).map_err(utf8_error)?;
                     let scope = actual_root_bindings(raw, &actual_parent_scope)?;
-                    self.field_scopes
-                        .insert(std::ptr::from_ref(field) as usize, scope);
+                    self.field_scopes.insert(
+                        std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
+                        scope,
+                    );
                     let view = source_without_text_properties(
                         &format!("{opening}{raw}{closing}"),
                         &Vec::new(),
                     )?;
-                    let view = if shared_fields.contains(&(field as *const _ as usize)) {
+                    let view = if shared_fields.contains(
+                        &(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize),
+                    ) {
                         source_without_run_root_attributes(&view)?
                     } else {
                         view
                     };
                     let facts = field_source_metadata(&view, field.is_complex())?;
-                    self.fields.insert(field as *const _ as usize, facts);
+                    self.fields.insert(
+                        std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
+                        facts,
+                    );
                 }
             }
         }
@@ -1445,10 +1455,12 @@ impl SourceSnapshots {
                             scope.clone(),
                         )?;
                         field_slot += 1;
-                        self.field_scopes
-                            .insert(std::ptr::from_ref(field) as usize, scope.clone());
+                        self.field_scopes.insert(
+                            std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
+                            scope.clone(),
+                        );
                         self.fields.insert(
-                            std::ptr::from_ref(field) as usize,
+                            std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
                             field_source_metadata(
                                 &source_without_text_properties(
                                     &field_result_source_paragraph(&source, &scope)?,
@@ -1718,10 +1730,11 @@ impl Metadata<'_> {
         &self,
         field: &oxoffice_docx_oxml::text::Field,
     ) -> Option<&Vec<String>> {
-        self.source_frames
-            .iter()
-            .rev()
-            .find_map(|frame| frame.fields.get(&(std::ptr::from_ref(field) as usize)))
+        self.source_frames.iter().rev().find_map(|frame| {
+            frame
+                .fields
+                .get(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
+        })
     }
     pub(super) fn run_source(&self, run: &CT_R) -> Option<&RunSource> {
         self.source_frames

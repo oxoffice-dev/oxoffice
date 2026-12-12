@@ -78,7 +78,7 @@ impl Field {
             .map(|(run_index, run)| CachedDisplaySegment {
                 run_index,
                 text: cached_run_display(run),
-                properties: run.properties.clone(),
+                properties: run.properties.as_deref().cloned(),
             })
             .collect::<Vec<_>>();
         let cached_result = cached_segments
@@ -1155,7 +1155,7 @@ impl Field {
                 .filter_map(|path| owner.paragraph.accepted_run(path))
                 .flat_map(|run| &run.content)
                 .filter_map(|content| match content {
-                    RunContent::Field(field) => Some(field),
+                    RunContent::Field(field) => Some(&**field),
                     _ => None,
                 })
                 .collect();
@@ -1169,7 +1169,7 @@ impl Field {
                 .iter()
                 .flat_map(|run| &run.content)
                 .filter_map(|content| match content {
-                    RunContent::Field(field) => Some(field),
+                    RunContent::Field(field) => Some(&**field),
                     _ => None,
                 })
                 .collect();
@@ -1182,7 +1182,7 @@ impl Field {
                 .iter()
                 .flat_map(|run| &run.content)
                 .filter_map(|content| match content {
-                    RunContent::Field(field) => Some(field),
+                    RunContent::Field(field) => Some(&**field),
                     _ => None,
                 })
                 .collect(),
@@ -1253,7 +1253,7 @@ impl Field {
                 .flat_map(|run| &mut run.content)
                 .filter_map(|content| {
                     if let RunContent::Field(field) = content {
-                        Some(field)
+                        Some(&mut **field)
                     } else {
                         None
                     }
@@ -1643,12 +1643,12 @@ impl Field {
                     run.content.iter().flat_map(|content| match content {
                         RunContent::Field(child) => child.cached_display_field_segments(),
                         RunContent::Break(BreakType::Page, _) => {
-                            vec![("\u{000c}", run.properties.as_ref(), self)]
+                            vec![("\u{000c}", run.properties.as_deref(), self)]
                         }
                         RunContent::Break(BreakType::Column, _) => {
-                            vec![("\u{000b}", run.properties.as_ref(), self)]
+                            vec![("\u{000b}", run.properties.as_deref(), self)]
                         }
-                        _ => vec![(CT_R::content_text(content), run.properties.as_ref(), self)],
+                        _ => vec![(CT_R::content_text(content), run.properties.as_deref(), self)],
                     })
                 })
                 .collect();
@@ -1684,12 +1684,14 @@ impl Field {
                         run.content.iter().flat_map(|content| match content {
                             RunContent::Field(child) => child.cached_display_field_segments(),
                             RunContent::Break(BreakType::Page, _) => {
-                                vec![("\u{000c}", run.properties.as_ref(), self)]
+                                vec![("\u{000c}", run.properties.as_deref(), self)]
                             }
                             RunContent::Break(BreakType::Column, _) => {
-                                vec![("\u{000b}", run.properties.as_ref(), self)]
+                                vec![("\u{000b}", run.properties.as_deref(), self)]
                             }
-                            _ => vec![(CT_R::content_text(content), run.properties.as_ref(), self)],
+                            _ => {
+                                vec![(CT_R::content_text(content), run.properties.as_deref(), self)]
+                            }
                         })
                     })
                     .collect();
@@ -2049,17 +2051,17 @@ impl Field {
                         }
                         RunContent::Break(BreakType::Page, _) => segments.push((
                             Cow::Borrowed("\u{000c}"),
-                            run.properties.as_ref(),
+                            run.properties.as_deref(),
                             self,
                         )),
                         RunContent::Break(BreakType::Column, _) => segments.push((
                             Cow::Borrowed("\u{000b}"),
-                            run.properties.as_ref(),
+                            run.properties.as_deref(),
                             self,
                         )),
                         other => segments.push((
                             Cow::Borrowed(CT_R::content_text(other)),
-                            run.properties.as_ref(),
+                            run.properties.as_deref(),
                             self,
                         )),
                     }
@@ -2095,14 +2097,14 @@ impl Field {
                             RunContent::Break(BreakType::Page, _) => {
                                 segments.push((
                                     std::borrow::Cow::Borrowed("\u{000c}"),
-                                    run.properties.as_ref(),
+                                    run.properties.as_deref(),
                                     self,
                                 ));
                             }
                             RunContent::Break(BreakType::Column, _) => {
                                 segments.push((
                                     std::borrow::Cow::Borrowed("\u{000b}"),
-                                    run.properties.as_ref(),
+                                    run.properties.as_deref(),
                                     self,
                                 ));
                             }
@@ -2110,7 +2112,7 @@ impl Field {
                                 let text = CT_R::content_text(other);
                                 segments.push((
                                     std::borrow::Cow::Borrowed(text),
-                                    run.properties.as_ref(),
+                                    run.properties.as_deref(),
                                     self,
                                 ));
                             }

@@ -2006,7 +2006,7 @@ impl Document {
         let mut p = CT_P::new();
         p.runs.push(run);
         if let Some(color) = bg_color {
-            p.properties = Some(CT_PPr {
+            p.properties = Some(Box::new(CT_PPr {
                 shading: Some(Box::new(CT_Shd {
                     val: "clear".to_string(),
                     color: Some("auto".to_string()),
@@ -2014,7 +2014,7 @@ impl Document {
                     ..Default::default()
                 })),
                 ..Default::default()
-            });
+            }));
         }
 
         let mut hdr_ftr = CT_HdrFtr::new();

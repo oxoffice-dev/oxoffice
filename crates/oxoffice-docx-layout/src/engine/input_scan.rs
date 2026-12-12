@@ -120,7 +120,7 @@ fn read_page_reference_names(input: &LayoutInput) -> Vec<String> {
                 let RunContent::Field(field) = content else {
                     continue;
                 };
-                let mut fields = vec![field];
+                let mut fields = vec![&**field];
                 while let Some(field) = fields.pop() {
                     let instruction = field.effective_instruction();
                     if instruction.name == "PAGEREF"
@@ -154,7 +154,7 @@ fn read_page_reference_names(input: &LayoutInput) -> Vec<String> {
                 let RunContent::Field(field) = content else {
                     continue;
                 };
-                let mut fields = vec![field];
+                let mut fields = vec![&**field];
                 while let Some(field) = fields.pop() {
                     if let Some(name) = field_link(&field.effective_instruction())
                         .as_deref()
@@ -225,7 +225,7 @@ pub(super) fn document_has_section_fields(input: &LayoutInput) -> bool {
     visit_input_paragraphs(input, &mut |paragraph| {
         found |= project_paragraph_runs(paragraph, input.revision_view).iter().any(|projected|
             projected.run.content.iter().any(|content| matches!(content, RunContent::Field(field)
-                if std::iter::once(field).chain(field.all_nested_fields_in_source_order()).any(|owner| matches!(owner.effective_instruction().name.as_str(), "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF")))));
+                if std::iter::once(&**field).chain(field.all_nested_fields_in_source_order()).any(|owner| matches!(owner.effective_instruction().name.as_str(), "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" | "PAGEREF")))));
     });
     found
 }
