@@ -125,6 +125,15 @@ class SourceDates(unittest.TestCase):
         os.remove("generated.rs")  # a path that does not exist is not an input
         self.save()
 
+    def test_a_watched_directory_is_an_input_when_every_file_in_it_is_tracked(self):
+        with open("target/scaling/z.d", "w") as f:
+            f.write("target/scaling/z: crates/a/src\n\ncrates/a/src:\n")
+        self.save()  # a build script that watches a directory: its files are tracked
+        with open("crates/a/src/extra.rs", "w") as f:
+            f.write("// not tracked\n")
+        with self.assertRaises(SystemExit):
+            self.save()
+
     def test_a_path_with_a_space_is_one_path(self):
         with open("target/scaling/y.d", "w") as f:
             f.write("target/scaling/y: crates/a/src/lib.rs untracked\\ name.rs\n")

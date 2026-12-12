@@ -50,12 +50,16 @@ runs:
       run: |
         echo "restored: ${{ steps.restore.outputs.cache-matched-key }}"
         python3 -I scripts/ci_source_dates.py restore target/scaling/source-hashes.json
+    # A refusal (a build input git does not track) must not redden the tests, but nothing is saved then: the error
+    # stays on the run's page, and the next restore finds the previous cache.
     - name: Write the hashes of the sources
+      id: hashes
       if: inputs.mode == 'save'
+      continue-on-error: true
       shell: bash
       run: python3 -I scripts/ci_source_dates.py save target/scaling/source-hashes.json target
     - name: Save the cache
-      if: inputs.mode == 'save'
+      if: inputs.mode == 'save' && steps.hashes.outcome == 'success'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
