@@ -156,8 +156,8 @@ jobs:
   # The JavaScript package and the demo page. The build is slow, so a pull request runs these jobs only when its change
   # can break the package (the `js` output of `scope`, below); every push to main and every dispatch runs them.
   # Three builds side by side: the package (three WebAssembly modules and wasm-opt), the CLI for the reference PDFs,
-  # and the Python package that makes the samples of the page (a job each: together they outlast the package). Then two checks side by side: the smoke
-  # test of the packed tarball against that CLI, and the demo page in Chrome (WebKit only by hand:
+  # and the Python package that makes the samples of the page. Then two checks side by side: the smoke test of the
+  # packed tarball against that CLI, and the demo page in Chrome (WebKit only by hand:
   # `scripts/js_demo_check.py`) (specs/2026-12-01-javascript-package-and-demo.md,
   # specs/2026-12-01-parallel-javascript-builds.md). The release runs the same checks, in one job.
   js-package:
@@ -188,9 +188,10 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # The native side of the checks, in one job: the CLI and the wheel share most of their build (the same profile, the
-  # same workspace crates), and together they take less than the package build beside them. The wheel is built as the
-  # Python test jobs build it, with their Python and their cache (`test`, saved by main), which this job only reads.
+  # The native side of the checks, in two jobs (in one they outlast the package build beside them), both on the cache
+  # of the tests (`test`, saved by main), which they only read. The native CLI has the fonts embedded: the PDF of each
+  # format must be byte for byte the one the package makes. The smoke test also holds the packed fonts to the native
+  # list, which the example prints.
   js-reference:
     name: JavaScript reference CLI
     needs: scope
@@ -206,15 +207,12 @@ jobs:
         with:
           shared-key: test
           save-if: false
-      # The native CLI has the fonts embedded: the PDF of each format must be byte for byte the one the package makes.
-      # The smoke test also holds the packed fonts to the native list, which the example prints.
       - name: Build the CLI for the reference PDFs
         run: |
           cargo build --locked --profile scaling -p oxoffice-cli
           mkdir -p target/js-native
           cp target/scaling/oxoffice target/js-native/oxoffice
           cargo run --quiet --locked --profile scaling -p oxoffice-layout --example bundled_font_files > target/js-native/native-fonts.json
-      # The samples of the page are made with the Python package.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: js-reference
@@ -222,8 +220,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # A job skipped above skips these.
-
+  # The samples of the page are made with the Python package, built as the Python test jobs build it.
   js-samples:
     name: JavaScript demo samples
     needs: scope
@@ -242,8 +239,6 @@ jobs:
         with:
           shared-key: test
           save-if: false
-      # The native CLI has the fonts embedded: the PDF of each format must be byte for byte the one the package makes.
-      # The smoke test also holds the packed fonts to the native list, which the example prints.
       - name: Build the Python package and make the samples
         run: |
           python -m pip install --require-hashes -r .github/requirements/ci.txt
@@ -258,7 +253,6 @@ jobs:
           retention-days: 1
 
   # A job skipped above skips these.
-
   js:
     name: JavaScript ${{ matrix.check }}
     needs: [js-package, js-reference, js-samples]
@@ -295,14 +289,7 @@ jobs:
           python3 scripts/js_site.py --samples target/js-native/samples --commit "$GITHUB_SHA"
           python3 scripts/js_demo_check.py --channel chrome
 
-  # What each platform runs, the same for every event. Linux runs the whole
-  # suites, split into shards that run side by side. macOS and Windows run
-  # the system tests: the Rust tests in `system` modules and the stack tests
-  # (.config/nextest.toml, profile `system`) and the Python tests marked
-  # `system` (conftest.py), on a wheel built there. With `whole` (the release
-  # gate, a dispatch): only the whole suites on macOS and Windows, in shards.
-  # specs/2026-12-11-one-suite-under-five-minutes.md.
-  # It also says whether the JavaScript jobs run (`js`): on a pull request, only when its change can break the package
+  # Whether the JavaScript jobs run (`js`): on a pull request, only when its change can break the package
   # or the page: a crate the bindings are built from (scripts/js_package_inputs.py lists them), the lock file, the
   # toolchain, the package scripts (scripts/*js*), the page (site/), the tools and workflows that build and deploy it,
   # and this file; on every push to main and every dispatch, always; with `whole`, never.
@@ -349,6 +336,14 @@ jobs:
           echo "touched=$touched" >> "$GITHUB_OUTPUT"
           echo "touches the JavaScript package or the page: $touched"
 
+  # What each platform runs, the same for every event. Linux runs the whole
+  # suites, split into shards that run side by side. macOS and Windows run
+  # the system tests: the Rust tests in `system` modules and the stack tests
+  # (.config/nextest.toml, profile `system`) and the Python tests marked
+  # `system` (conftest.py), on a wheel built there. With `whole` (the release
+  # gate, a dispatch): only the whole suites on macOS and Windows, in shards.
+  # specs/2026-12-11-one-suite-under-five-minutes.md.
+  #
   # `--lib` adds the unit tests in `src/`; oxoffice-py-support has no tests
   # and its test binary needs libpython to link. The shards split the tests
   # by a hash of their names (cargo-nextest, one process per test), the

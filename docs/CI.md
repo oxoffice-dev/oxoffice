@@ -63,8 +63,8 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
     then two checks side by side:
     the smoke test of the packed tarball against that CLI, and the demo
     page in Chrome. The builds hand their output on as artifacts; the CLI
-    and the wheel share one job because together they are shorter than the
-    package build. See
+    and the wheel build in two jobs because in one they outlast the package
+    build. See
     [the spec](../specs/2026-12-01-parallel-javascript-builds.md).
   - **The budget**: the `budget` job ("Five-minute budget") lists the
     duration of every job of the run on the run page and writes a warning

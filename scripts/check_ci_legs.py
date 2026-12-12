@@ -2,7 +2,8 @@
 """The legs of the test jobs of ci.yml are whole. They are written by hand in the workflow, so that they start with
 the run; a shard written with another count, or a guide file left out of the shards with no leg of its own, would
 drop tests unseen. For each list of legs and each runner: the shards N/M are 1..M once each, each one selects what
-its label says, and a file the shards leave out (`apart`) has its legs: one with no `only`, or a pair `X`, `not (X)`.
+its label says, a file the shards leave out (`apart`) has its legs (one with no `only`, or a pair `X`, `not (X)`), and
+shards that leave the render tests out (`--profile no-render`) have a `render` leg beside them.
 
     python3 scripts/check_ci_legs.py
 """
@@ -22,8 +23,12 @@ def problems(text):
     found = []
     for raw in lists:
         shards, apart, files = collections.defaultdict(list), collections.defaultdict(set), collections.defaultdict(list)
+        labels, no_render = collections.defaultdict(set), set()
         for leg in json.loads(raw):
             runner = leg["os"]
+            labels[runner].add(leg["label"])
+            if "--profile no-render" in leg.get("args", ""):
+                no_render.add(runner)
             apart[runner].update(leg.get("apart", "").split())
             if "file" in leg:
                 files[runner, leg["file"]].append(leg.get("only", ""))
@@ -37,6 +42,9 @@ def problems(text):
             count = got[0][1]
             if sorted(got) != [(i, count) for i in range(1, count + 1)]:
                 found.append(f"{runner}: shards {sorted(got)} are not 1/{count} to {count}/{count}")
+        for runner in sorted(no_render):
+            if "render" not in labels[runner]:
+                found.append(f"{runner}: the shards leave the render tests out and no `render` leg runs them")
         for runner, names in apart.items():
             for name in sorted(names):
                 only = files.get((runner, name), [])
