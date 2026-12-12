@@ -177,7 +177,7 @@ fn push_not_drawn_note(layout: &mut LayoutResult, count: usize) {
 /// content control or another block between its paragraphs.
 fn has_block_beyond_paragraphs(comment: &CT_Comment) -> bool {
     comment.extra_xml.iter().any(|(_, raw)| {
-        let mut reader = quick_xml::Reader::from_reader(raw.as_slice());
+        let mut reader = oxoffice_core::xml_reader::Reader::from_reader(raw.as_slice());
         let mut buf = Vec::new();
         loop {
             match reader.read_event_into(&mut buf) {
@@ -477,6 +477,39 @@ impl FontMerge {
                 PositionedElement::FormField(field) => self.remap(source, &mut field.children),
                 _ => {}
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_in_a_comment_counts_in_either_writing_of_an_empty_element() {
+        for (raw, block) in [
+            (&b"<w:sdt/>"[..], true),
+            (b"<w:sdt></w:sdt>", true),
+            (b"<w:tbl><w:tr/></w:tbl>", true),
+            (b"<w:bookmarkEnd w:id=\"1\"/>", false),
+            (b"<w:bookmarkEnd w:id=\"1\"></w:bookmarkEnd>", false),
+        ] {
+            let comment = CT_Comment {
+                id: 0,
+                author: None,
+                date: None,
+                initials: None,
+                paragraphs: Vec::new(),
+                paragraph_ids: Vec::new(),
+                extra_attributes: Vec::new(),
+                extra_xml: vec![(0, raw.to_vec())],
+            };
+            assert_eq!(
+                has_block_beyond_paragraphs(&comment),
+                block,
+                "{}",
+                String::from_utf8_lossy(raw)
+            );
         }
     }
 }
