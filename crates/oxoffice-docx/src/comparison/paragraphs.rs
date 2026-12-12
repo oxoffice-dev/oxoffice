@@ -545,6 +545,11 @@ fn replaced_final_paragraph(
         metadata,
         diagnostics,
     )?);
+    // The paragraph keeps one mark: a second `w:pPr` both inputs write the
+    // same stays as written, after its properties.
+    let second = second_paragraph_properties(edited)?;
+    same_second_paragraph_properties(&second_paragraph_properties(original)?, &second, location)?;
+    output.push_str(&second);
     let mut content = |paragraph: &CT_P, deleted: bool| -> Result<String> {
         let (mut children, mut published) =
             paragraph_children_xml(paragraph, deleted, true, metadata)?;

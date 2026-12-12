@@ -900,7 +900,8 @@ pub(super) fn retain_raw_children(
 /// writes it, in one canonical writing (`OfficeMath::canonical_xml`): the
 /// same equation a save wrote again, with the root's namespaces declared on
 /// it or a default its source left out (a fraction's bar), reads the same.
-/// Any other raw child reads as its bytes.
+/// An empty element (a bookmark or permission marker) reads as its
+/// canonical XML. Any other raw child reads as its bytes.
 pub(super) fn raw_child_identity<'a>(
     paragraph: &CT_P,
     position: usize,
@@ -912,6 +913,18 @@ pub(super) fn raw_child_identity<'a>(
         .iter()
         .find(|(at, equation_slot, _)| *at == position && *equation_slot == slot)
         .and_then(|(_, _, equation)| equation.canonical_xml().ok())
+        .or_else(|| {
+            // An empty element, such as a bookmark or permission marker,
+            // compares by its canonical XML: the spacing and quotes of its
+            // tag are a producer's writing (`<w:x w:id="0"/>` is
+            // `<w:x w:id='0' />`), no change.
+            oxoffice_core::xml_element::start_tag(raw)
+                .ok()
+                .filter(|tag| tag.self_closing && tag.range.end == raw.trim_ascii_end().len())
+                .and_then(|_| std::str::from_utf8(raw).ok())
+                .and_then(|raw| oxoffice_core::xml_element::canonical_fragment(raw).ok())
+                .map(String::into_bytes)
+        })
         .map_or(std::borrow::Cow::Borrowed(raw), std::borrow::Cow::Owned)
 }
 

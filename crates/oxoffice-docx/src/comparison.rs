@@ -145,8 +145,8 @@ use run_source::{
 };
 
 use alignment::{
-    Alignment, align, pair_gaps_by_kind, replace_changed_paragraph_runs, uncarried_field_owners,
-    validate_field_alignment,
+    Alignment, align, pair_gaps_by_kind, pair_gaps_by_kind_and_bookmark,
+    replace_changed_paragraph_runs, uncarried_field_owners, validate_field_alignment,
 };
 use leaf_publications::{
     complete_run_selection, emitted_fragment_leaves, preserve_run_source,
@@ -232,7 +232,8 @@ use paragraph_properties::{
     clear_default_orientation, compared_paragraph_properties, deleted_paragraph,
     final_paragraph_properties_xml, inserted_paragraph, modeled_paragraph_properties,
     nonempty_paragraph_properties, paragraph_children_xml, paragraph_properties_differ,
-    paragraph_properties_xml, place_shared_bookmarks, same_xml_fragment, section_properties_xml,
+    paragraph_properties_xml, place_shared_bookmarks, same_second_paragraph_properties,
+    same_xml_fragment, second_paragraph_properties, section_properties_xml,
     shared_bookmark_markers,
 };
 use paragraphs::{
@@ -1911,6 +1912,10 @@ struct SourceSnapshots {
 struct PropertySide<'a> {
     typed: Option<&'a CT_PPr>,
     xml: Option<String>,
+    /// The second `w:pPr` a producer writes after the first, verbatim (see
+    /// [`second_paragraph_properties`]): it follows the mark, so a merged
+    /// paragraph keeps the one of the paragraph whose mark survives.
+    second: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -688,6 +688,7 @@ pub(super) fn deleted_paragraph(
     )?;
     let (mut output, closing) = paragraph_shell(metadata.paragraph_source(paragraph))?;
     output.push_str(&paragraph_mark_properties(paragraph, "del", metadata)?);
+    output.push_str(&second_paragraph_properties(paragraph)?);
     let (mut children, mut published) =
         paragraph_children_xml(paragraph, true, !carried, metadata)?;
     place_shared_bookmarks(&mut children, &mut published, true, metadata)?;
@@ -719,6 +720,7 @@ pub(super) fn inserted_paragraph(
     )?;
     let (mut output, closing) = paragraph_shell(metadata.paragraph_source(paragraph))?;
     output.push_str(&paragraph_mark_properties(paragraph, "ins", metadata)?);
+    output.push_str(&second_paragraph_properties(paragraph)?);
     let (mut children, mut published) =
         paragraph_children_xml(paragraph, false, !carried, metadata)?;
     place_shared_bookmarks(&mut children, &mut published, false, metadata)?;
@@ -823,6 +825,48 @@ pub(super) fn shared_bookmark_markers(
     Ok(markers)
 }
 
+/// Whether `raw`, an unmodelled child of a paragraph, is a second `w:pPr`.
+///
+/// The reader keeps a paragraph's first `w:pPr` as its properties and any
+/// other one as written. Word reads the first only; the others belong to the
+/// paragraph mark as well, so they are written right after its properties,
+/// never inside a revision mark (no tracked change holds one), and they go
+/// with the mark when a resolution removes it.
+pub(super) fn is_second_paragraph_properties(raw: &[u8]) -> bool {
+    oxoffice_core::xml_element::start_tag(raw)
+        .ok()
+        .and_then(|tag| raw.get(1..1 + tag.name.len()))
+        .and_then(|name| name.rsplit(|&byte| byte == b':').next())
+        .is_some_and(|local| local == b"pPr")
+}
+
+/// Refuse a paragraph whose one surviving mark would need the second `w:pPr`
+/// of each side: no revision records it, so one resolution would lose it.
+pub(super) fn same_second_paragraph_properties(
+    original: &str,
+    edited: &str,
+    location: &str,
+) -> Result<()> {
+    if original == edited {
+        return Ok(());
+    }
+    Err(Error::Other(format!(
+        "comparison cannot change the second paragraph properties element of {location}: Word reads only the first; remove the second"
+    )))
+}
+
+/// The second `w:pPr` elements of `paragraph`, as written, which go right
+/// after its properties (see [`is_second_paragraph_properties`]).
+pub(super) fn second_paragraph_properties(paragraph: &CT_P) -> Result<String> {
+    let mut output = String::new();
+    for (_, raw) in &paragraph.extra_xml {
+        if is_second_paragraph_properties(raw) {
+            output.push_str(std::str::from_utf8(raw).map_err(utf8_error)?);
+        }
+    }
+    Ok(output)
+}
+
 /// Stage a whole paragraph without its properties, retaining actual run source
 /// and destination namespace custody before the shared revision publisher wraps
 /// eligible payloads. Field and hyperlink shells remain that publisher's owners.
@@ -835,6 +879,9 @@ pub(super) fn shared_bookmark_markers(
 /// as fields the same way (see [`whole_paragraph_hyperlinks`]). The byte
 /// ranges of those wrappers are returned for the publisher to keep as they
 /// are.
+///
+/// Its properties, first or second (see [`second_paragraph_properties`]),
+/// are not among them.
 pub(super) fn paragraph_children_xml(
     paragraph: &CT_P,
     deleted: bool,
@@ -843,6 +890,9 @@ pub(super) fn paragraph_children_xml(
 ) -> Result<(String, Vec<Range<usize>>)> {
     let mut children = paragraph.clone();
     children.properties = None;
+    children
+        .extra_xml
+        .retain(|(_, raw)| !is_second_paragraph_properties(raw));
     if deleted {
         children.runs = children.runs.iter().map(deleted_run).collect();
     }

@@ -211,11 +211,14 @@ impl<'a> XmlTree<'a> {
             &current_element.namespace_declarations,
             &declarations,
         );
-        // Comparison leaves keep their place in the merged paragraph.
-        if let Some(properties) = next_element
+        // Comparison leaves keep their place in the merged paragraph. The
+        // mark that stays is the last paragraph's: its properties, and a
+        // second `w:pPr` a producer wrote after them, stay as written; the
+        // properties of the marks that go, go with them.
+        for properties in next_element
             .children
             .iter()
-            .find(|child| self.elements[**child].word && self.elements[**child].local == "pPr")
+            .filter(|child| self.elements[**child].word && self.elements[**child].local == "pPr")
         {
             let leaf_mark = state.leaf_updates.len();
             let rendered =

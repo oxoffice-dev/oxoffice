@@ -163,3 +163,4 @@ dependency bumps and documentation.
 | 2026-12-11 | [docx: what a read costs in memory, and the budget that bounds it](2026-12-11-docx-read-footprint.md) | accepted |
 | 2026-12-12 | [docx: a crate split or no test-mode copy, measured](2026-12-12-docx-crate-split.md) | draft |
 | 2026-12-12 | [Columns across continuous section breaks, balanced as Word does](2026-12-12-continuous-column-balancing.md) | accepted |
+| 2026-12-12 | [docx compare: a bookmark across a moved section, unrelated comment ids, a second w:pPr](2026-12-12-docx-compare-bookmark-across-moved-section.md) | accepted |

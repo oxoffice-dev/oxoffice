@@ -371,10 +371,11 @@ fn plan_control_comparison<'a>(
     let original_paragraphs = paragraphs(&original_content);
     let edited_paragraphs = paragraphs(&edited_content);
     let (aligned, carried) = replace_changed_paragraph_runs(
-        pair_gaps_by_kind(
+        pair_gaps_by_kind_and_bookmark(
             align(&original_signatures, &edited_signatures),
-            &original_signatures,
-            &edited_signatures,
+            [&original_signatures, &edited_signatures],
+            [&original_paragraphs, &edited_paragraphs],
+            &metadata.shared_bookmarks,
         ),
         &original_paragraphs,
         &edited_paragraphs,

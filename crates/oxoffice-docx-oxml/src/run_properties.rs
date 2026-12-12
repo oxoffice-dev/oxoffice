@@ -861,6 +861,14 @@ impl CT_RPr {
                                     ))
                                 })?;
                                 *field = Some(value.into_owned());
+                            } else if (key == b"xmlns" || key.starts_with(b"xmlns:"))
+                                && oxoffice_core::xml::attribute_text(&attr)
+                                    .is_ok_and(|value| value == crate::namespace::W_NS)
+                            {
+                                // A declaration of the main namespace, which
+                                // a fragment written alone carries: the
+                                // modelled attributes are written under the
+                                // writer's own prefix, so it is no content.
                             } else {
                                 // Kept as written, and written back as is.
                                 rpr.font_extra_attributes.push((

@@ -304,6 +304,7 @@ impl<'a> PropertySide<'a> {
         Ok(Self {
             typed: paragraph.properties.as_deref(),
             xml,
+            second: second_paragraph_properties(paragraph)?,
         })
     }
 

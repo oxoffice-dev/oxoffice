@@ -467,3 +467,76 @@ fn an_empty_paragraph_compares_whichever_way_it_is_written() {
         }
     }
 }
+
+// ---- What Word reads the same, written another way ----
+
+/// Each pair is written differently by two producers where Word reads the
+/// same thing, beside an edit: it compares both ways at every granularity.
+#[test]
+fn a_producers_other_writing_of_markers_and_properties_compares_both_ways() {
+    let text = |text: &str| format!(r#"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+    // A bookmark that starts in a heading and ends after it, between
+    // paragraphs, its start closed with ` />` by the second producer.
+    let bookmarked = |close: &str, intro: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:bookmarkStart w:id="0" w:name="OLE_LINK5"{close}><w:r><w:t>Administration</w:t></w:r></w:p><w:bookmarkEnd w:id="0"/>{}"#,
+            text(intro)
+        )
+    };
+    // A paragraph with a second `w:pPr`, which Word does not read: it goes
+    // with the paragraph inserted, deleted or replaced whole.
+    let listed = |level: u8, words: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:t>{words}</w:t></w:r></w:p>"#
+        )
+    };
+    // An empty paragraph whose mark gains fonts.
+    let marked = |properties: &str| {
+        format!(
+            "{}<w:p><w:pPr>{properties}</w:pPr></w:p>{}",
+            text("Before."),
+            text("After.")
+        )
+    };
+    let rows = [
+        (bookmarked("/", "Intro."), bookmarked(" /", "Intro text.")),
+        (
+            format!("{}{}", listed(0, "one"), listed(0, "two")),
+            format!(
+                "{}{}{}",
+                listed(0, "one"),
+                listed(1, "new"),
+                listed(0, "two")
+            ),
+        ),
+        (
+            format!("{}{}", listed(0, "test"), listed(0, "two")),
+            format!("{}{}", listed(0, "other words here"), listed(0, "two")),
+        ),
+        // The story's last paragraph, which keeps its mark.
+        (
+            format!("{}{}", listed(0, "one"), listed(0, "test")),
+            format!("{}{}", listed(0, "one"), listed(0, "other words here")),
+        ),
+        (
+            marked(r#"<w:pStyle w:val="Body"/><w:rPr><w:b/></w:rPr>"#),
+            marked(
+                r#"<w:spacing w:after="0"/><w:rPr><w:rFonts w:ascii="Arial Narrow" w:hAnsi="Arial Narrow"/><w:sz w:val="18"/></w:rPr>"#,
+            ),
+        ),
+    ];
+    for (original, edited) in rows {
+        check_paragraphs_both_ways(&original, &edited, |_, _| {});
+    }
+    // A last paragraph whose second `w:pPr` differs keeps one mark, which
+    // cannot hold both: refused, naming it.
+    let mut original = doc_with_body(&listed(0, "test"));
+    let edited = doc_with_body(
+        &listed(0, "other words here").replace(r#"w:before="0""#, r#"w:before="240""#),
+    );
+    let error = original.compare(&edited, AUTHOR, DATE).unwrap_err();
+    assert!(
+        error.to_string().contains("second paragraph properties"),
+        "{error}"
+    );
+}
