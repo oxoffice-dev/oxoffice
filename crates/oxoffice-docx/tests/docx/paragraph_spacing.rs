@@ -838,6 +838,64 @@ fn a_band_of_columns_that_runs_past_its_page_balances_on_the_last() {
     assert_eq!(placed[120].0, last_page, "{placed:?}");
 }
 
+#[test]
+fn a_paragraph_that_breaks_across_the_columns_of_a_band_goes_on_at_its_top() {
+    // One long paragraph in two balanced columns below a title: the part in
+    // the second column starts at the band's top, not the page's.
+    let section = |columns: u32, kind: &str| {
+        format!(
+            concat!(
+                r#"<w:sectPr>{}<w:pgSz w:w="12240" w:h="15840"/>"#,
+                r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" "#,
+                r#"w:header="720" w:footer="720" w:gutter="0"/>"#,
+                r#"<w:cols w:num="{}" w:space="720"/></w:sectPr>"#
+            ),
+            kind, columns
+        )
+    };
+    let continuous = r#"<w:type w:val="continuous"/>"#;
+    let words = (1..=150)
+        .map(|n| format!("w{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let body = format!(
+        concat!(
+            r#"<w:p><w:pPr>{}</w:pPr><w:r><w:t>Title</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>{}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr>{}</w:pPr></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>{}"#
+        ),
+        section(1, ""),
+        words,
+        section(2, continuous),
+        section(1, continuous)
+    );
+    let result = doc_with_body(&body)
+        .layout_deterministic()
+        .expect("the document lays out");
+    assert_eq!(result.layout.pages.len(), 1);
+    // The top of the text of each column, below the title.
+    let (mut title, mut columns) = (None, [f64::MAX; 2]);
+    oxoffice_layout::walk(
+        &result.layout.pages[0].elements,
+        &mut |element, transform| {
+            if let oxoffice_layout::PositionedElement::Text(run) = element {
+                let origin = transform.apply(run.origin);
+                if run.text == "Title" {
+                    title = Some(origin.y);
+                } else if run.text.starts_with('w') {
+                    let column = usize::from(origin.x > 306.0);
+                    columns[column] = columns[column].min(origin.y);
+                }
+            }
+        },
+    );
+    let title = title.expect("the title is drawn");
+    assert!(
+        columns[0] > title && close(columns[0], columns[1]),
+        "{title} {columns:?}"
+    );
+}
+
 /// A drawn line: from, to, width.
 type DrawnLine = ((f64, f64), (f64, f64), f64);
 

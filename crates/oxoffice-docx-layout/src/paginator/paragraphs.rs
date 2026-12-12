@@ -405,10 +405,13 @@ fn render_para_split(
         return;
     }
 
+    // The rest starts at the top of the next column: the page's top, or the
+    // top of a band of columns lower on it.
+    let top = pager.cursor_y;
     // Split again where the remaining lines are still too tall, or at a page
     // break among them, whichever comes first.
-    let overflow_split = (remaining_height > pager.available_height_for(remaining_lines))
-        .then(|| pager.count_lines_that_fit_with_notes(remaining_lines, 0.0))
+    let overflow_split = (top + remaining_height > pager.available_height_for(remaining_lines))
+        .then(|| pager.count_lines_that_fit_with_notes(remaining_lines, top))
         .filter(|&fit| fit > 0 && fit < remaining_lines.len());
     let next_split = match (overflow_split, forced_page_split(remaining_lines)) {
         (Some(fit), Some(forced)) => Some(fit.min(forced)),
@@ -499,7 +502,7 @@ fn render_para_split(
         pager.record_body_fragment(
             body_index,
             pager.geometry.margin_left + para.indent_left,
-            pager.geometry.margin_top,
+            pager.geometry.margin_top + top,
             pager.geometry.content_width() - para.indent_left - para.indent_right,
             remaining_height,
         );
@@ -511,22 +514,22 @@ fn render_para_split(
             ..para
         },
         &pager.geometry,
-        0.0,
+        top,
         (false, true, 0.0),
         pager.media,
     ));
-    pager.record_numbered_lines(remaining_lines, para, 0.0, false);
+    pager.record_numbered_lines(remaining_lines, para, top, false);
     render_change_bar(
         para.block,
-        0.0,
+        top,
         remaining_height,
         &pager.geometry,
         pager.page_number,
         &mut pager.elements,
     );
     pager.claim_notes(remaining_lines);
-    pager.ink_bottom = remaining_height;
-    pager.cursor_y = remaining_height + para.space_after;
+    pager.ink_bottom = top + remaining_height;
+    pager.cursor_y = top + remaining_height + para.space_after;
     pager.previous_paragraph = Some(para.block.spacing_edge());
     pager.mark_content();
     if ends_with_run_page_break {
