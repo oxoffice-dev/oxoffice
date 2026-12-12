@@ -937,7 +937,7 @@ GROWING_ROUTES = {
         "Document.reset_form (legacy header field)", "Document.add_comment", "Document.add_endnote",
         "Document.reply_to", "Document.add_footnote", "FootnoteEndnote.add_table",
     }),
-    # Adds to a header, a footer or a note (2.1 to 5.1 KB a paragraph under a tracked session or in a header or footer,
+    # Adds to a header, a footer or a note (1.3 to 5.1 KB a paragraph under a tracked session or in a header or footer,
     # and the text watermark, which is a header's content).
     "header, footer and tracked note adds": (8000, {
         "FootnoteEndnote.add_table (tracked)", "HeaderFooter.add_paragraph", "HeaderFooter.add_table",
@@ -946,12 +946,6 @@ GROWING_ROUTES = {
     }),
     # A fragment or a document brought in: 4.2 KB a paragraph.
     "brings in a fragment": (6500, {"Document.import_fragment", "Document.insert_document"}),
-    # The style setters copy the document: 24.5 KB a paragraph, about the document's size, whatever
-    # the style edited (the default font and paragraph format are edited as the default style).
-    "copies the document": (37000, {
-        "Table.style", "Document.add_style", "Document.default_font_name", "Document.default_font_size",
-        "Document.set_default_paragraph_format", "Document.set_default_style", "Document.set_style",
-    }),
 }
 GROWING = {name: ceiling for ceiling, names in GROWING_ROUTES.values() for name in names}
 

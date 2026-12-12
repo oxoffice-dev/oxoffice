@@ -373,7 +373,7 @@ impl Presentation {
             .as_deref()
             .and_then(|parsed| parsed.presentation(&self.package, &self.presentation_part))
         {
-            Some(parsed) => compare(Some(parsed)),
+            Some(parsed) => compare(Some(&**parsed)),
             None => compare(
                 self.package
                     .get_part(&self.presentation_part)

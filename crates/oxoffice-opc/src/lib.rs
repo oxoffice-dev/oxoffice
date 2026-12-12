@@ -21,6 +21,7 @@ mod error;
 mod package;
 pub mod properties;
 pub mod relationship;
+mod shared;
 #[cfg(feature = "digital-signatures")]
 mod signature;
 pub mod strict;
@@ -33,6 +34,7 @@ pub use package::{
     is_same_file, write_atomic_file,
 };
 pub use relationship::{Relationship, Relationships};
+pub use shared::Shared;
 #[cfg(feature = "digital-signatures")]
 pub use signature::{
     CoveredRelationship, SignatureIssue, SignatureReport, SignerCertificateIdentity,

@@ -227,7 +227,8 @@ impl EmbeddedHost for Presentation {
         match owner {
             OwnerPartKind::Presentation => {
                 self.presentation = CT_Presentation::from_xml(&rewritten)
-                    .map_err(|error| malformed(part, error))?;
+                    .map_err(|error| malformed(part, error))?
+                    .into();
             }
             OwnerPartKind::Slide => {
                 let slide = self

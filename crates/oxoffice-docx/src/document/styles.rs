@@ -497,26 +497,36 @@ impl Document {
         if let Some(name) = name {
             oxoffice_core::xml::reject_non_xml_characters("default_font_name", name)?;
         }
-        let mut candidate = self.clone_for_staging();
-        candidate.reserve_styles_bundle()?;
-        let defaults = Arc::make_mut(&mut candidate.styles)
-            .doc_defaults
-            .get_or_insert_with(Default::default);
-        let properties = defaults.rpr.get_or_insert_with(Default::default);
-        properties.font_ascii = name.map(str::to_owned);
-        properties.font_hansi = name.map(str::to_owned);
-        properties.font_east_asia = name.map(str::to_owned);
-        properties.font_cs = name.map(str::to_owned);
-        properties.font_ascii_theme = None;
-        properties.font_hansi_theme = None;
-        properties.font_east_asia_theme = None;
-        properties.font_cs_theme = None;
-        if candidate.styles == self.styles {
+        self.edit_doc_defaults(|defaults| {
+            let properties = defaults.rpr.get_or_insert_with(Default::default);
+            properties.font_ascii = name.map(str::to_owned);
+            properties.font_hansi = name.map(str::to_owned);
+            properties.font_east_asia = name.map(str::to_owned);
+            properties.font_cs = name.map(str::to_owned);
+            properties.font_ascii_theme = None;
+            properties.font_hansi_theme = None;
+            properties.font_east_asia_theme = None;
+            properties.font_cs_theme = None;
+        })
+    }
+
+    /// Apply `edit` to the document defaults (`w:docDefaults`, made when
+    /// absent) in place, at the cost of the styles: nothing when it changes
+    /// nothing, else the styles part reserved and the styles model edited.
+    fn edit_doc_defaults(
+        &mut self,
+        edit: impl FnOnce(&mut oxoffice_docx_oxml::styles::CT_DocDefaults),
+    ) -> Result<()> {
+        let mut defaults = self.styles.doc_defaults.clone().unwrap_or_default();
+        edit(&mut defaults);
+        if self.styles.doc_defaults.as_ref() == Some(&defaults) {
             return Ok(());
         }
-        candidate.invalidate_layout();
-        self.commit_staged_mutation(candidate);
-        Ok(())
+        self.edit_in_place(&[EditUnit::Styles], |document| {
+            document.reserve_styles_bundle()?;
+            Arc::make_mut(&mut document.styles).doc_defaults = Some(defaults);
+            Ok(())
+        })
     }
 
     /// The normal-script direct default font size.
@@ -556,20 +566,11 @@ impl Document {
         {
             return Ok(());
         }
-        let mut candidate = self.clone_for_staging();
-        candidate.reserve_styles_bundle()?;
-        let defaults = Arc::make_mut(&mut candidate.styles)
-            .doc_defaults
-            .get_or_insert_with(Default::default);
-        let properties = defaults.rpr.get_or_insert_with(Default::default);
-        properties.sz = half_points;
-        properties.sz_cs = half_points;
-        if candidate.styles == self.styles {
-            return Ok(());
-        }
-        candidate.invalidate_layout();
-        self.commit_staged_mutation(candidate);
-        Ok(())
+        self.edit_doc_defaults(|defaults| {
+            let properties = defaults.rpr.get_or_insert_with(Default::default);
+            properties.sz = half_points;
+            properties.sz_cs = half_points;
+        })
     }
 
     /// The document default paragraph properties, `w:pPrDefault`.
@@ -585,15 +586,7 @@ impl Document {
         if self.default_paragraph_properties() == properties.as_ref() {
             return Ok(());
         }
-        let mut candidate = self.clone_for_staging();
-        candidate.reserve_styles_bundle()?;
-        Arc::make_mut(&mut candidate.styles)
-            .doc_defaults
-            .get_or_insert_with(Default::default)
-            .ppr = properties;
-        candidate.invalidate_layout();
-        self.commit_staged_mutation(candidate);
-        Ok(())
+        self.edit_doc_defaults(|defaults| defaults.ppr = properties)
     }
 }
 
@@ -694,21 +687,15 @@ impl Document {
     /// a based-on, next or linked style, and any font, colour or other
     /// property the builder sets.
     pub fn add_style(&mut self, builder: StyleBuilder) -> Result<()> {
-        // Inside an in-place edit (a note reference or comment style a route
-        // adds), the open call's copies and journals undo the style: no copy.
-        if self.in_place_is_open() {
-            return self.edit_in_place(&[EditUnit::Styles], |document| {
-                document.add_style_here(builder)
-            });
-        }
-        let mut candidate = self.clone_for_staging();
-        candidate.add_style_here(builder)?;
-        self.commit_staged_mutation(candidate);
-        Ok(())
+        // In place, at the cost of the styles; inside an open in-place edit
+        // (a note reference or comment style a route adds), it joins it.
+        self.edit_in_place(&[EditUnit::Styles], |document| {
+            document.add_style_here(builder)
+        })
     }
 
     /// [`Self::add_style`] on this document, left half-done on an error.
-    fn add_style_here(&mut self, builder: StyleBuilder) -> Result<()> {
+    pub(super) fn add_style_here(&mut self, builder: StyleBuilder) -> Result<()> {
         let before = Arc::clone(&self.styles);
         self.reserve_styles_bundle()?;
         let (authored, _, _) = builder.build();
@@ -761,10 +748,11 @@ impl Document {
     /// character XML 1.0 cannot carry is refused, as [`Document::add_style`]
     /// refuses it.
     pub fn set_style(&mut self, builder: StyleBuilder) -> Result<()> {
-        let mut candidate = self.clone_for_staging();
-        candidate.reserve_styles_bundle()?;
         let (mut authored, cleared, removed_regions) = builder.build();
         refuse_non_xml_style_values(&authored)?;
+        self.edit_in_place(&[EditUnit::Styles], |candidate| {
+        let before = Arc::clone(&candidate.styles);
+        candidate.reserve_styles_bundle()?;
         let index = candidate
             .styles
             .styles
@@ -808,10 +796,9 @@ impl Document {
             old_link.as_deref(),
             new_link.as_deref(),
         );
-        style::validate_style_graph_change(&self.styles, &candidate.styles)?;
-        candidate.invalidate_layout();
-        self.commit_staged_mutation(candidate);
-        Ok(())
+        style::validate_style_graph_change(&before, &candidate.styles)?;
+            Ok(())
+        })
     }
 
     /// Select the sole default style for one style type.
@@ -819,35 +806,35 @@ impl Document {
     /// A repeated style ID makes its first definition the default. Validation
     /// retains existing defects as in [`Document::add_style`].
     pub fn set_default_style(&mut self, style_type: StyleType, style_id: &str) -> Result<()> {
-        let mut candidate = self.clone_for_staging();
-        candidate.reserve_styles_bundle()?;
-        let index = candidate
-            .styles
-            .styles
-            .iter()
-            .position(|style| style.style_id == style_id)
-            .ok_or_else(|| Error::Other(format!("style '{style_id}' does not exist")))?;
-        let target = &candidate.styles.styles[index];
-        if target.style_type != style_type {
-            return Err(Error::Other(format!(
-                "style '{style_id}' has type '{}', not '{}'",
-                target.style_type.to_str(),
-                style_type.to_str()
-            )));
-        }
-        for (position, style) in Arc::make_mut(&mut candidate.styles)
-            .styles
-            .iter_mut()
-            .enumerate()
-        {
-            if style.style_type == style_type {
-                style.is_default = position == index;
+        self.edit_in_place(&[EditUnit::Styles], |candidate| {
+            let before = Arc::clone(&candidate.styles);
+            candidate.reserve_styles_bundle()?;
+            let index = candidate
+                .styles
+                .styles
+                .iter()
+                .position(|style| style.style_id == style_id)
+                .ok_or_else(|| Error::Other(format!("style '{style_id}' does not exist")))?;
+            let target = &candidate.styles.styles[index];
+            if target.style_type != style_type {
+                return Err(Error::Other(format!(
+                    "style '{style_id}' has type '{}', not '{}'",
+                    target.style_type.to_str(),
+                    style_type.to_str()
+                )));
             }
-        }
-        style::validate_style_graph_change(&self.styles, &candidate.styles)?;
-        candidate.invalidate_layout();
-        self.commit_staged_mutation(candidate);
-        Ok(())
+            for (position, style) in Arc::make_mut(&mut candidate.styles)
+                .styles
+                .iter_mut()
+                .enumerate()
+            {
+                if style.style_type == style_type {
+                    style.is_default = position == index;
+                }
+            }
+            style::validate_style_graph_change(&before, &candidate.styles)?;
+            Ok(())
+        })
     }
 
     /// Remove an unreferenced style, returning whether it existed.
@@ -1138,17 +1125,23 @@ impl Document {
         Ok(added)
     }
 
+    /// Whether [`Self::ensure_builtin_table_style`] would add a style for
+    /// `name`: a built-in table style name that no style of the document
+    /// carries yet.
+    #[doc(hidden)]
+    pub fn builtin_table_style_is_missing(&self, name: &str) -> bool {
+        matches!(name, "LightShading-Accent1" | "Light Shading Accent 1")
+            && !self.styles.styles.iter().any(|s| {
+                s.style_id == "LightShading-Accent1"
+                    || s.name
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+    }
+
     /// Materialize the requested supported built-in table style, without changing defaults.
     pub fn ensure_builtin_table_style(&mut self, name: &str) -> Result<bool> {
-        if !matches!(name, "LightShading-Accent1" | "Light Shading Accent 1") {
-            return Ok(false);
-        }
-        if self.styles.styles.iter().any(|s| {
-            s.style_id == "LightShading-Accent1"
-                || s.name
-                    .as_deref()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
-        }) {
+        if !self.builtin_table_style_is_missing(name) {
             return Ok(false);
         }
         // python-docx 1.2.0 default.docx, SHA-256 2094b5bddffe9cf973d61fe03388413804f034160718494a65db7e98da40d35d.
@@ -1270,27 +1263,26 @@ impl Document {
       </w:tcPr>
     </w:tblStylePr>
   </w:style></w:styles>"#)?;
-        let mut candidate = self.clone_for_staging();
-        candidate.reserve_styles_bundle()?;
-        for definition in definitions.styles {
-            if let Some(existing) = candidate
-                .styles
-                .styles
-                .iter()
-                .find(|s| s.style_id == definition.style_id)
-            {
-                if existing.style_type != definition.style_type {
-                    return Err(Error::Other(
-                        "built-in table style base has a conflicting type".into(),
-                    ));
+        self.edit_in_place(&[EditUnit::Styles], |candidate| {
+            candidate.reserve_styles_bundle()?;
+            for definition in definitions.styles {
+                if let Some(existing) = candidate
+                    .styles
+                    .styles
+                    .iter()
+                    .find(|s| s.style_id == definition.style_id)
+                {
+                    if existing.style_type != definition.style_type {
+                        return Err(Error::Other(
+                            "built-in table style base has a conflicting type".into(),
+                        ));
+                    }
+                } else {
+                    Arc::make_mut(&mut candidate.styles).styles.push(definition);
                 }
-            } else {
-                Arc::make_mut(&mut candidate.styles).styles.push(definition);
             }
-        }
-        style::validate_style_graph(&candidate.styles)?;
-        candidate.invalidate_layout();
-        self.commit_staged_mutation(candidate);
+            style::validate_style_graph(&candidate.styles)
+        })?;
         Ok(true)
     }
 

@@ -517,7 +517,7 @@ pub struct Presentation {
     package: OpcPackage,
     media_store: MediaStore,
     presentation_part: String,
-    presentation: CT_Presentation,
+    presentation: oxoffice_opc::Shared<CT_Presentation>,
     core_properties: Option<CoreProperties>,
     core_properties_part_name: String,
     core_properties_dirty: bool,
@@ -590,7 +590,7 @@ struct ThemeRecord {
 #[derive(Debug)]
 struct Parsed {
     package: OpcPackage,
-    presentation: (String, CT_Presentation),
+    presentation: (String, oxoffice_opc::Shared<CT_Presentation>),
     slides: HashMap<String, Arc<SlideRecord>>,
     layouts: HashMap<String, Arc<LayoutRecord>>,
     masters: HashMap<String, Arc<MasterRecord>>,
@@ -668,7 +668,11 @@ impl Parsed {
 
     /// The presentation model parsing `part` of `package` gives, when it
     /// holds the bytes read here.
-    fn presentation(&self, package: &OpcPackage, part: &str) -> Option<&CT_Presentation> {
+    fn presentation(
+        &self,
+        package: &OpcPackage,
+        part: &str,
+    ) -> Option<&oxoffice_opc::Shared<CT_Presentation>> {
         let (parsed, presentation) = &self.presentation;
         (parsed == part && self.same_bytes(package, part)).then_some(presentation)
     }
@@ -799,7 +803,7 @@ struct MediaEntry {
 
 #[derive(Clone, Debug)]
 struct MediaStore {
-    by_id: HashMap<MediaId, Vec<MediaEntry>>,
+    by_id: oxoffice_opc::Shared<HashMap<MediaId, Vec<MediaEntry>>>,
     namer: MediaNamer,
     media_namer: MediaNamer,
 }
