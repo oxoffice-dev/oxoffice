@@ -159,13 +159,16 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   system tests: fewer crates selected means other features of the
   third-party crates). Its name holds the OS, the toolchain, `Cargo.lock`,
   every `Cargo.toml`, the workflow, the crates and the commit (a change to a
-  manifest or to the workflow starts a cache from nothing, once); a run restores the newest one of its leg. The
+  manifest or to the workflow starts a cache from nothing, once); a run restores the newest one
+  of its leg. The
   filling Python leg on `main` (the first shard on Linux, the system leg on
   macOS and Windows) compiles the Rust tests right after its wheel, and saves
   once both builds have succeeded; the `cache-prune` job keeps the two newest
-  of each leg (it asks for `actions: write`: a called workflow cannot hold
-  more than its caller grants, even for a skipped job, so every caller of
-  `ci.yml` grants it, or the caller's run fails at startup). A checkout dates every file now, which makes cargo rebuild
+  of each leg. It asks for `actions: write`, and a called workflow cannot
+  hold more than its caller grants, even for a skipped job: each link of
+  `release.yml` -> `full-checks.yml` -> `ci.yml` grants it, or the run
+  fails at startup. A checkout dates every file now, which makes cargo
+  rebuild
   everything: the restore step dates a file whose content is the cached
   build's at 2001-01-01, and leaves the others at the checkout (a changed
   file is always newer than the artifacts, so a cache can be slow and never
