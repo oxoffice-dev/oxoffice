@@ -34,6 +34,21 @@ impl oxoffice_docx_oxml::document::WrittenVisitor for BookmarkRawScan {
         if self.unmodeled_container {
             return;
         }
+        // An element is named in the bytes: a fragment that names none of
+        // these is not read (a reader allocates for each fragment it opens,
+        // and a body holds raw fragments in most paragraphs).
+        if ![
+            &b"bookmarkStart"[..],
+            b"bookmarkEnd",
+            b"txbxContent",
+            b"textbox",
+            b"AlternateContent",
+        ]
+        .iter()
+        .any(|name| oxoffice_core::bytes::contains(xml, name))
+        {
+            return;
+        }
         let mut reader = oxoffice_core::xml_reader::Reader::from_reader(xml);
         loop {
             match reader.read_event() {

@@ -268,19 +268,21 @@ impl CT_Body {
         }
     }
 
-    /// Get an iterator over only the paragraphs.
+    /// Get an iterator over only the paragraphs. It allocates only for the
+    /// paragraphs of a block content control, while it walks it.
     pub fn paragraphs(&self) -> impl Iterator<Item = &CT_P> {
-        let mut paragraphs = Vec::new();
-        for content in &self.content {
-            match content {
-                BodyContent::Paragraph(paragraph) => paragraphs.push(paragraph.as_ref()),
+        self.content.iter().flat_map(|content| {
+            let mut nested = Vec::new();
+            let direct = match content {
+                BodyContent::Paragraph(paragraph) => Some(paragraph.as_ref()),
                 BodyContent::ContentControl(sdt) => {
-                    sdt.collect_paragraphs(SdtOwner::Body, &mut paragraphs)
+                    sdt.collect_paragraphs(SdtOwner::Body, &mut nested);
+                    None
                 }
-                BodyContent::Table(_) | BodyContent::RawXml(_) => {}
-            }
-        }
-        paragraphs.into_iter()
+                BodyContent::Table(_) | BodyContent::RawXml(_) => None,
+            };
+            direct.into_iter().chain(nested)
+        })
     }
 
     /// The number of paragraphs [`Self::paragraphs`] visits in the body

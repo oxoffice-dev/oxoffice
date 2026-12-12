@@ -1533,7 +1533,7 @@ fn a_comment_across_paragraphs_with_both_edges_inside_tracked_insertions() {
 }
 
 #[test]
-fn a_comment_from_a_tracked_insertion_into_a_control_is_refused_as_crossing_it() {
+fn a_range_from_a_tracked_insertion_into_a_control_is_refused_as_crossing_it() {
     let mut doc = doc_with_body(
         r#"<w:p><w:ins w:id="1" w:author="A" w:date="2026-01-01T00:00:00Z"><w:r><w:t xml:space="preserve">new </w:t></w:r><w:r><w:t>words</w:t></w:r></w:ins><w:sdt><w:sdtPr><w:tag w:val="box"/></w:sdtPr><w:sdtContent><w:r><w:t xml:space="preserve">in </w:t></w:r><w:r><w:t>box</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
     );
@@ -1551,6 +1551,17 @@ fn a_comment_from_a_tracked_insertion_into_a_control_is_refused_as_crossing_it()
         error.contains("crosses the edge of an inline content control"),
         "{error}"
     );
+    // A bookmark is refused the same way and gives its id back: the next
+    // one takes 0, the first id no bookmark and no revision holds.
+    let error = doc
+        .add_bookmark("crossing", run_range(0, 1, 0, 3))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("crosses the edge of an inline content control"),
+        "{error}"
+    );
+    assert_eq!(doc.add_bookmark("kept", run_range(0, 0, 0, 2)).unwrap(), 0);
 }
 
 /// The name or comment id of each story range, with its run boundaries.
