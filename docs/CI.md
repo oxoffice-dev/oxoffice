@@ -122,7 +122,11 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   jobs ([RELEASE.md](RELEASE.md)); and on dispatch on any branch or tag,
   for a pull request whose change the CI of a commit does not cover (a
   change to the corpus walks, a snapshot, the render), or on `main` between
-  two releases: `gh workflow run full-checks.yml --ref REF`. To find the
+  two releases: `gh workflow run full-checks.yml --ref REF`. On a pull
+  request, dispatch them once it is ready for review, beside the review:
+  the push that answers the review dispatches them again only if it
+  changes what only they cover. A timed test that fails on a shared runner
+  is noise until it fails again, locally or in a second run. To find the
   commit that broke it, push a branch at each candidate commit and run it
   there.
 - **Merge only once `gh pr checks` is all green**: `main` requires no status
@@ -159,7 +163,9 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   filling Python leg on `main` (the first shard on Linux, the system leg on
   macOS and Windows) compiles the Rust tests right after its wheel, and saves
   once both builds have succeeded; the `cache-prune` job keeps the two newest
-  of each leg. A checkout dates every file now, which makes cargo rebuild
+  of each leg (it asks for `actions: write`: a called workflow cannot hold
+  more than its caller grants, even for a skipped job, so every caller of
+  `ci.yml` grants it, or the caller's run fails at startup). A checkout dates every file now, which makes cargo rebuild
   everything: the restore step dates a file whose content is the cached
   build's at 2001-01-01, and leaves the others at the checkout (a changed
   file is always newer than the artifacts, so a cache can be slow and never
