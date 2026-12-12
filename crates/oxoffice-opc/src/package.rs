@@ -900,7 +900,7 @@ impl OpcPackage {
                 return false;
             }
         }
-        let mut recount = Vec::new();
+        let mut settle = Vec::new();
         for (owner, relationships) in self.part_rels.iter() {
             let then = read.part_rels.get(owner);
             if then.is_some_and(|then| then.same_as(relationships)) {
@@ -920,8 +920,8 @@ impl OpcPackage {
             if !relationships.reread_alike(then) {
                 return false;
             }
-            if !relationships.counter_as_read() {
-                recount.push(owner.clone());
+            if !relationships.counter_as_read() || relationships.source_left() {
+                settle.push(owner.clone());
             }
         }
         let package_relationships_changed = !self.package_rels.same_as(&read.package_rels);
@@ -930,17 +930,20 @@ impl OpcPackage {
         {
             return false;
         }
-        // What reading the written entries back parses: the same items and
-        // the identifier counters reading them sets.
+        // What reading the written entries back parses: the same items, the
+        // identifier counters reading them sets, and no source bytes the
+        // items left.
         if content_types_changed {
             self.content_types_source = None;
         }
         if package_relationships_changed {
             self.package_rels.set_counter_as_read();
+            self.package_rels.forget_source_left();
         }
-        for owner in recount {
+        for owner in settle {
             if let Some(relationships) = self.part_rels.get_mut(&owner) {
                 relationships.set_counter_as_read();
+                relationships.forget_source_left();
             }
         }
         self.trusted_baseline = true;

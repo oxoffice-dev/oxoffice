@@ -1,11 +1,12 @@
 //! Rereading an edited package gives what writing it and reading it back
 //! gives: the same package, or the same error, whichever path it takes.
 
-use oxoffice_opc::{OpcError, OpcPackage};
+use oxoffice_opc::{OpcError, OpcPackage, Relationships};
 use std::io::Cursor;
 use std::sync::Arc;
 
 const LINK: &str = "urn:test:link";
+const PACKAGE_RELATIONSHIPS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 fn written(package: &OpcPackage) -> Result<Vec<u8>, OpcError> {
     let mut bytes = Cursor::new(Vec::new());
@@ -17,8 +18,9 @@ fn through_zip(package: &OpcPackage) -> Result<OpcPackage, OpcError> {
     OpcPackage::from_reader(Cursor::new(written(package)?))
 }
 
-/// A package as a read makes it: two parts, one relating to the other, an
-/// override for each.
+/// A package as a read makes it: two parts, one relating to the other in
+/// XML no write of oxoffice gives (single quotes, one line), an override
+/// for each.
 fn read_package() -> OpcPackage {
     let mut package = OpcPackage::new();
     package.content_types.add_default("xml", "application/xml");
@@ -28,9 +30,15 @@ fn read_package() -> OpcPackage {
             .content_types
             .add_override(name, "application/test+xml");
     }
-    package
-        .get_or_create_part_rels("/a.xml")
-        .add_with_id("rId1", LINK, "b.xml");
+    let relationships = Relationships::from_xml(
+        format!(
+            "<Relationships xmlns='{PACKAGE_RELATIONSHIPS}'>\
+             <Relationship Id='rId1' Type='{LINK}' Target='b.xml'/></Relationships>"
+        )
+        .as_bytes(),
+    )
+    .expect("the relationships read");
+    package.set_part_rels("/a.xml", relationships);
     through_zip(&package).expect("the package reads back")
 }
 
@@ -108,6 +116,20 @@ fn a_reread_matches_a_write_and_a_read() {
             (Ok(mut reread), Ok(mut expected)) => {
                 assert!(reread.same_package_as(&expected), "{case}");
                 assert_eq!(written(&reread).ok(), written(&expected).ok(), "{case}");
+                // Relationships that come back to the items read write what
+                // the bytes written last give, not the bytes once read.
+                let (mut back, mut expected_back) = (reread.clone(), expected.clone());
+                for package in [&mut back, &mut expected_back] {
+                    if let Some(relationships) = package.get_part_rels_mut("/a.xml") {
+                        relationships.items =
+                            read.get_part_rels("/a.xml").expect("read").items.clone();
+                    }
+                }
+                assert_eq!(
+                    written(&back).ok(),
+                    written(&expected_back).ok(),
+                    "{case}: back"
+                );
                 // The identifier counters stand as a read sets them.
                 for package in [&mut reread, &mut expected] {
                     package.get_or_create_part_rels("/a.xml").add(LINK, "d.xml");

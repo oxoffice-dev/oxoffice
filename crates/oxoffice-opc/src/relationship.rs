@@ -769,6 +769,23 @@ impl Relationships {
         })
     }
 
+    /// Whether these relationships hold source bytes their items left.
+    pub(crate) fn source_left(&self) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|source| source.1 != self.items)
+    }
+
+    /// Forgets source bytes the items left, as reading back the bytes they
+    /// write would: those bytes are written from the items, so an import
+    /// that keeps the source around its records, or items that come back
+    /// to the source's, start from them, not from the bytes once read.
+    pub(crate) fn forget_source_left(&mut self) {
+        if self.source_left() {
+            self.source = None;
+        }
+    }
+
     /// Whether the identifier counter is the one reading these items sets.
     pub(crate) fn counter_as_read(&self) -> bool {
         self.next_id == self.counter_reading_sets()
