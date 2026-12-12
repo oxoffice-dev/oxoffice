@@ -194,3 +194,6 @@ pub use table::{
     TableFloatPosition, TableFloatX, TableFloatY, TableLayout, TableLook, TableOverlap, TableRef,
     TableTextDistance, TableWidth, VMerge, VerticalAlignment,
 };
+
+#[cfg(target_arch = "wasm32")]
+compile_error!("proof: wasm-only break, the guard must fail");
