@@ -2631,7 +2631,7 @@ fn comment_balloons_stack_inside_the_page_and_say_what_they_leave_out() {
 }
 
 #[test]
-fn comments_the_margin_cannot_print_get_one_render_note() {
+fn comments_the_margin_cannot_print_or_draw_in_full_get_render_notes() {
     let mut doc = doc_with(&["Hello brave world"]);
     let kept = doc
         .add_comment_on_text("brave", "Ada", "Kept.", TextCommentOptions::default())
@@ -2676,9 +2676,15 @@ fn comments_the_margin_cannot_print_get_one_render_note() {
         .iter()
         .filter(|note| note.contains("left out of the render"))
         .collect();
-    assert_eq!(left_out.len(), 1, "{notes:?}");
+    // The comment with no anchor is left out; the one with a table is drawn
+    // without its table.
+    assert_eq!(left_out.len(), 2, "{notes:?}");
     assert!(
-        left_out[0].starts_with("2 comments left out of the render"),
+        left_out[0].starts_with("1 comment left out of the render"),
+        "{left_out:?}"
+    );
+    assert!(
+        left_out[1].starts_with("a table or other block of 1 comment left out of the render"),
         "{left_out:?}"
     );
 }

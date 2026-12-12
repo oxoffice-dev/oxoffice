@@ -78,11 +78,11 @@ impl Document {
         let anchors = locate_comment_anchors(&layout.layout, &marks);
         let comments = self.comments();
         let shown = balloon_comments(&anchors, &comments);
-        let not_drawn = comments.len() - shown.len()
-            + shown
-                .iter()
-                .filter(|item| has_block_beyond_paragraphs(item.comment.model()))
-                .count();
+        let not_drawn = comments.len() - shown.len();
+        let without_blocks = shown
+            .iter()
+            .filter(|item| has_block_beyond_paragraphs(item.comment.model()))
+            .count();
         if shown.is_empty() {
             if not_drawn == 0 {
                 return Ok(None);
@@ -146,20 +146,30 @@ impl Document {
         if not_drawn > 0 {
             push_not_drawn_note(&mut result.layout, not_drawn);
         }
+        if without_blocks > 0 {
+            result
+                .layout
+                .diagnostics
+                .push(oxoffice_layout::Diagnostic::left_out(
+                    &format!(
+                        "a table or other block of {}",
+                        oxoffice_docx_layout::comment_margin::plural(without_blocks, "comment")
+                    ),
+                    "the balloon prints the paragraphs of a comment only",
+                ));
+        }
         Ok(Some(result))
     }
 }
 
-/// The render note for comments the margin leaves out, or whose table or
-/// other block it leaves out.
+/// The render note for the comments the margin leaves out.
 fn push_not_drawn_note(layout: &mut LayoutResult, count: usize) {
     layout
         .diagnostics
         .push(oxoffice_layout::Diagnostic::left_out(
             &oxoffice_docx_layout::comment_margin::plural(count, "comment"),
             "the margin prints the comments of the main body that have an anchor on a page, \
-             with their paragraphs: not those of headers, footers, notes or text boxes, nor a \
-             table or other block inside a comment",
+             not those of headers, footers, notes or text boxes",
         ));
 }
 
