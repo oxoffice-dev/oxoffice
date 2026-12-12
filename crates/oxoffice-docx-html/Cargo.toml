@@ -12,6 +12,9 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[lib]
+test = false
+
 [dependencies]
 oxoffice-docx-layout = { workspace = true }
 oxoffice-docx-oxml = { workspace = true }

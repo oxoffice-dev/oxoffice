@@ -144,20 +144,35 @@ run. What a pull request needs is in [DEVELOPMENT.md](DEVELOPMENT.md#the-loop).
   request, and the skills follow at the next release.
 - **Rust caches are saved by runs on `main` only** (pushes, a dispatch on
   `main`), even when a test fails after the compile; pull requests and the
-  full checks restore them and save nothing. One key a platform holds the
-  third-party crates of the wheel build and of the test build: `test` on
-  Linux (the whole workspace), `system` on macOS and Windows (the crates of
-  the system tests: fewer crates selected means other features of the
-  third-party crates). On a key miss, the filling Python leg on `main` (the
-  first shard on Linux, the system leg on macOS and Windows) compiles the
-  Rust tests right after its wheel, so that it saves both, and only once
-  both builds have succeeded. A pull request that saved would write about 2.25 GB of
-  caches that only its own later runs could read: five of them would fill
-  the 10 GB of the Actions cache and evict `main`'s.
+  full checks restore them and save nothing. The cache is the `scaling`
+  build folder, the workspace's crates included, so that a pull request
+  rebuilds only the crates its change reaches and the ones that depend on
+  them (`.github/actions/workspace-cache`, `scripts/ci_source_dates.py`,
+  [the spec](../specs/2026-12-12-workspace-compile-cache.md)). One leg a
+  platform holds the build of the wheel and of the tests: `test` on Linux
+  (the whole workspace), `system` on macOS and Windows (the crates of the
+  system tests: fewer crates selected means other features of the
+  third-party crates). Its name holds the OS, the toolchain, `Cargo.lock`,
+  every `Cargo.toml`, the workflow, the crates and the commit (a change to a
+  manifest or to the workflow starts a cache from nothing, once); a run restores the newest one of its leg. The
+  filling Python leg on `main` (the first shard on Linux, the system leg on
+  macOS and Windows) compiles the Rust tests right after its wheel, and saves
+  once both builds have succeeded; the `cache-prune` job keeps the two newest
+  of each leg. A checkout dates every file now, which makes cargo rebuild
+  everything: the restore step dates a file whose content is the cached
+  build's at 2001-01-01, and leaves the others at the checkout (a changed
+  file is always newer than the artifacts, so a cache can be slow and never
+  stale). A pull request that saved would write about 2 GB of caches that only
+  its own later runs could read: five of them would fill the 10 GB of the
+  Actions cache and evict `main`'s.
+- **A crate with no unit test builds none** (`[lib] test = false`), and
+  `scripts/check_test_targets.py` (lint) fails when such a crate gets a
+  `#[test]`.
 - **The cache key changes only with the code**: `Swatinem/rust-cache`
-  hashes the version of every installed toolchain, and the runner images
-  carry a stable Rust of their own, so every job that restores a Rust cache
-  first installs the toolchain of `rust-toolchain.toml` and removes the others
+  (the lint and checks jobs, the JavaScript build) hashes the version of
+  every installed toolchain, and the runner images carry a stable Rust of
+  their own, so every job that restores a Rust cache first installs the
+  toolchain of `rust-toolchain.toml` and removes the others
   (`.github/actions/pinned-rust`). The key then changes with
   `rust-toolchain.toml`, `Cargo.lock` and the manifests, not with an image
   update. See

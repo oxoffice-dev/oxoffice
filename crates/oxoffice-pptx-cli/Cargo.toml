@@ -13,6 +13,9 @@ keywords = ["pptx", "powerpoint", "ooxml", "presentation"]
 categories = ["command-line-utilities", "parser-implementations"]
 publish = true
 
+[lib]
+test = false
+
 [features]
 default = ["system-fonts", "bundled-fonts"]
 system-fonts = ["oxoffice-pptx/system-fonts"]

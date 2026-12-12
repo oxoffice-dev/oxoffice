@@ -12,6 +12,9 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[lib]
+test = false
+
 [features]
 default = ["system-fonts", "bundled-fonts"]
 system-fonts = ["oxoffice-docx/system-fonts"]
