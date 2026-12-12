@@ -513,6 +513,11 @@ fn a_producers_other_writing_of_markers_and_properties_compares_both_ways() {
             format!("{}{}", listed(0, "test"), listed(0, "two")),
             format!("{}{}", listed(0, "other words here"), listed(0, "two")),
         ),
+        // The story's last paragraph, which keeps its mark.
+        (
+            format!("{}{}", listed(0, "one"), listed(0, "test")),
+            format!("{}{}", listed(0, "one"), listed(0, "other words here")),
+        ),
         (
             marked(r#"<w:pStyle w:val="Body"/><w:rPr><w:b/></w:rPr>"#),
             marked(
@@ -523,4 +528,15 @@ fn a_producers_other_writing_of_markers_and_properties_compares_both_ways() {
     for (original, edited) in rows {
         check_paragraphs_both_ways(&original, &edited, |_, _| {});
     }
+    // A last paragraph whose second `w:pPr` differs keeps one mark, which
+    // cannot hold both: refused, naming it.
+    let mut original = doc_with_body(&listed(0, "test"));
+    let edited = doc_with_body(
+        &listed(0, "other words here").replace(r#"w:before="0""#, r#"w:before="240""#),
+    );
+    let error = original.compare(&edited, AUTHOR, DATE).unwrap_err();
+    assert!(
+        error.to_string().contains("second paragraph properties"),
+        "{error}"
+    );
 }

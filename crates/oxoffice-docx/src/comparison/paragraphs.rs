@@ -548,11 +548,7 @@ fn replaced_final_paragraph(
     // The paragraph keeps one mark: a second `w:pPr` both inputs write the
     // same stays as written, after its properties.
     let second = second_paragraph_properties(edited)?;
-    if second != second_paragraph_properties(original)? {
-        return Err(Error::Other(format!(
-            "comparison cannot change the second paragraph properties element of {location}: Word reads only the first; remove the second"
-        )));
-    }
+    same_second_paragraph_properties(&second_paragraph_properties(original)?, &second, location)?;
     output.push_str(&second);
     let mut content = |paragraph: &CT_P, deleted: bool| -> Result<String> {
         let (mut children, mut published) =

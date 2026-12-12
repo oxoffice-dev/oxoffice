@@ -825,18 +825,6 @@ pub(super) fn shared_bookmark_markers(
     Ok(markers)
 }
 
-/// Stage a whole paragraph without its properties, retaining actual run source
-/// and destination namespace custody before the shared revision publisher wraps
-/// eligible payloads. Field and hyperlink shells remain that publisher's owners.
-///
-/// With `whole_fields`, each simple field of the paragraph is written as one
-/// complex field, the whole of it in an `ins` (or, `deleted`, a `del`) of its
-/// own under one new revision id: a `w:fldSimple` cannot carry a mark, and
-/// resolving the paragraph would leave its shell. That is the shape Word
-/// writes for a field deleted with its paragraph. Its hyperlinks are written
-/// as fields the same way (see [`whole_paragraph_hyperlinks`]). The byte
-/// ranges of those wrappers are returned for the publisher to keep as they
-/// are.
 /// Whether `raw`, an unmodelled child of a paragraph, is a second `w:pPr`.
 ///
 /// The reader keeps a paragraph's first `w:pPr` as its properties and any
@@ -852,6 +840,21 @@ pub(super) fn is_second_paragraph_properties(raw: &[u8]) -> bool {
         .is_some_and(|local| local == b"pPr")
 }
 
+/// Refuse a paragraph whose one surviving mark would need the second `w:pPr`
+/// of each side: no revision records it, so one resolution would lose it.
+pub(super) fn same_second_paragraph_properties(
+    original: &str,
+    edited: &str,
+    location: &str,
+) -> Result<()> {
+    if original == edited {
+        return Ok(());
+    }
+    Err(Error::Other(format!(
+        "comparison cannot change the second paragraph properties element of {location}: Word reads only the first; remove the second"
+    )))
+}
+
 /// The second `w:pPr` elements of `paragraph`, as written, which go right
 /// after its properties (see [`is_second_paragraph_properties`]).
 pub(super) fn second_paragraph_properties(paragraph: &CT_P) -> Result<String> {
@@ -864,8 +867,21 @@ pub(super) fn second_paragraph_properties(paragraph: &CT_P) -> Result<String> {
     Ok(output)
 }
 
-/// The children of `paragraph` but its properties, first or second (see
-/// [`second_paragraph_properties`]).
+/// Stage a whole paragraph without its properties, retaining actual run source
+/// and destination namespace custody before the shared revision publisher wraps
+/// eligible payloads. Field and hyperlink shells remain that publisher's owners.
+///
+/// With `whole_fields`, each simple field of the paragraph is written as one
+/// complex field, the whole of it in an `ins` (or, `deleted`, a `del`) of its
+/// own under one new revision id: a `w:fldSimple` cannot carry a mark, and
+/// resolving the paragraph would leave its shell. That is the shape Word
+/// writes for a field deleted with its paragraph. Its hyperlinks are written
+/// as fields the same way (see [`whole_paragraph_hyperlinks`]). The byte
+/// ranges of those wrappers are returned for the publisher to keep as they
+/// are.
+///
+/// Its properties, first or second (see [`second_paragraph_properties`]),
+/// are not among them.
 pub(super) fn paragraph_children_xml(
     paragraph: &CT_P,
     deleted: bool,

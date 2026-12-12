@@ -573,6 +573,7 @@ pub(super) fn final_paragraph<'a>(
     metadata: &mut Metadata<'_>,
 ) -> Result<(EmittedOwner<'a>, String)> {
     let own = PropertySide::of(paragraph, metadata)?;
+    same_second_paragraph_properties(&merged.second, &own.second, "the last paragraph of a story")?;
     let (accepted, rejected) = if matches!(kind, "del" | "moveFrom") {
         (merged, own.clone())
     } else {

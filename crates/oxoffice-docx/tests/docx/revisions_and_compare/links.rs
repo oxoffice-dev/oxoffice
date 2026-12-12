@@ -411,6 +411,20 @@ fn the_last_paragraph_of_a_note_a_comment_or_a_header_written_as_a_link_or_a_fie
     ] {
         for (original, edited) in [(element, field), (field, element)] {
             resolves_both_ways(|| build(original), || build(edited), story);
+            // A producer's second `w:pPr`, the same on both sides, stays
+            // after the properties of the one mark.
+            let doubled = |paragraph: &str| {
+                paragraph.replacen(
+                    "<w:p>",
+                    r#"<w:p><w:pPr><w:jc w:val="left"/></w:pPr><w:pPr><w:spacing w:before="0"/></w:pPr>"#,
+                    1,
+                )
+            };
+            resolves_both_ways(
+                || build(&doubled(original)),
+                || build(&doubled(edited)),
+                &format!("{story}, two w:pPr"),
+            );
         }
     }
 }
