@@ -862,7 +862,8 @@ impl CT_RPr {
                                 })?;
                                 *field = Some(value.into_owned());
                             } else if (key == b"xmlns" || key.starts_with(b"xmlns:"))
-                                && attr.value.as_ref() == crate::namespace::W_NS.as_bytes()
+                                && oxoffice_core::xml::attribute_text(&attr)
+                                    .is_ok_and(|value| value == crate::namespace::W_NS)
                             {
                                 // A declaration of the main namespace, which
                                 // a fragment written alone carries: the

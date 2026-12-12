@@ -978,13 +978,19 @@ fn comment_ids_follow_in_a_header_and_a_new_comment_avoids_an_id_the_original_us
     // Original: X (0) on "fox". Edited: X removed, and an unrelated comment
     // by another author on "Third", numbered 0 too: it takes a fresh id, as
     // X stays in the redline under 0. The same comment with its text edited
-    // keeps its id, and its text is compared.
-    let one = |anchor: &str, author: &str, note: &str| {
+    // keeps its id, and its text is compared, also when its date changed: it
+    // keeps its paragraph id.
+    let one = |anchor: &str, author: &str, note: &str, date: &'static str| {
         let mut doc = doc_with(&["The quick brown fox jumps", "Second line", "Third line"]);
-        doc.add_comment_on_text(anchor, author, note, dated())
+        let options = oxoffice_docx::TextCommentOptions {
+            date: oxoffice_docx::CommentDate::At(date),
+            ..Default::default()
+        };
+        doc.add_comment_on_text(anchor, author, note, options)
             .unwrap();
         reopen(&mut doc)
     };
+    const CREATED: &str = "2026-12-11T10:00:00Z";
     // The unrelated comment is the second written, with its own paragraph
     // id, then numbered 0.
     let unrelated = {
@@ -998,13 +1004,17 @@ fn comment_ids_follow_in_a_header_and_a_new_comment_avoids_an_id_the_original_us
         let mut doc = reopen(&mut doc);
         comments_numbered(&mut doc, &[(1, 0)], &["document.xml", "comments.xml"])
     };
-    for edited in [unrelated, one("fox", "Ada", "X edited")] {
-        let mut doc = redline(one("fox", "Ada", "X"), &edited);
+    for edited in [
+        unrelated,
+        one("fox", "Ada", "X edited", CREATED),
+        one("fox", "Ada", "X edited", "2026-12-11T10:00:01Z"),
+    ] {
+        let mut doc = redline(one("fox", "Ada", "X", CREATED), &edited);
         assert!(doc.validate().unwrap().is_valid());
         assert_eq!(story_texts(&accepted(&mut doc)), story_texts(&edited));
         assert_eq!(
             story_texts(&rejected(&mut doc)),
-            story_texts(&one("fox", "Ada", "X"))
+            story_texts(&one("fox", "Ada", "X", CREATED))
         );
     }
 }

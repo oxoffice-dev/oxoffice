@@ -53,9 +53,10 @@ fixed here; the third is left in #961.
   the old pairing, byte for byte. Body, table cells and block controls use
   it alike.
 - **Comment identity.** A comment of the edited file that the original
-  holds under the same id with the same attributes (author, date, initials)
-  and the same paragraph ids is that comment edited: it keeps its id and its
-  text is compared, as before. Any other comment the original does not hold
+  holds under the same id with the same attributes (author, date, initials),
+  or with the same paragraph ids (a producer keeps them on a paragraph it
+  edits and gives them to no other), is that comment edited: it keeps its id
+  and its text is compared, as before. Any other comment the original does not hold
   takes a fresh id where the original, or an earlier comment of the edited
   file, uses its own.
 - **A second `w:pPr` belongs to the paragraph mark.** Whole-paragraph

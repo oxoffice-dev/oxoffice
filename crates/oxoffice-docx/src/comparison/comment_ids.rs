@@ -5,12 +5,24 @@ use super::*;
 
 /// A comment definition: its id, what makes it the same comment apart from
 /// its id (its attributes and its content as written), and what makes it the
-/// same comment, edited, under the same id (its attributes and the paragraph
+/// same comment, edited, under the same id (its attributes, or the paragraph
 /// ids of its content).
 struct Definition {
     id: i32,
     key: Vec<u8>,
-    identity: Vec<u8>,
+    attributes: Vec<u8>,
+    paragraphs: Vec<String>,
+}
+
+impl Definition {
+    /// Whether `other`, under the same id, is this comment edited: the same
+    /// attributes (author, date, initials), or the same paragraph ids, which
+    /// a producer keeps on a paragraph it edits and gives no other one.
+    fn edited_as(&self, other: &Self) -> bool {
+        self.id == other.id
+            && (self.attributes == other.attributes
+                || (!self.paragraphs.is_empty() && self.paragraphs == other.paragraphs))
+    }
 }
 
 /// The `paraId` values of the paragraphs inside the comment at `index`, in
@@ -80,11 +92,16 @@ fn definitions(document: &Document) -> Result<Option<(String, Vec<Definition>)>>
         else {
             return Ok(None);
         };
-        let identity =
-            format!("{attributes:?}{:?}", paragraph_ids(&tree, xml, index)?).into_bytes();
+        let paragraphs = paragraph_ids(&tree, xml, index)?;
         let mut key = format!("{attributes:?}").into_bytes();
+        let attributes = key.clone();
         key.extend_from_slice(&xml[node.open_end..node.close_start]);
-        definitions.push(Definition { id, key, identity });
+        definitions.push(Definition {
+            id,
+            key,
+            attributes,
+            paragraphs,
+        });
     }
     Ok(Some((part, definitions)))
 }
@@ -95,8 +112,8 @@ fn definitions(document: &Document) -> Result<Option<(String, Vec<Definition>)>>
 /// original holds written the same take the original's id for them, in its
 /// comments part and in every range mark and reference that names them. A
 /// comment the original holds under the same id, with the same attributes
-/// and paragraph ids, is that comment edited and keeps its id (its content
-/// is compared). Any other comment the original does not hold keeps its id,
+/// or the same paragraph ids, is that comment edited and keeps its id (its
+/// content is compared). Any other comment the original does not hold keeps its id,
 /// or a fresh one where the original, or another comment of the edited
 /// input, uses that: an unrelated comment never takes the id of one the
 /// original holds, which stays in the redline as written.
@@ -135,14 +152,10 @@ pub(super) fn reconcile_comment_ids(original: &Document, edited: &mut Document) 
             None => kept.push(comment),
         }
     }
-    // The same comment edited: the same id, attributes and paragraph ids.
+    // The same comment edited, under the same id.
     let mut unrelated = Vec::new();
     for comment in kept {
-        if !taken.contains(&comment.id)
-            && left
-                .iter()
-                .any(|other| other.id == comment.id && other.identity == comment.identity)
-        {
+        if !taken.contains(&comment.id) && left.iter().any(|other| other.edited_as(comment)) {
             taken.insert(comment.id);
             ids.insert(comment.id, comment.id);
         } else {
