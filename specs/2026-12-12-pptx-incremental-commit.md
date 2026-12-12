@@ -138,15 +138,18 @@ binding), the bytes each slide added costs:
 | slide list written | about 108 | about 0 |
 
 `SlideCollection.move` left `GROWING_BANDS`; the other 115 calls went from
-3.5 to 22 KB a slide down to 0.27 to 6 KB (the slide imports to 12.8 KB),
-in four bands measured again.
+3.5 to 22 KB a slide down to 0.27 to 6 KB (the slide imports to 12.8 KB).
+Rebased on #1024 (the relationships shared owner by owner, the part of (a)
+done in parallel), `Hyperlink.address` and `Hyperlink.target_slide` are
+flat too, and the 113 calls left cost 0.27 to 4.2 KB a slide (the slide
+imports 11.4 KB), in four bands measured again.
 
-What is left is cause 4, the first write to a package map after a clone
-(about 200 bytes a slide for the parts map in staging, about 650 for the
-core and application property edits, 2.7 KB for a notes edit, which writes
-the relationships of every part), and about 130 bytes a slide in the
-binding's carried parts. Persistent maps (`imbl` 7, MPL-2.0, pure Rust)
-would make those writes O(log n), but they change the maps of
+What is left is cause 4 on the other maps, the first write to a package
+map after a clone: the parts and the content type overrides (about 200
+bytes a slide for the parts map in staging, about 700 for the core and
+application property edits, 1.4 KB for a notes edit), and about 130 bytes a
+slide in the binding's carried parts. Persistent maps (`imbl` 7, MPL-2.0,
+pure Rust) would make those writes O(log n), but they change the maps of
 `OpcPackage`, which Word, Excel and PowerPoint all read and write: not
 small, and a new dependency. They are reported in issue #999 with these
 numbers, not done here.
@@ -155,3 +158,4 @@ numbers, not done here.
 
 - Issue #999 ("State after #1004")
 - #1004 (shared package maps, first half)
+- #1024 (relationships shared owner by owner)

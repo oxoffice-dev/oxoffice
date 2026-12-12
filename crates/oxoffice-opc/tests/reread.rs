@@ -102,7 +102,7 @@ fn a_reread_matches_a_write_and_a_read() {
             "a relationship owner named as another one in another case",
             |p| {
                 let twin = p.get_part_rels("/a.xml").expect("read").clone();
-                p.part_rels.insert("/A.xml".to_string(), twin);
+                p.part_rels.insert("/A.xml".to_string(), twin.into());
             },
         ),
     ];

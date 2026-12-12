@@ -903,7 +903,9 @@ impl OpcPackage {
         let mut settle = Vec::new();
         for (owner, relationships) in self.part_rels.iter() {
             let then = read.part_rels.get(owner);
-            if then.is_some_and(|then| then.same_as(relationships)) {
+            if then.is_some_and(|then| {
+                Shared::ptr_eq(then, relationships) || then.same_as(relationships)
+            }) {
                 continue;
             }
             if then.is_none() {
@@ -917,7 +919,7 @@ impl OpcPackage {
                     return false;
                 }
             }
-            if !relationships.reread_alike(then) {
+            if !relationships.reread_alike(then.map(|then| &**then)) {
                 return false;
             }
             if !relationships.counter_as_read() || relationships.source_left() {
