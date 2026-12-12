@@ -473,6 +473,9 @@ pub struct CT_Anchor {
     pub source_namespace_bindings: Vec<(String, String)>,
     /// Shape content, when the anchor holds a `wps:wsp` rather than a picture.
     pub shape: Option<CT_Shape>,
+    /// The shapes of a VML `w:pict` that is no lone picture: layout only,
+    /// never written. The `w:pict` stays in its run.
+    pub vml: Option<Box<crate::vml_shapes::VmlShapes>>,
 }
 
 /// The `a:graphicData` URI of one Word shape (`wps:wsp`).
@@ -1056,6 +1059,7 @@ impl CT_Anchor {
             raw_xml: None,
             source_namespace_bindings: Vec::new(),
             shape: None,
+            vml: None,
         }
     }
 
@@ -1354,6 +1358,7 @@ impl CT_Anchor {
             raw_xml: None, // Will be set by CT_Drawing::from_xml
             source_namespace_bindings: Vec::new(),
             shape,
+            vml: None,
         })
     }
 
@@ -1528,6 +1533,9 @@ pub struct CT_Inline {
     /// Shape content, when the drawing holds a `wps:wsp` rather than a
     /// picture: a text box placed in line with text.
     pub shape: Option<CT_Shape>,
+    /// The shapes of a VML `w:pict` that is no lone picture: layout only,
+    /// never written. The `w:pict` stays in its run.
+    pub vml: Option<Box<crate::vml_shapes::VmlShapes>>,
 }
 
 impl CT_Inline {
@@ -1548,6 +1556,7 @@ impl CT_Inline {
             raw_xml: None,
             doc_pr_id_unallocated: false,
             shape: None,
+            vml: None,
         }
     }
 
@@ -1569,6 +1578,7 @@ impl CT_Inline {
             raw_xml: None,
             doc_pr_id_unallocated: false,
             shape: None,
+            vml: None,
         }
     }
 
@@ -1737,6 +1747,7 @@ impl CT_Inline {
             raw_xml: None, // Will be set by CT_Drawing::from_xml
             doc_pr_id_unallocated: false,
             shape: shape.filter(|_| word_shape_graphic),
+            vml: None,
         })
     }
 
@@ -2341,8 +2352,8 @@ pub(crate) fn parse_source_rect(element: &BytesStart<'_>) -> Result<SourceRect> 
 /// `CT_Drawing` — A drawing element that wraps inline or anchor images.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CT_Drawing {
-    pub inline: Option<CT_Inline>,
-    pub anchor: Option<CT_Anchor>,
+    pub inline: Option<Box<CT_Inline>>,
+    pub anchor: Option<Box<CT_Anchor>>,
 }
 
 /// Apply the actual Empty-extent attribute action without constructing a drawing.
@@ -2567,7 +2578,7 @@ impl CT_Drawing {
 
     pub fn inline(inline: CT_Inline) -> Self {
         CT_Drawing {
-            inline: Some(inline),
+            inline: Some(Box::new(inline)),
             anchor: None,
         }
     }
@@ -2575,7 +2586,7 @@ impl CT_Drawing {
     pub fn anchor(anchor: CT_Anchor) -> Self {
         CT_Drawing {
             inline: None,
-            anchor: Some(anchor),
+            anchor: Some(Box::new(anchor)),
         }
     }
 
@@ -2788,7 +2799,10 @@ impl CT_Drawing {
         if let Some(output) = read_output {
             *output = retained;
         }
-        Ok(CT_Drawing { inline, anchor })
+        Ok(CT_Drawing {
+            inline: inline.map(Box::new),
+            anchor: anchor.map(Box::new),
+        })
     }
 
     pub fn to_xml<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {

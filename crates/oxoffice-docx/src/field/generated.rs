@@ -338,19 +338,19 @@ impl Document {
                     ..Default::default()
                 });
             }
-            paragraph.properties = Some(properties);
+            paragraph.properties = Some(Box::new(properties));
             let mut run = CT_R::new("");
             if hyperlink {
-                run.properties = Some(CT_RPr {
+                run.properties = Some(Box::new(CT_RPr {
                     style_id: Some(hyperlink_style.clone()),
                     ..Default::default()
-                });
+                }));
             }
-            run.content = vec![RunContent::Field(Field::from_instruction(
+            run.content = vec![RunContent::Field(Box::new(Field::from_instruction(
                 instruction.clone(),
                 oxoffice_docx_oxml::text::FieldForm::Complex,
                 Vec::new(),
-            )?)];
+            )?))];
             paragraph.runs.push(run);
             candidate.insert_content(&boundary, crate::ContentFragment::paragraph(paragraph)?)?;
             let story = candidate
@@ -724,7 +724,7 @@ fn generated_table_owners(
                         story_index,
                         span_index,
                         definition,
-                        properties: paragraphs
+                        properties: *paragraphs
                             .get(span.begin_paragraph)
                             .and_then(|paragraph| paragraph.properties.clone())
                             .unwrap_or_default(),
@@ -1271,7 +1271,7 @@ fn generated_table_sources(
                             location: (*location).clone(),
                             run: accepted_index,
                             kind,
-                            properties: accepted.run.properties.clone(),
+                            properties: accepted.run.properties.as_deref().cloned(),
                             target: String::new(),
                             last_target: None,
                             sequence_values: sequence_values.clone(),
@@ -1723,7 +1723,7 @@ fn generated_entry_paragraph(owner: &GeneratedTableOwner, style: &str, _level: u
             }],
         });
     }
-    paragraph.properties = Some(properties);
+    paragraph.properties = Some(Box::new(properties));
     paragraph
 }
 
@@ -1776,7 +1776,7 @@ fn generated_page_run(
     }
     let mut runs = Vec::new();
     let mut run = CT_R::new("");
-    run.properties = Some(properties.clone());
+    run.properties = Some(Box::new(properties.clone()));
     let value = if let Some(snapshot) = snapshot {
         let page = snapshot.bookmark_page_section(target).ok_or_else(|| {
             Error::Other(format!(
@@ -1815,7 +1815,7 @@ fn generated_page_run(
         // `TOC \s`: the page reference's result is the page alone.
         if let Some(prefix) = prefix {
             let mut before = CT_R::new(&format!("{prefix}{prefix_separator}"));
-            before.properties = Some(properties.clone());
+            before.properties = Some(Box::new(properties.clone()));
             runs.push(before);
         }
         label
@@ -1823,7 +1823,7 @@ fn generated_page_run(
         "99".into()
     };
     let mut cached = CT_R::new(&value);
-    cached.properties = Some(properties);
+    cached.properties = Some(Box::new(properties));
     let field = Field::from_instruction(
         FieldInstruction::new(
             "PAGEREF",
@@ -1833,7 +1833,7 @@ fn generated_page_run(
         oxoffice_docx_oxml::text::FieldForm::Simple,
         vec![cached],
     )?;
-    run.content = vec![RunContent::Field(field)];
+    run.content = vec![RunContent::Field(Box::new(field))];
     runs.push(run);
     Ok(runs)
 }
@@ -2013,7 +2013,8 @@ fn generated_render_index(
         let mut label = CT_R::new(levels.last().map_or("", String::as_str));
         label.properties = occurrences
             .first()
-            .and_then(|source| source.properties.clone());
+            .and_then(|source| source.properties.clone())
+            .map(Box::new);
         if let Some(properties) = &mut label.properties {
             properties.vanish = Some(false);
         }
@@ -2021,7 +2022,7 @@ fn generated_render_index(
         if options.hyperlink {
             label
                 .properties
-                .get_or_insert_with(CT_RPr::default)
+                .get_or_insert_with(Default::default)
                 .style_id = Some(hyperlink_style.to_owned());
         }
         paragraph.runs.push(label);
@@ -2153,7 +2154,8 @@ fn generated_render_authorities(
         let mut label = CT_R::new(&long(occurrences));
         label.properties = occurrences
             .first()
-            .and_then(|source| source.properties.clone());
+            .and_then(|source| source.properties.clone())
+            .map(Box::new);
         if let Some(properties) = &mut label.properties {
             properties.vanish = Some(false);
         }
@@ -2209,7 +2211,7 @@ pub(super) fn generated_simple_span(
         .into_iter()
         .flat_map(|run| &run.run.content)
         .find_map(|content| match content {
-            RunContent::Field(field) => Some(field.clone()),
+            RunContent::Field(field) => Some((**field).clone()),
             _ => None,
         });
     let field = if field.is_none() && policy == DynamicOwnerPolicy::Bibliography {

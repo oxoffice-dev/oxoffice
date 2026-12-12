@@ -3806,7 +3806,7 @@ impl Default for CT_Row {
 /// `CT_Tbl` — A table element containing rows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CT_Tbl {
-    pub properties: Option<CT_TblPr>,
+    pub properties: Option<Box<CT_TblPr>>,
     pub grid: Option<CT_TblGrid>,
     pub rows: Vec<CT_Row>,
     /// Raw XML for children we do not model, tagged with the row index they
@@ -4144,7 +4144,7 @@ impl CT_Tbl {
             destination.ordinary.extend(pending.ordinary);
         }
         Ok(CT_Tbl {
-            properties,
+            properties: properties.map(Box::new),
             grid,
             rows,
             extra_xml,

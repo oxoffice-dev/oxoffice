@@ -488,7 +488,7 @@ impl SequenceCollector<'_> {
             for content in &run.content {
                 if let RunContent::Field(field) = content {
                     registered_fields.insert(std::ptr::from_ref(field), next_field);
-                    let mut pending = vec![field];
+                    let mut pending = vec![&**field];
                     while let Some(field) = pending.pop() {
                         next_field += 1;
                         pending.extend(field.all_nested_fields_in_source_order().into_iter().rev());
@@ -595,7 +595,10 @@ impl SequenceCollector<'_> {
                 let Some(anchor) = drawing.anchor.as_ref() else {
                     continue;
                 };
-                if anchor.chart_rel_id.is_some() || !anchor.embed_id.is_empty() {
+                if anchor.chart_rel_id.is_some()
+                    || anchor.vml.is_some()
+                    || !anchor.embed_id.is_empty()
+                {
                     continue;
                 }
                 let Some(shape) = anchor.shape.as_ref() else {

@@ -37,9 +37,7 @@ pub(super) fn unmodeled_run_properties_differ(original: &CT_R, edited: &CT_R) ->
 }
 
 pub(super) fn preserve_unmodeled_run_properties(current: &mut CT_R, original: &CT_R) {
-    let current_properties = current
-        .properties
-        .get_or_insert_with(oxoffice_docx_oxml::properties::CT_RPr::default);
+    let current_properties = current.properties.get_or_insert_with(Default::default);
     if let Some(original_properties) = original.properties.as_ref() {
         current_properties.language_extra_attributes =
             original_properties.language_extra_attributes.clone();

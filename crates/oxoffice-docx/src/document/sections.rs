@@ -1126,10 +1126,10 @@ impl Document {
                 Error::Other("document section ownership changed during insertion".to_owned())
             })?;
             let mut paragraph = CT_P::new();
-            paragraph.properties = Some(CT_PPr {
+            paragraph.properties = Some(Box::new(CT_PPr {
                 sect_pr: Some(previous_final),
                 ..CT_PPr::default()
-            });
+            }));
             self.document
                 .body
                 .content
@@ -1148,10 +1148,10 @@ impl Document {
                 + 1
         };
         let mut paragraph = CT_P::new();
-        paragraph.properties = Some(CT_PPr {
+        paragraph.properties = Some(Box::new(CT_PPr {
             sect_pr: Some(inserted),
             ..CT_PPr::default()
-        });
+        }));
         self.document
             .body
             .content
@@ -1267,7 +1267,7 @@ impl Document {
                     .as_mut()
                     .expect("a section owner has paragraph properties");
                 properties.sect_pr = None;
-                if *properties == CT_PPr::default() {
+                if **properties == CT_PPr::default() {
                     paragraph.properties = None;
                 }
                 *paragraph == Box::default()
@@ -1293,7 +1293,7 @@ impl Document {
                     .sect_pr
                     .take()
                     .expect("recorded section properties disappeared");
-                if *properties == CT_PPr::default() {
+                if **properties == CT_PPr::default() {
                     paragraph.properties = None;
                 }
                 (promoted, *paragraph == Box::default())

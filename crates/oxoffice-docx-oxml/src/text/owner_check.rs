@@ -422,7 +422,7 @@ pub(crate) fn discard_checked_paragraph(paragraph: CT_P) {
         match owner {
             CheckedDiscard::Paragraph(paragraph) => {
                 if let Some(properties) = paragraph.properties {
-                    discard_paragraph_properties(properties, &mut pending);
+                    discard_paragraph_properties(*properties, &mut pending);
                 }
                 pending.extend(
                     paragraph
@@ -452,13 +452,11 @@ pub(crate) fn discard_checked_paragraph(paragraph: CT_P) {
             }
             CheckedDiscard::Run(run) => {
                 if let Some(properties) = run.properties {
-                    discard_run_properties(properties, &mut pending);
+                    discard_run_properties(*properties, &mut pending);
                 }
                 for content in run.content {
                     match content {
-                        RunContent::Field(field) => {
-                            pending.push(CheckedDiscard::Field(Box::new(field)))
-                        }
+                        RunContent::Field(field) => pending.push(CheckedDiscard::Field(field)),
                         RunContent::Drawing(drawing) => {
                             pending.push(CheckedDiscard::Drawing(Box::new(drawing)))
                         }

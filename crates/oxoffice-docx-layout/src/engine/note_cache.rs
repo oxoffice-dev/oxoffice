@@ -38,8 +38,8 @@ pub(super) fn stored_note_cache_runs(
             .cached_result_runs()
             .and_then(|runs| runs.first())
             .and_then(|first| first.properties.clone())
-            .or_else(|| field.begin_run_properties())
-            .or_else(|| inherited.cloned());
+            .or_else(|| field.begin_run_properties().map(Box::new))
+            .or_else(|| inherited.cloned().map(Box::new));
         if let Some(oxoffice_docx_oxml::text::LegacyCheckBoxSize::HalfPoints(size)) = field
             .legacy_form
             .as_ref()
@@ -116,7 +116,7 @@ pub(super) fn stored_note_cache_runs(
             .collect()
     } else {
         let mut run = CT_R::new(&field.effective_display());
-        run.properties = inherited.cloned();
+        run.properties = inherited.cloned().map(Box::new);
         return Ok(vec![StoredFieldRun {
             occurrence,
             run,
@@ -206,7 +206,7 @@ pub(super) fn stored_note_cache_runs(
         let mut segment = run.clone();
         segment.content.clear();
         if segment.properties.is_none() {
-            segment.properties = inherited.cloned();
+            segment.properties = inherited.cloned().map(Box::new);
         }
         for (slot, content) in run.content.iter().enumerate() {
             if let RunContent::Field(child) = content {
@@ -230,7 +230,7 @@ pub(super) fn stored_note_cache_runs(
                     .flatten();
                 for mut child in stored_note_cache_runs(
                     child,
-                    run.properties.as_ref().or(inherited),
+                    run.properties.as_deref().or(inherited),
                     view,
                     child_source,
                     locked,
@@ -265,7 +265,7 @@ pub(super) fn stored_note_cache_runs(
     }
     if result.is_empty() && source.is_some() {
         let mut run = CT_R::new("");
-        run.properties = inherited.cloned();
+        run.properties = inherited.cloned().map(Box::new);
         result.push(StoredFieldRun {
             occurrence,
             run,

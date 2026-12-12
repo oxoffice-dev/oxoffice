@@ -1372,7 +1372,7 @@ impl WordOperationWork {
             // The borrowed frozen ingress supplies identity here. These
             // addresses index this frozen baseline membership, never OPC proof
             // or permission to register later candidate allocations as input.
-            let current_key = std::ptr::from_ref(field) as usize;
+            let current_key = std::ptr::from_ref::<crate::text::Field>(field) as usize;
             if self.current_inputs.contains(&current_key) || !current_owners.insert(current_key) {
                 continue;
             }
@@ -2064,7 +2064,7 @@ impl WordOperationWork {
         let mut facts = capture.lock().expect("Word text capture poisoned");
         let origin = facts
             .fields
-            .get(&(std::ptr::from_ref(field) as usize))
+            .get(&(std::ptr::from_ref::<crate::text::Field>(field) as usize))
             .cloned()
             .or_else(|| {
                 let (id, fact) = self.template_receipt_fact(field)?;
@@ -2339,7 +2339,7 @@ pub(crate) fn ordered_normalization_children(paragraph: &CT_P) -> Result<Vec<(&F
             .ok_or_else(|| OxmlError::InvalidValue("normalization source path is stale".into()))?;
         for content in &run.content {
             if let RunContent::Field(child) = content {
-                children.push((child, delta));
+                children.push((&**child, delta));
             }
         }
     }
