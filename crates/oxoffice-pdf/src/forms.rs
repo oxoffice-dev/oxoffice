@@ -777,18 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn a_widget_turns_counter_clockwise_by_right_angles_only() {
-        // Layout's y axis points down: a positive angle turns clockwise.
-        let turn = |degrees: f64| right_angle(Transform::rotate_about(degrees, 10.0, 20.0));
-        assert_eq!(turn(0.0), 0);
-        assert_eq!(turn(90.0), 270);
-        assert_eq!(turn(-90.0), 90);
-        assert_eq!(turn(180.0), 180);
-        assert_eq!(turn(30.0), 0);
-        assert_eq!(right_angle(Transform::IDENTITY), 0);
-    }
-
-    #[test]
     fn duplicate_names_take_the_next_suffix_no_field_holds() {
         assert_eq!(names(&["a", "a", "a_2"]), ["a", "a_3", "a_2"]);
         assert_eq!(names(&["a", "a", "a"]), ["a", "a_2", "a_3"]);
@@ -845,5 +833,21 @@ mod tests {
         assert_eq!(sample_of(&characters), "\"Ж\", U+0301, U+200B, U+202F");
         let visible: BTreeSet<char> = ['中', 'Ж'].into();
         assert_eq!(sample_of(&visible), "\"Ж中\"");
+    }
+
+    mod system {
+        use super::*;
+
+        #[test]
+        fn a_widget_turns_counter_clockwise_by_right_angles_only() {
+            // Layout's y axis points down: a positive angle turns clockwise.
+            let turn = |degrees: f64| right_angle(Transform::rotate_about(degrees, 10.0, 20.0));
+            assert_eq!(turn(0.0), 0);
+            assert_eq!(turn(90.0), 270);
+            assert_eq!(turn(-90.0), 90);
+            assert_eq!(turn(180.0), 180);
+            assert_eq!(turn(30.0), 0);
+            assert_eq!(right_angle(Transform::IDENTITY), 0);
+        }
     }
 }

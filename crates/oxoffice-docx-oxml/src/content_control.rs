@@ -3220,7 +3220,7 @@ impl CT_Sdt {
             match child {
                 SdtContent::Run(run) => fields.extend(run.content.iter().filter_map(|content| {
                     if let RunContent::Field(field) = content {
-                        Some(field)
+                        Some(&**field)
                     } else {
                         None
                     }

@@ -2084,6 +2084,100 @@ impl ParagraphBlock {
     }
 }
 
+/// The bands of a compound border style as `(offset, width)` in points, from
+/// the side of the lower coordinate (the top or the left) to the other.
+///
+/// Word draws `thinThick*` with its thick band on the lower side and
+/// `thickThin*` with it on the higher side, so the pair of a page frame
+/// (`thinThick` on the top and left, `thickThin` on the bottom and right)
+/// shows the thick bands outside. The thin band is `u = 0.48 * size` wide, the
+/// thick one `2u` and the medium gap `u`: the proportions Word prints for
+/// `thinThickMediumGap`, whose three bands measure 2.88, 1.44 and 1.44 pt at
+/// 3 pt. The small and the large gap are half and twice that.
+pub(crate) fn compound_border_bands(
+    style: oxoffice_docx_oxml::shared::ST_Border,
+    thickness: f64,
+) -> Option<Vec<(f64, f64)>> {
+    use oxoffice_docx_oxml::shared::ST_Border as B;
+    let unit = 0.48 * thickness;
+    // Bands and gaps from the lower side: (is a gap, width in units).
+    let pattern: &[(bool, f64)] = match style {
+        B::ThinThickSmallGap => &[(false, 2.0), (true, 0.5), (false, 1.0)],
+        B::ThinThickMediumGap => &[(false, 2.0), (true, 1.0), (false, 1.0)],
+        B::ThinThickLargeGap => &[(false, 2.0), (true, 2.0), (false, 1.0)],
+        B::ThickThinSmallGap => &[(false, 1.0), (true, 0.5), (false, 2.0)],
+        B::ThickThinMediumGap => &[(false, 1.0), (true, 1.0), (false, 2.0)],
+        B::ThickThinLargeGap => &[(false, 1.0), (true, 2.0), (false, 2.0)],
+        B::ThinThickThinSmallGap => &[
+            (false, 1.0),
+            (true, 0.5),
+            (false, 2.0),
+            (true, 0.5),
+            (false, 1.0),
+        ],
+        B::ThinThickThinMediumGap => &[
+            (false, 1.0),
+            (true, 1.0),
+            (false, 2.0),
+            (true, 1.0),
+            (false, 1.0),
+        ],
+        B::ThinThickThinLargeGap => &[
+            (false, 1.0),
+            (true, 2.0),
+            (false, 2.0),
+            (true, 2.0),
+            (false, 1.0),
+        ],
+        B::Triple => &[
+            (false, 1.0),
+            (true, 1.0),
+            (false, 1.0),
+            (true, 1.0),
+            (false, 1.0),
+        ],
+        _ => return None,
+    };
+    let mut offset = 0.0;
+    let mut bands = Vec::new();
+    for (gap, units) in pattern {
+        let width = units * unit;
+        if !gap {
+            bands.push((offset, width));
+        }
+        offset += width;
+    }
+    Some(bands)
+}
+
+/// The layers of a paragraph or page border edge, `(offset, width)` from its
+/// outer side; `outer_low` says the outer side is the lower coordinate (the
+/// top and the left of a frame).
+pub(crate) fn border_edge_layers(
+    edge: Option<&oxoffice_docx_oxml::borders::CT_BorderEdge>,
+    outer_low: bool,
+) -> Vec<(f64, f64)> {
+    let total = paragraph_border_width(edge);
+    let Some(edge) = edge.filter(|_| total > 0.0) else {
+        return Vec::new();
+    };
+    let thickness = edge.sz.unwrap_or(4) as f64 / 8.0;
+    let mut layers = if let Some(bands) = compound_border_bands(edge.val, thickness) {
+        bands
+    } else if edge.val == oxoffice_docx_oxml::shared::ST_Border::Double {
+        vec![(0.0, thickness), (2.0 * thickness, thickness)]
+    } else {
+        vec![(0.0, thickness)]
+    };
+    if !outer_low {
+        for layer in &mut layers {
+            layer.0 = total - layer.0 - layer.1;
+        }
+        layers.reverse();
+    }
+    layers
+}
+
 /// Complete painted width of a supported paragraph border edge.
 pub(crate) fn paragraph_border_width(
     edge: Option<&oxoffice_docx_oxml::borders::CT_BorderEdge>,
@@ -2096,6 +2190,8 @@ pub(crate) fn paragraph_border_width(
     let width = edge.sz.unwrap_or(4) as f64 / 8.0;
     if edge.val == oxoffice_docx_oxml::shared::ST_Border::Double {
         width * 3.0
+    } else if let Some(bands) = compound_border_bands(edge.val, width) {
+        bands.last().map_or(width, |(offset, band)| offset + band)
     } else {
         width
     }

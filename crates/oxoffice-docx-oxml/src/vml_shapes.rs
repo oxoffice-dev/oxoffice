@@ -12,11 +12,11 @@
 use oxoffice_core::xml_reader::NsReader;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::drawing::CT_Drawing;
+use crate::drawing::{CT_Drawing, SourceRect};
 use crate::numbering::namespace_bindings;
 use crate::vml_picture::{
-    RELATIONSHIPS_NS, Shape, VML_NS, WORD_OFFICE_NS, namespace_is, namespaced_attribute,
-    picture_drawing, style_length, style_value, unqualified_attribute,
+    RELATIONSHIPS_NS, Shape, VML_NS, WORD_OFFICE_NS, crop_attributes, crop_rectangle, namespace_is,
+    namespaced_attribute, picture_drawing, style_length, style_value, unqualified_attribute,
 };
 
 /// The most shapes one `w:pict` is drawn with.
@@ -74,9 +74,11 @@ pub enum VmlGeometry {
     /// A line from the box's top-left corner to its bottom-right one, before
     /// the flips that say the other diagonal.
     Line,
-    /// A picture: the relationship id of its image part.
+    /// A picture: the relationship id of its image part, and the part of it
+    /// `v:imagedata` crops to, if any.
     Picture {
         relationship_id: String,
+        crop: Option<SourceRect>,
     },
 }
 
@@ -185,6 +187,7 @@ struct Pending {
     fill_solid: bool,
     corner: f64,
     relationship_id: Option<String>,
+    crop: [Option<String>; 4],
     from: Option<(f64, f64)>,
     to: Option<(f64, f64)>,
     /// The space a group's children are in.
@@ -305,6 +308,7 @@ pub(crate) fn parse_vml_shapes(raw: &[u8], inherited_prefixes: &[String]) -> Opt
                         pending.relationship_id = pending.relationship_id.take().or_else(|| {
                             namespaced_attribute(&reader, element, RELATIONSHIPS_NS, b"id")
                         });
+                        pending.crop = crop_attributes(&reader, element);
                     } else if word_office
                         && local == b"wrap"
                         && open.len() == 1
@@ -394,6 +398,7 @@ fn pending_from(
         fill_solid: true,
         corner: attribute(b"arcsize").map_or(0.2, |value| fraction_of(&value).unwrap_or(0.2)),
         relationship_id: None,
+        crop: Default::default(),
         from: None,
         to: None,
         space: None,
@@ -524,6 +529,7 @@ fn finish(pending: Pending) -> Option<VmlItem> {
         }
         Kind::Picture => VmlGeometry::Picture {
             relationship_id: pending.relationship_id?,
+            crop: crop_rectangle(&pending.crop),
         },
     };
     if !(rect.iter().all(|value| value.is_finite()) && rect[2] >= 0.0 && rect[3] >= 0.0) {

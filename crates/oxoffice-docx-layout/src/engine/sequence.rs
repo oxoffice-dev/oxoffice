@@ -488,7 +488,7 @@ impl SequenceCollector<'_> {
             for content in &run.content {
                 if let RunContent::Field(field) = content {
                     registered_fields.insert(std::ptr::from_ref(field), next_field);
-                    let mut pending = vec![field];
+                    let mut pending = vec![&**field];
                     while let Some(field) = pending.pop() {
                         next_field += 1;
                         pending.extend(field.all_nested_fields_in_source_order().into_iter().rev());

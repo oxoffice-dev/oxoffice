@@ -126,7 +126,7 @@ fn paragraph_signature(paragraph: &CT_P) -> String {
 /// A paragraph's `(w:numId, w:ilvl)`, a missing `w:ilvl` read at the level
 /// both inputs show, as [`super::numbering::numbering_key`] gives it.
 fn paragraph_numbering(paragraph: &CT_P) -> Option<(Option<u32>, Option<u32>)> {
-    super::numbering::numbering_key(paragraph.properties.as_ref())
+    super::numbering::numbering_key(paragraph.properties.as_deref())
 }
 
 pub(super) fn run_signature(run: &CT_R) -> String {
@@ -459,7 +459,7 @@ pub(super) fn postcondition_body(
         match content {
             BodyContent::Paragraph(paragraph) => {
                 properties.push(compared_paragraph_properties(modeled_paragraph_properties(
-                    paragraph.properties.as_ref(),
+                    paragraph.properties.as_deref(),
                 )));
             }
             BodyContent::Table(table) => table_paragraph_properties(table, &mut properties),
@@ -484,7 +484,7 @@ fn cell_paragraph_properties(cell: &CT_Tc, properties: &mut Vec<Option<CT_PPr>>)
         match content {
             CellContent::Paragraph(paragraph) => {
                 properties.push(compared_paragraph_properties(modeled_paragraph_properties(
-                    paragraph.properties.as_ref(),
+                    paragraph.properties.as_deref(),
                 )));
             }
             CellContent::Table(table) => table_paragraph_properties(table, properties),
@@ -500,7 +500,7 @@ fn control_paragraph_properties(control: &CT_Sdt, properties: &mut Vec<Option<CT
         match content {
             SdtContent::Paragraph(paragraph) => {
                 properties.push(compared_paragraph_properties(modeled_paragraph_properties(
-                    paragraph.properties.as_ref(),
+                    paragraph.properties.as_deref(),
                 )));
             }
             SdtContent::Table(table) => table_paragraph_properties(table, properties),
@@ -1091,7 +1091,7 @@ pub(super) fn paragraph_formatting(paragraph: &CT_P) -> Option<CT_PPr> {
         if let Some(section) = properties.sect_pr.as_mut() {
             clear_default_orientation(section);
         }
-        nonempty_paragraph_properties(properties)
+        nonempty_paragraph_properties(*properties)
     })
 }
 

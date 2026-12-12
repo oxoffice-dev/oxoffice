@@ -23,7 +23,7 @@ impl CT_P {
             .flat_map(|run| &run.content)
             .filter_map(|content| {
                 if let RunContent::Field(field) = content {
-                    Some(field)
+                    Some(&**field)
                 } else {
                     None
                 }
@@ -60,7 +60,7 @@ impl CT_P {
         if para_id.is_none()
             && self
                 .properties
-                .as_ref()
+                .as_deref()
                 .is_none_or(crate::properties::CT_PPr::writes_nothing)
             && self.runs.is_empty()
             && self.hyperlinks.is_empty()
@@ -347,7 +347,7 @@ impl CT_P {
                             writer,
                             field,
                             foreign_word_namespace,
-                            run.properties.as_ref(),
+                            run.properties.as_deref(),
                             &publication_scope,
                             work,
                         )?;
@@ -356,7 +356,7 @@ impl CT_P {
                             writer,
                             field,
                             foreign_word_namespace,
-                            run.properties.as_ref(),
+                            run.properties.as_deref(),
                             run_source_context,
                             work,
                         )?;
@@ -397,7 +397,7 @@ impl CT_P {
                     field,
                     current_hyperlink
                         .and_then(|index| shadowed_word_namespace(&self.hyperlinks[index])),
-                    run.properties.as_ref(),
+                    run.properties.as_deref(),
                     (role == XmlWriteRole::Publication).then_some(publication_scope.as_slice()),
                     run_source_context,
                     work,

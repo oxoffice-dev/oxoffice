@@ -1205,7 +1205,7 @@ impl<'a> Inventory<'a> {
                 let RunContent::Field(field) = content else {
                     continue;
                 };
-                top_level.insert(std::ptr::from_ref(field));
+                top_level.insert(std::ptr::from_ref(&**field));
                 if field.legacy_form.is_none() {
                     // Form data that does not read leaves no legacy form.
                     if !deleted && field.validate_legacy_form_owner().is_err() {

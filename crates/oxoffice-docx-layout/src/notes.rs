@@ -102,6 +102,9 @@ struct NoteEntry {
 pub(crate) struct NoteRenderParagraph {
     pub paint: std::sync::Arc<crate::block::WordParagraphPaint>,
     pub border_gap_before: f64,
+    /// Whether this is a paragraph of the note, not a row of a table in it:
+    /// the space between two paragraphs follows the paragraph spacing rules.
+    pub is_paragraph: bool,
     pub block: ParagraphBlock,
     pub direction: TextDirection,
     pub lines: std::ops::Range<usize>,
@@ -237,7 +240,7 @@ impl NoteRegistry {
                                     if let Some(registry) = sources {
                                         registry.bind_text_boxes(&mut block, &mut paint, source)?;
                                     }
-                                    vec![(block, direction, paint)]
+                                    vec![(block, direction, paint, true)]
                                 }
                                 MainStoryLayoutItem::Table(table, path) => {
                                     let (table, semantics) =
@@ -268,11 +271,13 @@ impl NoteRegistry {
                                         media.media(),
                                     )?
                                     .into_iter()
-                                    .map(|(block, paint)| (block, TextDirection::Auto, paint))
+                                    .map(|(block, paint)| {
+                                        (block, TextDirection::Auto, paint, false)
+                                    })
                                     .collect()
                                 }
                             };
-                            for (block, direction, paint) in laid_out_blocks {
+                            for (block, direction, paint, is_paragraph) in laid_out_blocks {
                                 let first = lines.len();
                                 if let Some(color) = block.change_bar
                                     && !block.lines.is_empty()
@@ -284,6 +289,7 @@ impl NoteRegistry {
                                 render_paragraphs.push(NoteRenderParagraph {
                                     paint: std::sync::Arc::new(paint),
                                     border_gap_before: 0.0,
+                                    is_paragraph,
                                     block,
                                     direction,
                                     lines: first..last,
@@ -301,7 +307,14 @@ impl NoteRegistry {
                         );
                         for index in 0..render_paragraphs.len() {
                             let (top, bottom) = groups[index];
-                            let gap = if top {
+                            // Two paragraphs of a note are as far apart as two in the
+                            // body: the larger of the space after and the space before,
+                            // or their sum under the compatibility option.
+                            let gap = if index > 0
+                                && (top
+                                    || (render_paragraphs[index].is_paragraph
+                                        && render_paragraphs[index - 1].is_paragraph))
+                            {
                                 let previous = &render_paragraphs[index - 1].block;
                                 let current = &render_paragraphs[index].block;
                                 previous.gap_above(

@@ -18,7 +18,7 @@ pub(super) fn paragraph_properties_xml(
         paragraph_properties_xml_impl(original, edited, location, metadata, diagnostics)?;
     let before = original
         .properties
-        .as_ref()
+        .as_deref()
         .map(property_xml)
         .transpose()?
         .unwrap_or_default();
@@ -63,14 +63,14 @@ fn paragraph_properties_xml_impl(
     if metadata.options.ignore_formatting {
         return original
             .properties
-            .as_ref()
+            .as_deref()
             .map(property_xml)
             .transpose()
             .map(Option::unwrap_or_default);
     }
 
-    let original_modeled = modeled_paragraph_properties(original.properties.as_ref());
-    let edited_modeled = modeled_paragraph_properties(edited.properties.as_ref());
+    let original_modeled = modeled_paragraph_properties(original.properties.as_deref());
+    let edited_modeled = modeled_paragraph_properties(edited.properties.as_deref());
     let changed = compared_paragraph_properties(original_modeled.clone())
         != compared_paragraph_properties(edited_modeled.clone());
     let same_base = compared_paragraph_properties(split_paragraph_mark(original_modeled.clone()).0)
@@ -651,6 +651,11 @@ pub(super) fn deleted_paragraph(
     carried: bool,
     metadata: &mut Metadata<'_>,
 ) -> Result<String> {
+    refuse_changed_alternate_content(
+        raw_children(&paragraph.extra_xml),
+        [],
+        "in a paragraph deleted whole",
+    )?;
     let (mut output, closing) = paragraph_shell(metadata.paragraph_source(paragraph))?;
     output.push_str(&paragraph_mark_properties(paragraph, "del", metadata)?);
     let (mut children, mut published) =
@@ -677,6 +682,11 @@ pub(super) fn inserted_paragraph(
     carried: bool,
     metadata: &mut Metadata<'_>,
 ) -> Result<String> {
+    refuse_changed_alternate_content(
+        [],
+        raw_children(&paragraph.extra_xml),
+        "in a paragraph inserted whole",
+    )?;
     let (mut output, closing) = paragraph_shell(metadata.paragraph_source(paragraph))?;
     output.push_str(&paragraph_mark_properties(paragraph, "ins", metadata)?);
     let (mut children, mut published) =
@@ -834,7 +844,7 @@ pub(super) fn paragraph_children_xml(
                 let (raw, typed) = complete_run_selection(&paragraph.runs[index]);
                 preserve_run_source(
                     &xml[span.clone()],
-                    &run_property_xml(run.properties.as_ref())?,
+                    &run_property_xml(run.properties.as_deref())?,
                     [source, source],
                     &children.runs[index],
                     &raw,

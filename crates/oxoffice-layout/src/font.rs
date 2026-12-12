@@ -4230,6 +4230,17 @@ fn glyph_clusters(infos: &[harfrust::GlyphInfo], text: &str) -> Vec<GlyphCluster
     byte_starts.sort_unstable();
     byte_starts.dedup();
 
+    // The characters before each cluster start, counted once over the sorted
+    // starts: counting from the start of the text for every cluster made a
+    // run of n characters cost n squared.
+    let mut chars_before = Vec::with_capacity(byte_starts.len());
+    let (mut previous, mut count) = (0usize, 0usize);
+    for &start in &byte_starts {
+        count += text[previous..start].chars().count();
+        chars_before.push(count as u32);
+        previous = start;
+    }
+
     let mut clusters = Vec::new();
     let mut glyph_start = 0usize;
     while glyph_start < infos.len() {
@@ -4238,16 +4249,21 @@ fn glyph_clusters(infos: &[harfrust::GlyphInfo], text: &str) -> Vec<GlyphCluster
         while glyph_end < infos.len() && infos[glyph_end].cluster as usize == cluster_byte {
             glyph_end += 1;
         }
-        let byte_end = byte_starts
-            .iter()
+        // The first start after the cluster, or the end of the text.
+        let next = byte_starts.partition_point(|candidate| *candidate <= cluster_byte);
+        let char_end = chars_before
+            .get(next)
             .copied()
-            .find(|candidate| *candidate > cluster_byte)
-            .unwrap_or(text.len());
+            .unwrap_or_else(|| text.chars().count() as u32);
+        let char_start = byte_starts.binary_search(&cluster_byte).map_or_else(
+            |_| text[..cluster_byte].chars().count() as u32,
+            |at| chars_before[at],
+        );
         clusters.push(GlyphCluster {
             glyph_start: glyph_start as u32,
             glyph_end: glyph_end as u32,
-            char_start: text[..cluster_byte].chars().count() as u32,
-            char_end: text[..byte_end].chars().count() as u32,
+            char_start,
+            char_end,
         });
         glyph_start = glyph_end;
     }

@@ -36,7 +36,12 @@ impl<'a> ScopedWordOperation<'a> {
             .template_field_anchor(&operation.identity);
         operation.current_fields = current_fields
             .into_iter()
-            .map(|field| (std::ptr::from_ref(field) as usize, field))
+            .map(|field| {
+                (
+                    std::ptr::from_ref::<crate::text::Field>(field) as usize,
+                    field,
+                )
+            })
             .collect();
         let roots = current_bodies
             .into_iter()
@@ -132,8 +137,10 @@ impl<'a> ScopedWordOperation<'a> {
                     records.extend(run.extra_xml.iter().map(Vec::as_slice));
                 }
                 WordOwner::Field(field) => {
-                    self.current_fields
-                        .insert(std::ptr::from_ref(field) as usize, field);
+                    self.current_fields.insert(
+                        std::ptr::from_ref::<crate::text::Field>(field) as usize,
+                        field,
+                    );
                 }
                 WordOwner::Control(control) => {
                     records.extend(control.retained_resource_run_xml().map(|(_, raw)| raw));
@@ -339,14 +346,14 @@ impl<'a> ScopedWordOperation<'a> {
             .collect::<std::collections::HashSet<_>>();
         while let Some(owner) = pending.pop() {
             if let WordOwner::Field(field) = owner
-                && !selected.contains(&(std::ptr::from_ref(field) as usize))
+                && !selected.contains(&(std::ptr::from_ref::<crate::text::Field>(field) as usize))
                 && let Some(frozen) = self
                     .field_work
                     .prepared_template_field_origin(field)
                     .and_then(|key| self.current_fields.get(&key))
             {
                 origins.push((field, *frozen));
-                selected.insert(std::ptr::from_ref(field) as usize);
+                selected.insert(std::ptr::from_ref::<crate::text::Field>(field) as usize);
             }
             pending.extend(owner.resource_children());
         }
@@ -365,7 +372,8 @@ impl<'a> ScopedWordOperation<'a> {
         let mut selected = Vec::new();
         while let Some(owner) = pending.pop() {
             if let WordOwner::Field(field) = owner
-                && let Some(frozen) = pairs.get(&(std::ptr::from_ref(field) as usize))
+                && let Some(frozen) =
+                    pairs.get(&(std::ptr::from_ref::<crate::text::Field>(field) as usize))
             {
                 selected.push(*frozen);
             }
@@ -493,7 +501,7 @@ impl<'a> ScopedWordOperation<'a> {
         }
         let mut replacement = run.clone();
         for (slot, field) in fields {
-            replacement.content[slot] = RunContent::Field(field);
+            replacement.content[slot] = RunContent::Field(Box::new(field));
         }
         let emission = self.field_work.field_xml_emission();
         if let Some(frozen) = frozen {

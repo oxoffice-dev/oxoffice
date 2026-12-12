@@ -260,6 +260,8 @@ mod leading_bookmarks;
 mod package_checks;
 mod story_fields;
 mod story_scan;
+#[doc(hidden)]
+pub use story_scan::typed_field_parse_count;
 mod story_scopes;
 mod story_source_edits;
 mod story_text;
@@ -374,6 +376,7 @@ mod main_source;
 mod nested_element_routes;
 mod open_save;
 mod owner_snapshots;
+mod read_budget;
 pub use owner_snapshots::resolved_xml_events;
 mod edit_in_place;
 mod picture_edits_in_place;
@@ -1256,7 +1259,7 @@ fn paragraph_has_finite_plain_properties<'a>(
                     {
                         return false;
                     }
-        if let Some(properties) = &run.properties {
+        if let Some(properties) = run.properties.as_deref() {
             if *qualified_properties == Some(properties) {
                 continue;
             }
@@ -1406,18 +1409,18 @@ struct BodyBlockScan {
     holds_field_words: bool,
     /// Definitions in `bytes` under one root and body scope. `None` is a failed
     /// scan and is not an empty success.
-    identifier_proof: OnceLock<Option<IdentifierChildProof>>,
+    identifier_proof: OnceLock<Option<Box<IdentifierChildProof>>>,
     /// Successful relationship and drawing facts for `bytes` under one scope.
     /// `None` is a failed scan, not an empty success.
-    canonical_read: OnceLock<Option<CanonicalChildFacts>>,
+    canonical_read: OnceLock<Option<Box<CanonicalChildFacts>>>,
     /// Successful empty nested-owner proof for these exact bytes under one
     /// root, body, head and tail. `None` is nonempty, failed, or unproved.
     /// It is not an empty owner list. Q22 already covers this namespace layer.
-    empty_namespace_owners: OnceLock<Option<EmptyNamespaceChildProof>>,
+    empty_namespace_owners: OnceLock<Option<Box<EmptyNamespaceChildProof>>>,
     /// Successful modeled-owner spans for these exact bytes under one root,
     /// body, head and tail. Offsets are relative to `bytes`. `None` is an
     /// ineligible or failed parse, not an empty span list.
-    namespace_spans: OnceLock<Option<NamespaceSpanProof>>,
+    namespace_spans: OnceLock<Option<Box<NamespaceSpanProof>>>,
     decodes: OnceLock<bool>,
     scoped_correspondence: OnceLock<ScopedChildCorrespondence>,
 }

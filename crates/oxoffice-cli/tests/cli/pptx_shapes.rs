@@ -108,28 +108,32 @@ fn shapes_lists_grouped_shapes_with_their_paths() {
     let _ = std::fs::remove_file(path);
 }
 
-#[test]
-fn the_deck_read_commands_keep_their_json_keys() {
-    let decks = ["powerpoint/training.pptx", "google/training.pptx"].map(corpus);
-    let read = |command: &str, deck: &PathBuf| {
-        let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
-            .args(["pptx", command])
-            .arg(deck)
-            .arg("--json")
-            .output()
-            .expect("oxoffice runs");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice::<Value>(&output.stdout).expect("JSON output")
-    };
-    for command in ["text", "fit", "shapes"] {
-        let outputs = decks
-            .iter()
-            .map(|deck| read(command, deck))
-            .collect::<Vec<_>>();
-        assert_keys(&format!("pptx-{command}"), &outputs);
+mod system {
+    use super::*;
+
+    #[test]
+    fn the_deck_read_commands_keep_their_json_keys() {
+        let decks = ["powerpoint/training.pptx", "google/training.pptx"].map(corpus);
+        let read = |command: &str, deck: &PathBuf| {
+            let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+                .args(["pptx", command])
+                .arg(deck)
+                .arg("--json")
+                .output()
+                .expect("oxoffice runs");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice::<Value>(&output.stdout).expect("JSON output")
+        };
+        for command in ["text", "fit", "shapes"] {
+            let outputs = decks
+                .iter()
+                .map(|deck| read(command, deck))
+                .collect::<Vec<_>>();
+            assert_keys(&format!("pptx-{command}"), &outputs);
+        }
     }
 }

@@ -402,86 +402,6 @@ fn a_group_inside_a_group_keeps_its_members_editable_after_a_save() {
 }
 
 #[test]
-fn grouping_and_ungrouping_shapes_keeps_them_where_they_appear() {
-    let mut prs = blank_slide_deck();
-    {
-        let mut slide = prs.slide_mut(0).unwrap();
-        for (index, text) in ["A", "B", "C"].into_iter().enumerate() {
-            let left = Emu(i64::try_from(index).unwrap() * 3 * IN + IN);
-            slide
-                .add_shape("rect", left, Emu(IN), Emu(2 * IN), Emu(IN))
-                .unwrap()
-                .set_text(text)
-                .unwrap();
-        }
-    }
-    let placed = |shape: ShapeRef<'_>| (shape.text().unwrap(), shape.position().unwrap());
-
-    prs.shapes_mut(0, &[]).unwrap().group(&[0, 1]).unwrap();
-    let mut prs = reopen(&prs);
-    let slide = prs.slide(0).unwrap();
-    assert_eq!(slide.shapes().len(), 2);
-    let group = slide
-        .shapes()
-        .find(|shape| shape.kind() == ShapeKind::Group)
-        .expect("the slide holds the new group");
-    let members: Vec<_> = group.children().map(placed).collect();
-    assert_eq!(
-        members,
-        [
-            ("A".to_owned(), (Emu(IN), Emu(IN))),
-            ("B".to_owned(), (Emu(4 * IN), Emu(IN)))
-        ]
-    );
-    assert_eq!(group.position(), Some((Emu(IN), Emu(IN))));
-    assert_eq!(group.size(), Some((Emu(5 * IN), Emu(IN))));
-    let group_index = slide
-        .shapes()
-        .position(|shape| shape.kind() == ShapeKind::Group)
-        .unwrap();
-
-    // Moving and stretching the group moves and stretches what it shows.
-    {
-        let mut slide = prs.slide_mut(0).unwrap();
-        let mut group = slide.shape_mut(group_index).unwrap();
-        group.set_size(Emu(10 * IN), Emu(2 * IN)).unwrap();
-        group.set_position(Emu(0), Emu(2 * IN)).unwrap();
-    }
-    let mut prs = reopen(&prs);
-    let range = prs
-        .shapes_mut(0, &[])
-        .unwrap()
-        .ungroup(group_index)
-        .unwrap();
-    assert_eq!(range.len(), 2);
-    let prs = reopen(&prs);
-    let mut shapes: Vec<_> = prs
-        .slide(0)
-        .unwrap()
-        .shapes()
-        .map(|shape| (placed(shape), shape.size().unwrap()))
-        .collect();
-    shapes.sort();
-    assert_eq!(
-        shapes,
-        [
-            (
-                ("A".to_owned(), (Emu(0), Emu(2 * IN))),
-                (Emu(4 * IN), Emu(2 * IN))
-            ),
-            (
-                ("B".to_owned(), (Emu(6 * IN), Emu(2 * IN))),
-                (Emu(4 * IN), Emu(2 * IN))
-            ),
-            (
-                ("C".to_owned(), (Emu(7 * IN), Emu(IN))),
-                (Emu(2 * IN), Emu(IN))
-            )
-        ]
-    );
-}
-
-#[test]
 fn new_shapes_get_ids_unused_on_the_slide_and_keep_a_name_set_by_the_user() {
     fn ids(shape: ShapeRef<'_>, out: &mut Vec<u32>) {
         out.push(shape.non_visual_id().unwrap());
@@ -1557,23 +1477,6 @@ fn text_layout_table(prs: &Presentation) -> Vec<String> {
         .collect()
 }
 
-// Every frame of the training and pitch decks of each producer, pinned: a
-// change of the text layout shows as a diff of these tables in the pull
-// request that makes it (docs/TESTING.md, render tests).
-#[cfg(feature = "render")]
-#[test]
-fn the_text_layout_of_every_frame_of_the_training_and_pitch_decks_is_pinned() {
-    let copies = ["powerpoint", "google", "libreoffice", "authored"]
-        .into_iter()
-        .flat_map(|producer| ["training", "pitch"].map(|family| format!("{producer}/{family}")))
-        .collect::<Vec<_>>();
-    for copy in copies {
-        let table = text_layout_table(&corpus_deck(&format!("{copy}.pptx")));
-        assert!(!table.is_empty(), "{copy}");
-        crate::support::assert_snapshot(&format!("text-layout/{}", copy.replace('/', "-")), &table);
-    }
-}
-
 /// The layout of the one frame of a blank-slide deck holding a shape of
 /// this preset, `width` inches wide and high enough for one line, with
 /// `text`.
@@ -1635,20 +1538,6 @@ fn a_frame_that_fits_its_width_can_overflow_at_ninety_five_percent() {
         "95 % of the usable width: {} and {}",
         reduced.usable.width,
         full.usable.width
-    );
-}
-
-#[cfg(feature = "render")]
-#[test]
-fn a_rounded_rectangle_leaves_less_room_for_text_than_a_rectangle() {
-    let rect = one_frame_layout("rect", 3.0, "Fits", 1.0).layout;
-    let rounded = one_frame_layout("roundRect", 3.0, "Fits", 1.0).layout;
-    assert_eq!(rect.frame, rounded.frame, "same frame");
-    assert!(
-        rounded.usable.width < rect.usable.width,
-        "the corners take room: {} and {}",
-        rounded.usable.width,
-        rect.usable.width
     );
 }
 
@@ -1995,17 +1884,6 @@ fn removing_a_trigger_shape_removes_the_sequence_it_starts() {
 }
 
 #[test]
-fn a_deck_that_cannot_be_opened_is_named_by_the_path_as_given() {
-    let error = Presentation::open("missing/never.pptx").err().unwrap();
-    let said = error.to_string();
-    assert!(
-        said.contains("missing/never.pptx: ")
-            && (said.contains("No such file") || said.contains("cannot find")),
-        "{error}"
-    );
-}
-
-#[test]
 fn a_counted_replacement_names_the_look_alike_character_it_missed() {
     // The slide holds a no-break space where the searched text has a space.
     let mut prs = text_box_deck("ratio 0.84\u{a0}in the group");
@@ -2023,4 +1901,133 @@ fn a_counted_replacement_names_the_look_alike_character_it_missed() {
         .unwrap()
         .unwrap_err();
     assert_eq!(mismatch.near_miss_note(), "");
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn grouping_and_ungrouping_shapes_keeps_them_where_they_appear() {
+        let mut prs = blank_slide_deck();
+        {
+            let mut slide = prs.slide_mut(0).unwrap();
+            for (index, text) in ["A", "B", "C"].into_iter().enumerate() {
+                let left = Emu(i64::try_from(index).unwrap() * 3 * IN + IN);
+                slide
+                    .add_shape("rect", left, Emu(IN), Emu(2 * IN), Emu(IN))
+                    .unwrap()
+                    .set_text(text)
+                    .unwrap();
+            }
+        }
+        let placed = |shape: ShapeRef<'_>| (shape.text().unwrap(), shape.position().unwrap());
+
+        prs.shapes_mut(0, &[]).unwrap().group(&[0, 1]).unwrap();
+        let mut prs = reopen(&prs);
+        let slide = prs.slide(0).unwrap();
+        assert_eq!(slide.shapes().len(), 2);
+        let group = slide
+            .shapes()
+            .find(|shape| shape.kind() == ShapeKind::Group)
+            .expect("the slide holds the new group");
+        let members: Vec<_> = group.children().map(placed).collect();
+        assert_eq!(
+            members,
+            [
+                ("A".to_owned(), (Emu(IN), Emu(IN))),
+                ("B".to_owned(), (Emu(4 * IN), Emu(IN)))
+            ]
+        );
+        assert_eq!(group.position(), Some((Emu(IN), Emu(IN))));
+        assert_eq!(group.size(), Some((Emu(5 * IN), Emu(IN))));
+        let group_index = slide
+            .shapes()
+            .position(|shape| shape.kind() == ShapeKind::Group)
+            .unwrap();
+
+        // Moving and stretching the group moves and stretches what it shows.
+        {
+            let mut slide = prs.slide_mut(0).unwrap();
+            let mut group = slide.shape_mut(group_index).unwrap();
+            group.set_size(Emu(10 * IN), Emu(2 * IN)).unwrap();
+            group.set_position(Emu(0), Emu(2 * IN)).unwrap();
+        }
+        let mut prs = reopen(&prs);
+        let range = prs
+            .shapes_mut(0, &[])
+            .unwrap()
+            .ungroup(group_index)
+            .unwrap();
+        assert_eq!(range.len(), 2);
+        let prs = reopen(&prs);
+        let mut shapes: Vec<_> = prs
+            .slide(0)
+            .unwrap()
+            .shapes()
+            .map(|shape| (placed(shape), shape.size().unwrap()))
+            .collect();
+        shapes.sort();
+        assert_eq!(
+            shapes,
+            [
+                (
+                    ("A".to_owned(), (Emu(0), Emu(2 * IN))),
+                    (Emu(4 * IN), Emu(2 * IN))
+                ),
+                (
+                    ("B".to_owned(), (Emu(6 * IN), Emu(2 * IN))),
+                    (Emu(4 * IN), Emu(2 * IN))
+                ),
+                (
+                    ("C".to_owned(), (Emu(7 * IN), Emu(IN))),
+                    (Emu(2 * IN), Emu(IN))
+                )
+            ]
+        );
+    }
+
+    // Every frame of the training and pitch decks of each producer, pinned: a
+    // change of the text layout shows as a diff of these tables in the pull
+    // request that makes it (docs/TESTING.md, render tests).
+    #[cfg(feature = "render")]
+    #[test]
+    fn the_text_layout_of_every_frame_of_the_training_and_pitch_decks_is_pinned() {
+        let copies = ["powerpoint", "google", "libreoffice", "authored"]
+            .into_iter()
+            .flat_map(|producer| ["training", "pitch"].map(|family| format!("{producer}/{family}")))
+            .collect::<Vec<_>>();
+        for copy in copies {
+            let table = text_layout_table(&corpus_deck(&format!("{copy}.pptx")));
+            assert!(!table.is_empty(), "{copy}");
+            crate::support::assert_snapshot(
+                &format!("text-layout/{}", copy.replace('/', "-")),
+                &table,
+            );
+        }
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_rounded_rectangle_leaves_less_room_for_text_than_a_rectangle() {
+        let rect = one_frame_layout("rect", 3.0, "Fits", 1.0).layout;
+        let rounded = one_frame_layout("roundRect", 3.0, "Fits", 1.0).layout;
+        assert_eq!(rect.frame, rounded.frame, "same frame");
+        assert!(
+            rounded.usable.width < rect.usable.width,
+            "the corners take room: {} and {}",
+            rounded.usable.width,
+            rect.usable.width
+        );
+    }
+
+    #[test]
+    fn a_deck_that_cannot_be_opened_is_named_by_the_path_as_given() {
+        let error = Presentation::open("missing/never.pptx").err().unwrap();
+        let said = error.to_string();
+        assert!(
+            said.contains("missing/never.pptx: ")
+                && (said.contains("No such file") || said.contains("cannot find")),
+            "{error}"
+        );
+    }
 }

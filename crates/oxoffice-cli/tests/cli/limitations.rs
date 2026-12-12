@@ -95,18 +95,22 @@ fn a_format_keeps_only_its_limitations() {
     assert_eq!(docx.len() + pptx.len() + xlsx.len(), all.len());
 }
 
-#[test]
-fn the_text_listing_names_every_title() {
-    let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
-        .arg("limitations")
-        .output()
-        .expect("oxoffice runs");
-    let text = String::from_utf8(output.stdout).expect("utf-8");
-    for entry in limitations(&[]) {
-        assert!(
-            text.contains(entry["title"].as_str().unwrap()),
-            "missing {}",
-            entry["id"]
-        );
+mod system {
+    use super::*;
+
+    #[test]
+    fn the_text_listing_names_every_title() {
+        let output = Command::new(env!("CARGO_BIN_EXE_oxoffice"))
+            .arg("limitations")
+            .output()
+            .expect("oxoffice runs");
+        let text = String::from_utf8(output.stdout).expect("utf-8");
+        for entry in limitations(&[]) {
+            assert!(
+                text.contains(entry["title"].as_str().unwrap()),
+                "missing {}",
+                entry["id"]
+            );
+        }
     }
 }

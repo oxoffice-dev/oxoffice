@@ -1964,18 +1964,6 @@ fn a_hanging_first_line_gives_the_field_its_glyphs_and_keeps_its_shading() {
 }
 
 #[test]
-fn a_list_value_counts_only_when_typed_not_when_it_is_an_option_export_value() {
-    let doc = doc_with_body(
-        r#"<w:p><w:sdt><w:sdtPr><w:tag w:val="exported"/><w:dropDownList><w:listItem w:displayText="Greece" w:value="希腊"/><w:listItem w:displayText="France" w:value="fr"/></w:dropDownList></w:sdtPr><w:sdtContent><w:r><w:t>Greece</w:t></w:r></w:sdtContent></w:sdt></w:p>
-<w:p><w:sdt><w:sdtPr><w:tag w:val="typed"/><w:comboBox><w:listItem w:displayText="Paris" w:value="paris"/></w:comboBox></w:sdtPr><w:sdtContent><w:r><w:t>雅典</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
-    );
-    let layout = doc.layout_with_options(fillable()).unwrap();
-    let said = typing_diagnostics(&layout.layout);
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("\"typed\" holds Han text"), "{said:?}");
-}
-
-#[test]
 fn list_options_the_typing_font_cannot_encode_are_named_even_when_not_chosen() {
     let doc = doc_with_body(
         r#"<w:p><w:sdt><w:sdtPr><w:tag w:val="country"/><w:dropDownList><w:listItem w:displayText="France" w:value="fr"/><w:listItem w:displayText="日本" w:value="jp"/></w:dropDownList></w:sdtPr><w:sdtContent><w:r><w:t>France</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
@@ -2150,4 +2138,20 @@ fn page_rects(pages: &[std::sync::Arc<oxoffice_layout::PageFrame>]) -> usize {
             .sum()
     }
     pages.iter().map(|page| visit(&page.elements)).sum()
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn a_list_value_counts_only_when_typed_not_when_it_is_an_option_export_value() {
+        let doc = doc_with_body(
+            r#"<w:p><w:sdt><w:sdtPr><w:tag w:val="exported"/><w:dropDownList><w:listItem w:displayText="Greece" w:value="希腊"/><w:listItem w:displayText="France" w:value="fr"/></w:dropDownList></w:sdtPr><w:sdtContent><w:r><w:t>Greece</w:t></w:r></w:sdtContent></w:sdt></w:p>
+<w:p><w:sdt><w:sdtPr><w:tag w:val="typed"/><w:comboBox><w:listItem w:displayText="Paris" w:value="paris"/></w:comboBox></w:sdtPr><w:sdtContent><w:r><w:t>雅典</w:t></w:r></w:sdtContent></w:sdt></w:p>"#,
+        );
+        let layout = doc.layout_with_options(fillable()).unwrap();
+        let said = typing_diagnostics(&layout.layout);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("\"typed\" holds Han text"), "{said:?}");
+    }
 }

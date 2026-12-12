@@ -1,35 +1,16 @@
 //! Errors that name what to act on: the file as given, the text a counted
 //! replacement missed by one character, the bookmark a table of contents
-//! cannot place.
+//! cannot place, the read budget a hostile part exceeds.
 
 use oxoffice_docx::Document;
 
-use crate::support::{doc_with, doc_with_body};
+use crate::support::{doc_with, doc_with_body, docx_with_body};
 
 /// Whether `message` names `path` and says it is not there, in the wording of
 /// the platform (Unix: no such file; Windows: cannot find the path or file).
 fn names_missing(message: &str, path: &str) -> bool {
     message.contains(&format!("{path}: "))
         && (message.contains("No such file") || message.contains("cannot find"))
-}
-
-#[test]
-fn a_file_that_cannot_be_read_or_written_is_named_by_the_path_as_given() {
-    let missing = Document::open("missing/never.docx")
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(names_missing(&missing, "missing/never.docx"), "{missing}");
-    let missing = Document::open_markdown("missing/never.md")
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(names_missing(&missing, "missing/never.md"), "{missing}");
-    let saved = doc_with(&["a"])
-        .save("missing/out.docx")
-        .unwrap_err()
-        .to_string();
-    assert!(names_missing(&saved, "missing/out.docx"), "{saved}");
 }
 
 #[test]
@@ -249,5 +230,74 @@ fn an_id_that_is_not_a_whole_number_is_refused_with_its_element_and_value() {
             .unwrap_or_else(|| panic!("{expected} is refused"))
             .to_string();
         assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
+#[test]
+fn a_document_past_the_read_budget_is_refused_by_name_before_it_is_read() {
+    let blocks = "more than 1000000 Word paragraphs, tables, rows and cells";
+    let paragraphs = |count: usize| {
+        format!(
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{}</w:hdr>"#,
+            "<w:p/>".repeat(count)
+        )
+    };
+    // (body, extra parts). The limits themselves are tested on
+    // the count, in `read_budget.rs`.
+    let rows = [
+        // A header alone past the budget.
+        (
+            String::new(),
+            vec![("/word/header9.xml", paragraphs(1_000_001))],
+        ),
+        // Each part under the budget, the parts together past it.
+        (
+            "<w:p/>".repeat(400_000),
+            vec![
+                ("/word/header8.xml", paragraphs(400_000)),
+                ("/word/header9.xml", paragraphs(400_000)),
+            ],
+        ),
+    ];
+    for (body, parts) in rows {
+        let mut package =
+            oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(docx_with_body(&body)))
+                .expect("package opens");
+        for (name, xml) in parts {
+            package.set_part(name, xml.into_bytes());
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        package.write_to(&mut bytes).expect("package writes");
+        let error = Document::from_bytes(&bytes.into_inner())
+            .err()
+            .expect("a document past the budget is refused")
+            .to_string();
+        assert!(
+            error.contains(blocks) && error.contains("read limit"),
+            "{error}"
+        );
+    }
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_read_or_written_is_named_by_the_path_as_given() {
+        let missing = Document::open("missing/never.docx")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(names_missing(&missing, "missing/never.docx"), "{missing}");
+        let missing = Document::open_markdown("missing/never.md")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(names_missing(&missing, "missing/never.md"), "{missing}");
+        let saved = doc_with(&["a"])
+            .save("missing/out.docx")
+            .unwrap_err()
+            .to_string();
+        assert!(names_missing(&saved, "missing/out.docx"), "{saved}");
     }
 }

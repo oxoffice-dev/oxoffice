@@ -1090,26 +1090,6 @@ mod tests {
     }
 
     #[test]
-    fn a_scoped_text_replacement_edits_its_paragraph_in_place() {
-        let mut document = three_paragraphs();
-        let mut staged = document.clone_for_staging();
-        let (location, block) = block_at(&document, 1);
-        let (result, report) = held(&mut document, |document| {
-            document.replace_text_in_block(&location, block, "NAME", "World", Some(1))
-        });
-        assert_eq!(result.unwrap(), Some(Ok(1)));
-        one_paragraph_changed(report, 1);
-        assert_eq!(
-            staged
-                .try_replace_text_at(&location, "NAME", "World", Some(1))
-                .unwrap(),
-            Ok(1)
-        );
-        assert_eq!(saved_parts(&document), saved_parts(&staged));
-        assert_eq!(document.paragraphs()[1].text(), "Hello World");
-    }
-
-    #[test]
     fn a_scoped_text_count_mismatch_leaves_the_document_unchanged() {
         let mut document = three_paragraphs();
         let before = saved(&document);
@@ -1536,6 +1516,30 @@ mod tests {
                 same_bytes,
                 "{name}: bytes"
             );
+        }
+    }
+
+    mod system {
+        use super::*;
+
+        #[test]
+        fn a_scoped_text_replacement_edits_its_paragraph_in_place() {
+            let mut document = three_paragraphs();
+            let mut staged = document.clone_for_staging();
+            let (location, block) = block_at(&document, 1);
+            let (result, report) = held(&mut document, |document| {
+                document.replace_text_in_block(&location, block, "NAME", "World", Some(1))
+            });
+            assert_eq!(result.unwrap(), Some(Ok(1)));
+            one_paragraph_changed(report, 1);
+            assert_eq!(
+                staged
+                    .try_replace_text_at(&location, "NAME", "World", Some(1))
+                    .unwrap(),
+                Ok(1)
+            );
+            assert_eq!(saved_parts(&document), saved_parts(&staged));
+            assert_eq!(document.paragraphs()[1].text(), "Hello World");
         }
     }
 }

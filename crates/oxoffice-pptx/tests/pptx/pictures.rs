@@ -463,43 +463,6 @@ fn an_svg_picture_takes_its_size_from_the_svg_when_none_is_given() {
 
 #[test]
 #[cfg(feature = "render")]
-fn an_added_svg_is_written_as_powerpoint_writes_it_and_renders_without_a_note() {
-    let mut prs = blank_deck(1);
-    prs.add_picture(
-        0,
-        SVG,
-        "logo.svg",
-        Emu(0),
-        Emu(0),
-        Some(Emu(INCH)),
-        Some(Emu(INCH)),
-    )
-    .unwrap();
-    let prs = reopen(&prs);
-    let package = package_of(&prs);
-    let slide =
-        String::from_utf8(package.get_part("/ppt/slides/slide1.xml").unwrap().to_vec()).unwrap();
-    assert!(
-        slide.contains("{96DAC541-7B7A-43D3-8B79-37D633B846F1}"),
-        "{slide}"
-    );
-    assert!(slide.contains("svgBlip"), "{slide}");
-    let media = media_parts(&prs);
-    assert_eq!(media.len(), 2, "{:?}", media.keys());
-    // The fallback is a PNG of 192 dpi at one inch, numbered before the SVG.
-    let png = media
-        .iter()
-        .find(|(name, _)| name.ends_with(".png"))
-        .unwrap()
-        .1;
-    assert_eq!(&png[16..24], &[0, 0, 0, 192, 0, 0, 0, 192]);
-    let (pdf, notes) = left_out(&prs);
-    assert!(notes.is_empty(), "{notes:?}");
-    assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
-}
-
-#[test]
-#[cfg(feature = "render")]
 fn a_picture_with_only_an_svg_blip_is_drawn_from_the_svg() {
     // PowerPoint for Mac inserts an SVG with no `r:embed` on `a:blip`.
     let mut package = package_of(&svg_picture_deck(&png(2, 2, [255, 0, 0])));
@@ -799,6 +762,38 @@ fn a_crop_reads_back_after_a_save_and_a_zero_crop_shows_the_whole_image() {
     assert_eq!(crop(&prs, 0, id), Some([0; 4]));
 }
 
+// A crop is drawn: the whole image is stretched so that the part the source
+// rectangle keeps fills the picture's box, which clips the rest. A negative
+// side extends the picture instead, so the image is drawn smaller and the box
+// stays blank where it stops. The PDF reports the whole image's rectangle.
+#[test]
+#[cfg(feature = "render")]
+fn a_crop_draws_the_whole_image_larger_and_a_negative_crop_smaller_than_the_box() {
+    // (crop, left, width, height of the whole image in pt) of a 72 pt box at 72.
+    let rows = [
+        ([0, 0, 0, 0], 72, 72, 72),
+        ([25_000, 0, 0, 0], 48, 96, 72),
+        ([0, 50_000, 0, 0], 72, 72, 144),
+        ([-25_000, 0, 0, 0], 86, 58, 72),
+        ([0, 0, -50_000, -50_000], 72, 48, 48),
+    ];
+    for (edges, left, width, height) in rows {
+        let mut prs = blank_deck(1);
+        let size = (Some(INCH), Some(INCH));
+        add_picture(&mut prs, 0, &png(4, 4, [0, 0, 0]), size);
+        set_crop(&mut prs, 0, 0, edges).unwrap();
+        let options = oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true);
+        let (pdf, _) = prs.to_pdf_with_diagnostics(&[], options).unwrap();
+        let pictures = oxoffice_render_test::pdf::Pdf::read(&pdf).pictures(0);
+        let rect = pictures[0].rect.map(|value| value.round() as i64);
+        assert_eq!(
+            (rect[0], rect[2], rect[3]),
+            (left, width, height),
+            "{edges:?}"
+        );
+    }
+}
+
 #[test]
 fn only_a_picture_can_be_cropped() {
     let mut prs = blank_deck(1);
@@ -1069,5 +1064,46 @@ fn a_video_keeps_its_bytes_and_poster_and_takes_them_away_when_removed() {
             "{:?}",
             media_parts(&prs).keys()
         );
+    }
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    #[cfg(feature = "render")]
+    fn an_added_svg_is_written_as_powerpoint_writes_it_and_renders_without_a_note() {
+        let mut prs = blank_deck(1);
+        prs.add_picture(
+            0,
+            SVG,
+            "logo.svg",
+            Emu(0),
+            Emu(0),
+            Some(Emu(INCH)),
+            Some(Emu(INCH)),
+        )
+        .unwrap();
+        let prs = reopen(&prs);
+        let package = package_of(&prs);
+        let slide = String::from_utf8(package.get_part("/ppt/slides/slide1.xml").unwrap().to_vec())
+            .unwrap();
+        assert!(
+            slide.contains("{96DAC541-7B7A-43D3-8B79-37D633B846F1}"),
+            "{slide}"
+        );
+        assert!(slide.contains("svgBlip"), "{slide}");
+        let media = media_parts(&prs);
+        assert_eq!(media.len(), 2, "{:?}", media.keys());
+        // The fallback is a PNG of 192 dpi at one inch, numbered before the SVG.
+        let png = media
+            .iter()
+            .find(|(name, _)| name.ends_with(".png"))
+            .unwrap()
+            .1;
+        assert_eq!(&png[16..24], &[0, 0, 0, 192, 0, 0, 0, 192]);
+        let (pdf, notes) = left_out(&prs);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Image"));
     }
 }
