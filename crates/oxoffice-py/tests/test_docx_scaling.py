@@ -1024,15 +1024,25 @@ def test_redline_read_grows_no_faster_than_the_document(redline_documents, name)
 
 # Reading content controls nested in one another costs each control once: the bytes grow with the depth, not with the
 # square or the cube of it, as a read that parses every control again from its own start does. Documents NESTED and 4
-# times NESTED deep (the reader refuses over 256); a read linear in the depth allocates 4 times the bytes, a quadratic
+# times NESTED deep (the reader refuses over 64); a read linear in the depth allocates 4 times the bytes, a quadratic
 # one 16. The call is the least of CALLS reads.
-NESTED, NESTED_RATIO = 40, 8
+NESTED, NESTED_RATIO = 16, 8
+
+
+def one_paragraph_document():
+    doc = oxdocx.Document()
+    doc.add_paragraph("other")
+    return doc
+
+
 NESTED_READS = {
     "Document.open": lambda path: lambda: oxdocx.Document.open(path),
     "Document.text_report": lambda path: oxdocx.Document.open(path).text_report,
     "Document.fields": lambda path: (lambda doc: lambda: doc.fields)(oxdocx.Document.open(path)),
-    "Document.compare": lambda path: (lambda doc, edited: lambda: doc.compare(edited, "Reviewer", STAMP))(
-        oxdocx.Document.open(path), oxdocx.Document.open(path)),
+    # Against a document of one paragraph, so that no block is equal and copied before the comparison reaches the
+    # controls. A document is compared once: a second comparison would read the first one's changes.
+    "Document.compare": lambda path: lambda: oxdocx.Document.open(path).compare(
+        one_paragraph_document(), "Reviewer", STAMP),
 }
 
 

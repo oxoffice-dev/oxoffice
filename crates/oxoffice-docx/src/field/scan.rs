@@ -181,7 +181,7 @@ fn dynamic_content_control_is_typed(
         DynamicContentControlOwner::Block(LegacyBlockOwner::Cell) => StorySdtOwner::Cell,
         DynamicContentControlOwner::Inline => StorySdtOwner::Inline,
     };
-    if let Some(verdict) = CT_Sdt::remembered_typed_verdict(source, parent) {
+    if let Some(verdict) = CT_Sdt::remembered_typed_verdict(source, parent, bindings) {
         debug_assert_eq!(
             verdict,
             dynamic_content_control_is_typed_alone(xml, start, end, bindings, owner)?
@@ -191,7 +191,7 @@ fn dynamic_content_control_is_typed(
     let verdict = CT_Sdt::remembering_typed_verdicts(|| {
         dynamic_content_control_is_typed_alone(xml, start, end, bindings, owner)
     })?;
-    CT_Sdt::remember_typed_verdict(source, parent, verdict);
+    CT_Sdt::remember_typed_verdict(source, parent, bindings, verdict);
     Ok(verdict)
 }
 

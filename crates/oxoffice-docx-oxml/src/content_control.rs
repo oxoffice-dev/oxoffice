@@ -2793,14 +2793,30 @@ impl CT_Sdt {
     /// The verdict a parse of a control holding this one has already given,
     /// when it parsed it: `raw` is the control as written.
     #[doc(hidden)]
-    pub fn remembered_typed_verdict(raw: &[u8], owner: StorySdtOwner) -> Option<bool> {
-        typed_verdicts::lookup_unscoped(&typed_verdicts::Key::new(raw, &[], owner.into()))
+    pub fn remembered_typed_verdict(
+        raw: &[u8],
+        owner: StorySdtOwner,
+        bindings: &std::collections::BTreeMap<String, String>,
+    ) -> Option<bool> {
+        typed_verdicts::lookup(&typed_verdicts::Key::new(
+            raw,
+            &scope_of_bindings(bindings),
+            owner.into(),
+        ))
     }
 
     /// Keeps `verdict` for `remembered_typed_verdict`.
     #[doc(hidden)]
-    pub fn remember_typed_verdict(raw: &[u8], owner: StorySdtOwner, verdict: bool) {
-        typed_verdicts::store(typed_verdicts::Key::new(raw, &[], owner.into()), verdict);
+    pub fn remember_typed_verdict(
+        raw: &[u8],
+        owner: StorySdtOwner,
+        bindings: &std::collections::BTreeMap<String, String>,
+        verdict: bool,
+    ) {
+        typed_verdicts::store(
+            typed_verdicts::Key::new(raw, &scope_of_bindings(bindings), owner.into()),
+            verdict,
+        );
     }
 
     /// Runs `read`, which parses a document holding controls: the verdicts of
@@ -4935,6 +4951,29 @@ mod form_facts_tests {
 /// verdicts of those are known by then: the story scan asks for each nested
 /// control in turn, and parsing each again from its own start costs the depth
 /// again at every level.
+/// The scope a parse of a control sees once the namespaces `bindings` are declared on it, as
+/// `word_prefixes_at` reads them from its start tag, starting from the `w` of the candidate document: the key under which the
+/// parse of an enclosing control remembers the verdict of a control nested in it.
+fn scope_of_bindings(bindings: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    // The candidate document a control is checked in declares `w` itself.
+    let mut scope = vec![
+        crate::numbering::namespace_binding("w", W_NS),
+        "w".to_owned(),
+    ];
+    for (prefix, namespace) in bindings {
+        scope.retain(|candidate| {
+            candidate != prefix
+                && crate::numbering::split_namespace_binding(candidate)
+                    .is_none_or(|(bound, _)| bound != prefix)
+        });
+        scope.push(crate::numbering::namespace_binding(prefix, namespace));
+        if namespace == W_NS {
+            scope.push(prefix.clone());
+        }
+    }
+    scope
+}
+
 mod typed_verdicts {
     use super::SdtOwner;
     use std::cell::{Cell, RefCell};
@@ -4955,17 +4994,10 @@ mod typed_verdicts {
     thread_local! {
         static HASHER: RandomState = RandomState::new();
         static VERDICTS: RefCell<HashMap<Key, bool>> = RefCell::new(HashMap::new());
-        // The same verdicts without the prefixes in scope, for a reader that
-        // does not know them as the parse does.
-        static UNSCOPED: RefCell<HashMap<(u64, usize, SdtOwner), bool>> = RefCell::new(HashMap::new());
         static RECORDING: Cell<usize> = const { Cell::new(0) };
     }
 
     impl Key {
-        fn unscoped(&self) -> (u64, usize, SdtOwner) {
-            (self.content, self.length, self.owner)
-        }
-
         pub(super) fn new(raw: &[u8], inherited: &[String], owner: SdtOwner) -> Self {
             // The prefixes in scope, whatever the order they were found in.
             let mut scope = inherited.to_vec();
@@ -4984,18 +5016,7 @@ mod typed_verdicts {
         VERDICTS.with(|verdicts| verdicts.borrow().get(key).copied())
     }
 
-    pub(super) fn lookup_unscoped(key: &Key) -> Option<bool> {
-        UNSCOPED.with(|verdicts| verdicts.borrow().get(&key.unscoped()).copied())
-    }
-
     pub(super) fn store(key: Key, verdict: bool) {
-        UNSCOPED.with(|verdicts| {
-            let mut verdicts = verdicts.borrow_mut();
-            if verdicts.len() >= MAX_ENTRIES {
-                verdicts.clear();
-            }
-            verdicts.insert(key.unscoped(), verdict);
-        });
         VERDICTS.with(|verdicts| {
             let mut verdicts = verdicts.borrow_mut();
             if verdicts.len() >= MAX_ENTRIES {
