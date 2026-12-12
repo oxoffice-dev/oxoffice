@@ -520,7 +520,10 @@ jobs:
         id: cache
         with:
           shared-key: ${{ runner.os == 'Linux' && 'test' || 'system' }}
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.fill }}
+          # `== true`: a leg with no `fill` (the guide legs) must give false here, not an empty value, which
+          # the action reads as true: such a leg then saves a cache without the Rust tests' build before the
+          # filling leg does, and every Rust leg compiles the third-party crates again.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.fill == true }}
           # Off: a cache is saved only once both builds succeeded (the step
           # after the compile turns it on for the rest of the job, so that a
           # failing test still saves it).
