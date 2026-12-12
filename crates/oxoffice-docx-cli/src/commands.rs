@@ -116,6 +116,7 @@ pub struct RenderOptions<'a> {
     pub transparent: bool,
     pub revision_view: RevisionView,
     pub revision_style: RevisionStyle,
+    pub comments: oxoffice_docx::CommentsDisplay,
     /// Fail with exit code 3 when the render left content out.
     pub strict: bool,
 }
@@ -1219,6 +1220,7 @@ pub fn convert_input(
     revision_style: RevisionStyle,
     image: ImageOptions<'_>,
     fillable_forms: bool,
+    comments: oxoffice_docx::CommentsDisplay,
     json_output: bool,
 ) -> Result<()> {
     let extension = file
@@ -1242,6 +1244,7 @@ pub fn convert_input(
             revision_style,
             image,
             fillable_forms,
+            comments,
             json_output,
         );
     }
@@ -1345,6 +1348,7 @@ pub fn convert(
     revision_style: RevisionStyle,
     image: ImageOptions<'_>,
     fillable_forms: bool,
+    comments: oxoffice_docx::CommentsDisplay,
     json_output: bool,
 ) -> Result<()> {
     check_revision_style(revision_view, revision_style)?;
@@ -1356,7 +1360,8 @@ pub fn convert(
         oxoffice_docx::RenderOptions::default()
             .with_revision_view(revision_view)
             .with_revision_style(revision_style)
-            .with_fillable_forms(fillable_forms),
+            .with_fillable_forms(fillable_forms)
+            .with_comments(comments),
     );
 
     let default_ext = match to {
@@ -1376,6 +1381,10 @@ pub fn convert(
 
     if revision_view == RevisionView::Tracked && matches!(default_ext, "html" | "md") {
         return Err("--revision-view tracked applies only to PDF and image output".into());
+    }
+
+    if comments != oxoffice_docx::CommentsDisplay::None && matches!(default_ext, "html" | "md") {
+        return Err("--comments applies only to PDF and image output".into());
     }
 
     if font_dir.is_some() && matches!(default_ext, "html" | "md") {
@@ -2016,6 +2025,19 @@ pub fn parse_comparison_granularity(
         })
 }
 
+/// Parse `--comments`: `none` or `margin`.
+pub fn parse_comments_display(
+    name: &str,
+) -> std::result::Result<oxoffice_docx::CommentsDisplay, String> {
+    match name {
+        "none" => Ok(oxoffice_docx::CommentsDisplay::None),
+        "margin" => Ok(oxoffice_docx::CommentsDisplay::Margin),
+        other => Err(format!(
+            "unknown comments display {other:?}: use none or margin"
+        )),
+    }
+}
+
 pub fn parse_revision_view(name: &str) -> std::result::Result<RevisionView, String> {
     match name {
         "accepted" => Ok(RevisionView::Accepted),
@@ -2530,7 +2552,8 @@ pub fn render(
     let render_options = options.fonts.apply(
         oxoffice_docx::RenderOptions::default()
             .with_revision_view(options.revision_view)
-            .with_revision_style(options.revision_style),
+            .with_revision_style(options.revision_style)
+            .with_comments(options.comments),
     );
     let layout = render_layout(&doc, &font_refs, render_options)?;
     let other_layout = match view.changed_from {

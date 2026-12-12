@@ -36,6 +36,12 @@ pub(super) fn resolve_properties(
             style_resolver::level_paragraph_properties(num_id, list_ilvl, numbering)
     {
         merge_direct_ppr(&mut effective_ppr, lvl_ppr);
+        // A list the style declares keeps that style's own indentation.
+        if direct_ppr.is_none_or(|direct| direct.num_id.is_none())
+            && let Some(over) = style_resolver::style_indent_over_level(para_style_id, styles)
+        {
+            merge_direct_ppr(&mut effective_ppr, &over);
+        }
     }
 
     // Merge direct paragraph properties

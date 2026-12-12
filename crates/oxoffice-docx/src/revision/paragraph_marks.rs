@@ -164,6 +164,32 @@ impl<'a> XmlTree<'a> {
         self.render_left_markers(markers, state)
     }
 
+    /// Whether the paragraph keeps nothing of its content but its properties,
+    /// proofing marks and range markers: every other child is a revision the
+    /// resolution removes. Only then does a bookmark with an end inside such
+    /// a revision go whole with it (see `bookmark_partner_removed`); a
+    /// paragraph that keeps text keeps the bookmark that covers it.
+    pub(super) fn paragraph_content_all_removed(
+        &self,
+        paragraph: usize,
+        state: &RenderState<'_>,
+    ) -> bool {
+        self.elements[paragraph].children.iter().all(|&child| {
+            let inner = &self.elements[child];
+            if inner.word && matches!(inner.local.as_str(), "pPr" | "proofErr") {
+                return true;
+            }
+            if inner.word && range_marker(&inner.local) {
+                return true;
+            }
+            self.semantic_element(child)
+                && inner.revision.as_ref().is_some_and(|metadata| {
+                    state.chosen(child, metadata)
+                        && removes_content(state.resolution, metadata.kind)
+                })
+        })
+    }
+
     pub(super) fn render_merged_paragraphs(
         &self,
         paragraphs: &[usize],
@@ -204,6 +230,10 @@ impl<'a> XmlTree<'a> {
                     if *paragraph != next {
                         self.validate_selected_descendants(*child, state)?;
                     }
+                } else if self.paragraph_content_all_removed(*paragraph, state)
+                    && self.bookmark_partner_removed(*paragraph, *child, state)
+                {
+                    // The bookmark's range goes whole with the removed content.
                 } else {
                     let leaf_mark = state.leaf_updates.len();
                     let rendered =

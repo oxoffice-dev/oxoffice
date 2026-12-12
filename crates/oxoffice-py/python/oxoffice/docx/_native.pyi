@@ -2713,13 +2713,15 @@ class Document:
         bundled_fonts_only: bool = False,
         revision_view: _RevisionView = "accepted",
         revision_style: _RevisionStyle = "plain",
+        comments: str = "none",
         fillable_forms: bool = False,
     ) -> tuple[bytes, tuple[str, ...]]:
         """Renders the document to PDF as ``to_pdf`` does and returns ``(pdf_bytes, diagnostics)``, where ``diagnostics``
         is a tuple of strings such as the font substitutions made (for example ``"Font 'Calibri' substituted: selected
         'Carlito' from the bundled tier"``). ``revision_view`` is ``"accepted"`` (default) or ``"tracked"``,
         ``revision_style`` ``"plain"`` or ``"legal"`` (only with ``"tracked"``), and ``fillable_forms`` (only with
-        ``"accepted"``) writes form fields as fillable.
+        ``"accepted"``) writes form fields as fillable. ``comments`` is ``"none"`` (default) or ``"margin"``, as for
+        ``to_pdf``.
         """
     def to_pdf(
         self,
@@ -2731,6 +2733,7 @@ class Document:
         bundled_fonts_only: bool = False,
         revision_view: _RevisionView = "accepted",
         revision_style: _RevisionStyle = "plain",
+        comments: str = "none",
         fillable_forms: bool = False,
     ) -> bytes:
         """Render PDF with ordered caller fonts first, then the embedded and bundled fonts. By default a system font
@@ -2755,6 +2758,10 @@ class Document:
         are tagged for screen readers. Pictures in PNG (interlaced too) and JPEG are drawn. A chart number format
         oxoffice cannot apply draws its labels as General, with a diagnostic, and Wingdings 2 bullets are mapped to
         Unicode. Every render has a ``..._with_diagnostics`` twin that returns ``(result, diagnostics)``.
+
+        comments="margin" prints the comments of the body in a pane on the right of each page, as Word prints its
+        markup; the page shrinks to leave room on the same paper. The default is "none". It excludes fillable_forms
+        (ValueError), as does any other value than "none" or "margin".
         """
     def to_pdfa_deterministic(
         self,
@@ -2766,29 +2773,32 @@ class Document:
         (default) or ``"pdfa-3b"``, anything else raises ``ValueError``, and ``fillable_forms=True`` writes form
         fields as fillable. It takes no font or revision options (bundled fonts, accepted view).
         """
-    def render_page_to_png_with_diagnostics(self, page_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain") -> tuple[bytes | None, tuple[str, ...]]:
+    def render_page_to_png_with_diagnostics(self, page_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain", comments: str = "none") -> tuple[bytes | None, tuple[str, ...]]:
         """Like ``render_page_to_png``, returning ``(png, diagnostics)``: the PNG ``bytes`` (``None`` for a page that
         does not exist) and a tuple of ``str`` messages about the render, such as a font that was substituted.
+        ``comments="margin"`` prints the comments in a pane on the right of each page, as for ``to_pdf``.
         """
-    def render_page_to_png(self, page_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain") -> bytes | None:
+    def render_page_to_png(self, page_index: int, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain", comments: str = "none") -> bytes | None:
         """Render the page at the zero-based ``page_index`` to PNG at ``dpi`` (default 150) and return the ``bytes``, or
         ``None`` when the document has no such page. ``revision_view`` is ``"accepted"`` (default) or ``"tracked"``,
-        ``revision_style`` ``"plain"`` or ``"legal"`` (tracked view only); the font arguments are those of ``to_pdf``.
+        ``revision_style`` ``"plain"`` or ``"legal"`` (tracked view only); the font arguments and ``comments`` are those of ``to_pdf``.
         """
     def render_page_to_svg(self, page_index: int, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False) -> SvgRenderResult | None:
         """Render the page at the zero-based ``page_index`` to SVG and return a ``SvgRenderResult`` (``svg``, the markup
         as a ``str``, and ``diagnostics``, a tuple of ``SvgDiagnostic``), or ``None`` when the document has no such
         page. The font arguments are those of ``to_pdf``.
         """
-    def render_all_pages_with_diagnostics(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain") -> tuple[list[bytes], tuple[str, ...]]:
+    def render_all_pages_with_diagnostics(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain", comments: str = "none") -> tuple[list[bytes], tuple[str, ...]]:
         """Like ``render_all_pages``, returning ``(pages, diagnostics)``: the list of PNG ``bytes`` and a tuple of
-        ``str`` messages about the render, such as a font that was substituted.
+        ``str`` messages about the render, such as a font that was substituted. ``comments="margin"`` prints the
+        comments in a pane on the right of each page, as for ``to_pdf``.
         """
-    def render_all_pages(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain") -> list[bytes]:
+    def render_all_pages(self, dpi: float = 150.0, *, fonts: _Sequence[tuple[str, bytes]] | None = None, font_dir: _Path | None = None, font_dirs: _Sequence[_Path] | None = None, system_fonts: bool = False, bundled_fonts_only: bool = False, revision_view: _RevisionView = "accepted", revision_style: _RevisionStyle = "plain", comments: str = "none") -> list[bytes]:
         """Render every page to PNG at ``dpi`` (default 150) and return a list of ``bytes``, one per page in order. The
         font arguments are those of ``to_pdf`` (``system_fonts`` and ``bundled_fonts_only`` exclude each other,
         ``ValueError``); ``revision_view`` is ``"accepted"`` (default) or ``"tracked"``, and ``revision_style`` is
-        ``"plain"`` (default) or ``"legal"``, which needs the tracked view (``ValueError`` otherwise).
+        ``"plain"`` (default) or ``"legal"``, which needs the tracked view (``ValueError`` otherwise). ``comments="margin"`` prints the comments in a pane on
+        the right of each page, as for ``to_pdf``.
         """
     def render_pages_with_diagnostics(
         self,
@@ -2805,9 +2815,11 @@ class Document:
         bundled_fonts_only: bool = False,
         revision_view: _RevisionView = "accepted",
         revision_style: _RevisionStyle = "plain",
+        comments: str = "none",
     ) -> tuple[list[bytes] | bytes, tuple[str, ...]]:
         """Like ``render_pages``, returning ``(images, diagnostics)``: the rendered pages (a list of ``bytes``, or one
         TIFF ``bytes``) and a tuple of ``str`` messages about the render, such as a font that was substituted.
+        ``comments="margin"`` prints the comments in a pane on the right of each page, as for ``to_pdf``.
         """
     def render_pages(
         self,
@@ -2824,13 +2836,15 @@ class Document:
         bundled_fonts_only: bool = False,
         revision_view: _RevisionView = "accepted",
         revision_style: _RevisionStyle = "plain",
+        comments: str = "none",
     ) -> list[bytes] | bytes:
         """Render pages to images and return them: for ``format`` ``"png"`` (default) or ``"jpeg"`` a list of ``bytes``,
         one per page, for ``"tiff"`` a single ``bytes`` holding one multi-page TIFF. ``pages`` is a list of distinct
         zero-based page indices, rendered in the order given (all pages when None). ``dpi`` defaults to 150,
         ``quality`` (JPEG) to 90, and ``transparent=True`` leaves a PNG background transparent. ``LayoutError`` for a
         page out of range, a repeated page or an empty list, ``DocxError`` for another ``format``; ``revision_view``
-        and ``revision_style`` as for ``render_page_to_png``.
+        and ``revision_style`` as for ``render_page_to_png``; ``comments="margin"`` prints the comments in a pane on
+        the right of each page, as for ``to_pdf``.
         """
     def compare(
         self,

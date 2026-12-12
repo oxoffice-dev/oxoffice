@@ -12,11 +12,22 @@ impl GuardField {
             dirty: field.dirty,
             locked: field.locked(),
             legacy: field.legacy_form.clone(),
-            segments: field
-                .effective_display_field_segments()
-                .into_iter()
-                .map(|(text, properties, _)| (text.into_owned(), properties.cloned()))
-                .collect(),
+            // Runs of one format read as one: a result a redline holds as the
+            // text kept and the text added is the one the edited version holds.
+            segments: field.effective_display_field_segments().into_iter().fold(
+                Vec::<(String, Option<_>)>::new(),
+                |mut segments, (text, properties, _)| {
+                    match segments.last_mut() {
+                        Some((last, last_properties))
+                            if *last_properties == properties.cloned() =>
+                        {
+                            last.push_str(&text);
+                        }
+                        _ => segments.push((text.into_owned(), properties.cloned())),
+                    }
+                    segments
+                },
+            ),
             instruction_fields: field
                 .nested_fields_in_source_order()
                 .into_iter()

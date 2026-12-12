@@ -395,7 +395,7 @@ enum Command {
     /// hold the body, then the text boxes, headers, footers, footnotes and
     /// endnotes, one section per part, with a chart as a table of its cached
     /// data; they leave the comments out, and refuse the rendering options
-    /// (`--font-dir`, `--revision-view`, `--fillable-forms`...).
+    /// (`--font-dir`, `--revision-view`, `--fillable-forms`, `--comments`...).
     ///
     /// The other direction: a file named `.md` / `.markdown` is read as
     /// Markdown (CommonMark with GitHub tables), one named `.html` / `.htm` as
@@ -490,6 +490,12 @@ enum Command {
         /// (Chinese, Arabic...).
         #[arg(long)]
         fillable_forms: bool,
+        /// How comments print in PDF and image output: `none` (the default)
+        /// or `margin`, a pane on the right of each page with a balloon per
+        /// comment of the body, as Word prints its markup; the page shrinks
+        /// to make room on the same paper
+        #[arg(long, value_parser = commands::parse_comments_display)]
+        comments: Option<oxoffice_docx::CommentsDisplay>,
         /// Output the files written as schema-1 JSON
         #[arg(long)]
         json: bool,
@@ -714,6 +720,12 @@ enum Command {
         /// insertions, red deletions and green moves
         #[arg(long, default_value = "plain", value_parser = commands::parse_revision_style)]
         revision_style: oxoffice_docx::RevisionStyle,
+        /// How comments print: `none` (the default) or `margin`, a pane on
+        /// the right of each page with a balloon per comment of the body, as
+        /// Word prints its markup; the page shrinks to make room on the same
+        /// paper
+        #[arg(long, default_value = "none", value_parser = commands::parse_comments_display)]
+        comments: oxoffice_docx::CommentsDisplay,
         /// JPEG quality from 1 through 100
         #[arg(long, default_value = "90")]
         quality: u8,
@@ -1560,6 +1572,7 @@ pub fn run(cli: Cli) {
             transparent,
             strict,
             fillable_forms,
+            comments,
             json,
         } => commands::convert_input(
             &file,
@@ -1575,7 +1588,8 @@ pub fn run(cli: Cli) {
                 || system_fonts
                 || bundled_fonts_only
                 || strict
-                || fillable_forms,
+                || fillable_forms
+                || comments.is_some(),
             output.as_deref(),
             force,
             dpi.unwrap_or(150),
@@ -1590,6 +1604,7 @@ pub fn run(cli: Cli) {
                 strict,
             },
             fillable_forms,
+            comments.unwrap_or_default(),
             json,
         ),
         Command::Diff {
@@ -1640,6 +1655,7 @@ pub fn run(cli: Cli) {
             format,
             revision_view,
             revision_style,
+            comments,
             quality,
             transparent,
             strict,
@@ -1665,6 +1681,7 @@ pub fn run(cli: Cli) {
                 format: &format,
                 revision_view,
                 revision_style,
+                comments,
                 quality,
                 transparent,
                 strict,

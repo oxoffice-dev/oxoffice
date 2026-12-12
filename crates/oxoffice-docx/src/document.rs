@@ -127,7 +127,7 @@ use numbering_types::{
 };
 pub use package_class::{WordCreationProfile, WordPackageClass};
 pub use page_lookup::{PageTarget, PagesHolding};
-pub use render_options::RenderOptions;
+pub use render_options::{CommentsDisplay, RenderOptions};
 use render_options::{
     FILLABLE_FORMS_NEED_ACCEPTED_VIEW, FONT_SWITCHES_EXCLUSIVE, FontPolicy,
     SYSTEM_FONTS_UNAVAILABLE, font_policy,
@@ -146,6 +146,7 @@ pub use validation::{
     validate_document_file,
 };
 
+mod comment_margin;
 mod fonts;
 mod merge;
 mod properties;
