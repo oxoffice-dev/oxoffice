@@ -1,10 +1,10 @@
 {
   "file": "authored/form.docx",
-  "reason": "a face picked for its glyphs no longer measures the line; theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
   "resources": "0671b31985d67a2cf6ae9c0bae9ee317987d10a161521994dd12c3955da1f600",
   "outline_and_tags": "3732d2d3099a55fb571f3105a5b07f20d115d293c76f6bb7720df75d4cfdce1f",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "33aa98296e215f1191e19b8e1acae9b41099d2ea227e7cd5579905d3b80c64a2", "content": "0f6fca3421c5f55d28e183f475efe0d2116488b598c684683efcb24c14a7912b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
+    {"page": 1, "pixels": "9820f00980145c70fdb8bd686b6fd46709921dadd312fb71031870b396cc94ea", "content": "b4dc721d1f68d2e23b0832d5fb25ea0a660b19ba503c62e063c0c07d578f92ed", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
   ]
 }

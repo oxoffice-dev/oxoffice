@@ -1,12 +1,12 @@
 {
   "file": "google/report.docx",
-  "reason": "outline entries open the page a heading moved to; endnotes follow a table that ends the thesis",
-  "resources": "f9f5591680b26d0404d6c142685940904d6cb39511ebe2e683d3822d6be4cbf0",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
+  "resources": "453fba09fc8d50d2daa08f5a1d86249cee69975ae8e25402231a0cdc27e1a9ab",
   "outline_and_tags": "05fa368c08c38ee346700d9f55317eef2e0b1bd650f982b173100ccf3dcf1259",
   "catalog": "b24b661eb0df4c8143ed04a9aab784925f349c408ed856fba525c3837bf26a56",
   "pages": [
-    {"page": 1, "pixels": "28fc2e77983dc9f7681de8a64515021c3bc3567c0c9df7372808f028e9baafb2", "content": "53d9328e81fa6e9fccbefc1f76d55bb559e4afe89ea700fae9234b41dc69845f", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5536f92fae914c9ed45070fc5f8fd801f97a76cc5cdd29688b0c2dc78c2de5b9"},
+    {"page": 1, "pixels": "9e5127ea4cf7fda3dd94b3159288178addbf0882200eda812ff48714edb8e5af", "content": "d63d1051a3f30045f94e21d98450bb62ba84ae584870bd9fb07e69b1237551bd", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5536f92fae914c9ed45070fc5f8fd801f97a76cc5cdd29688b0c2dc78c2de5b9"},
     {"page": 2, "pixels": "514194beba46c7cfcb6d04c7b17d8b158ea95e7bdba7f19d688ea04093605f44", "content": "4d90ef69ed6636e5ca99c34a404f032148a8bc8eb08e9bafd2b28dddc2f2fead", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "a5718a71f0919025b4e7d627bd658a7cf7c26368c86a5eab9c3536421e2cdd27"},
-    {"page": 3, "pixels": "c1e5f0ceeb6be43a9979c0afe7de0389054bf9f20dd9d7cfbc1dc3430f290476", "content": "e73c2483a205a2e418d7aa1fac64c3d1a318c2fa016fc5536d4871cef1e3c10c", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "905d56677498fc1c8cce2f815e1bcb4a4911deb71c46b84c544b2c35f67a9be6"}
+    {"page": 3, "pixels": "60d3e593d44015a5320c157dbcdcd1b970d47497492b72401a431a2108dc7d3d", "content": "d23e1b568559bc5546cfb83218e51b98ace4b94d9eb177ec92d751bddb928dae", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "905d56677498fc1c8cce2f815e1bcb4a4911deb71c46b84c544b2c35f67a9be6"}
   ]
 }

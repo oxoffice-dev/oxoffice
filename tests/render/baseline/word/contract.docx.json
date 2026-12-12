@@ -1,12 +1,12 @@
 {
   "file": "word/contract.docx",
-  "reason": "cross-references are links and links land where their bookmark starts; theme fonts win over a style's explicit family: heading styles on a Times Normal now draw their theme font",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
   "resources": "53f6f9736438fa17c482a33244072b4defdda0613b9b9ca4143fbfca3dac9ff5",
   "outline_and_tags": "9ef9aa6de274e8d7e2032654eb8a6ee7ad8889d1fb53f71a628d4f849e9bbb53",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
     {"page": 1, "pixels": "7c45866f1c70d365327183a24ba60accbe6cd34fdf893df04672fe6cbc3a7dd4", "content": "a6f4bdbe0af03cf3856fce601cfe47e31794fc981e8a689bfb95e5ac568d616a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "5536f92fae914c9ed45070fc5f8fd801f97a76cc5cdd29688b0c2dc78c2de5b9"},
     {"page": 2, "pixels": "8088643c17bb6603a02e3abe87656a09762324ddf22c7d1303e9a90a219258cf", "content": "6d74d3221b6b10a5303d5c67f48ee99f9e6d33729712eaedf6d3e1be471ce1a7", "annotations": "74e51d35839ca72f31cbbadcfd966b8f3af54a2c5ea6379c6fab61bf5f8346a1", "dictionary": "67f335298eb4fec63d4dc11b7fb927667b2f502097fc1ce00a9cad30407475b1"},
-    {"page": 3, "pixels": "de117a6e919b09ce91f449b0d26abade2f60a91e1824af90b73e635fa940325e", "content": "c4c82fc6d726986178579a0909059501c5c3bd993660f795ca03c6bda086255d", "annotations": "39adb199e9f0b95f3eeb464a6da5702eae7cafacab7b7fc91082b7cb487038e7", "dictionary": "eae7bd678eb91277c6c7e72836059384a7bb05df1f88b5688d346036951b5537"}
+    {"page": 3, "pixels": "7f17a322cf186a77cffe3ef4a306ea264b90e62bf03f9098188815deca2f753b", "content": "8d3cc677eef9918983a02ccbf6baf150b44bfacc7b5a80357cb081a272597425", "annotations": "39adb199e9f0b95f3eeb464a6da5702eae7cafacab7b7fc91082b7cb487038e7", "dictionary": "eae7bd678eb91277c6c7e72836059384a7bb05df1f88b5688d346036951b5537"}
   ]
 }
