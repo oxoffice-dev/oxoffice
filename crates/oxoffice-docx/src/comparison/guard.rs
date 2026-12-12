@@ -304,7 +304,11 @@ impl GuardProjection<'_> {
                         path: Vec<usize>,
                         output: &mut Vec<(usize, Vec<usize>, usize)>,
                     ) {
-                        output.push((root, path.clone(), std::ptr::from_ref(field) as usize));
+                        output.push((
+                            root,
+                            path.clone(),
+                            std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
+                        ));
                         for (slot, child) in field
                             .cached_fields_in_source_order()
                             .into_iter()
@@ -322,7 +326,8 @@ impl GuardProjection<'_> {
                         document: &Document,
                         owner: &str,
                     ) -> Result<()> {
-                        let key = std::ptr::from_ref(field) as usize;
+                        let key =
+                            std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize;
                         if let Some(graphs) = sources.field_graphs.get(&key) {
                             identity.graphs = graphs.clone();
                             for (_, id) in &mut identity.graphs {
@@ -424,18 +429,32 @@ impl GuardProjection<'_> {
                     let Some(RunContent::Drawing(drawing)) = original.content.get(local) else {
                         continue;
                     };
-                    if !drawing
-                        .anchor
-                        .as_ref()
-                        .and_then(|anchor| anchor.shape.as_ref())
-                        .is_some_and(|shape| shape.text_body.is_some() || !shape.text.is_empty())
+                    let holds_box = |shape: Option<&oxoffice_docx_oxml::drawing::CT_Shape>| {
+                        shape.is_some_and(|shape| {
+                            shape.text_body.is_some() || !shape.text.is_empty()
+                        })
+                    };
+                    let anchored = holds_box(
+                        drawing
+                            .anchor
+                            .as_ref()
+                            .and_then(|anchor| anchor.shape.as_ref()),
+                    );
+                    if !anchored
+                        && !holds_box(
+                            drawing
+                                .inline
+                                .as_ref()
+                                .and_then(|inline| inline.shape.as_ref()),
+                        )
                     {
                         continue;
                     }
-                    let Some(identity) = self.host(source, span, true, None)? else {
-                        return Err(Error::Other(
-                            "typed textbox has no admitted source body".into(),
-                        ));
+                    // An inline frame is read from its bytes outside the box,
+                    // as an alternate content's: its model leaves out the
+                    // wrap distances, and its raw bytes hold the box.
+                    let Some(identity) = self.host(source, span, anchored, None)? else {
+                        continue;
                     };
                     let RunContent::Drawing(drawing) = &mut projected.content[local] else {
                         unreachable!()
@@ -448,6 +467,14 @@ impl GuardProjection<'_> {
                         shape.text_body = None;
                         shape.text.clear();
                         shape.source_text_box_owner = None;
+                    }
+                    if let Some(inline) = drawing.inline.as_mut() {
+                        inline.raw_xml = None;
+                        if let Some(shape) = inline.shape.as_mut() {
+                            shape.text_body = None;
+                            shape.text.clear();
+                            shape.source_text_box_owner = None;
+                        }
                     }
                     self.hosts.push(identity);
                 }

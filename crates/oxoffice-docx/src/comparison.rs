@@ -238,7 +238,7 @@ use paragraph_properties::{
 use paragraphs::{
     coalesced_held_owner_equal, coalesced_paragraphs_equal, compare_body_content,
     compare_paragraph, deleted_body_content, inserted_body_content, paragraph_boundaries_differ,
-    paragraph_shell, uses_attributed_run_path,
+    paragraph_shell, raw_children, refuse_changed_alternate_content, uses_attributed_run_path,
 };
 use projection::{
     attach_projection_actions, coalesced_granular_alignment, projection_action_ledgers,

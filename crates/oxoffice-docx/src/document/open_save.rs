@@ -228,6 +228,7 @@ impl Document {
         // Strict Open XML (Word's "Strict Open XML Document") is read as the
         // Transitional document it twins; a save writes Transitional.
         oxoffice_opc::strict::strict_to_transitional(&mut package)?;
+        read_budget::check_read_budget(&package)?;
         Self::from_package_reusing(
             package,
             read_from_bytes,
@@ -812,7 +813,7 @@ impl Document {
                                 } else {
                                     crate::field::prepared_current_field(field)?
                                 };
-                            if field != &current {
+                            if **field != current {
                                 fields.push((slot, current));
                             }
                         }
@@ -837,7 +838,7 @@ impl Document {
                         let mut replacement = run.clone();
                         for (slot, field) in fields {
                             replacement.content[slot] =
-                                oxoffice_docx_oxml::text::RunContent::Field(field);
+                                oxoffice_docx_oxml::text::RunContent::Field(Box::new(field));
                         }
                         paragraph.replace_accepted_run(&path, replacement)?
                     };
@@ -1289,6 +1290,10 @@ fn naming_truncated_part(error: impl Into<Error>, part: &str) -> Error {
     };
     if cut_short {
         Error::Other(format!("part {part} ends before its root element closes"))
+    } else if let Error::Oxml(OxmlError::InvalidValue(message)) = &error
+        && message.starts_with("complex fields nested more than")
+    {
+        Error::Other(format!("part {part}: {message}"))
     } else {
         error
     }

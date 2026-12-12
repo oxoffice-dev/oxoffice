@@ -324,11 +324,14 @@ impl SourceMetadata {
             let length = normalized_content_width(content, options);
             if let RunContent::Field(field) = content {
                 self.has_fields |= !options.ignore_fields;
-                if let Some(facts) = source.fields.get(&(field as *const _ as usize)) {
+                if let Some(facts) = source
+                    .fields
+                    .get(&(std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize))
+                {
                     let record =
                         (!facts.is_empty()).then(|| self.facts.get("field").map_or(0, Vec::len));
                     self.field_records.insert(
-                        std::ptr::from_ref(field) as usize,
+                        std::ptr::from_ref::<oxoffice_docx_oxml::text::Field>(field) as usize,
                         (self.cursor, length, record),
                     );
                     self.record("field", self.cursor, length, facts.clone());

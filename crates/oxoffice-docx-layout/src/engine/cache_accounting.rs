@@ -702,7 +702,7 @@ fn paragraph_key_retained_bytes(paragraph: &CT_P) -> usize {
                                 })
                                 .fold(0usize, usize::saturating_add),
                         )
-                        .saturating_add(run.properties.as_ref().map_or(0, run_properties_bytes))
+                        .saturating_add(run.properties.as_deref().map_or(0, run_properties_bytes))
                         .saturating_add(raw_vectors_bytes(&run.extra_xml))
                         .saturating_add(
                             run.extra_xml_positions
@@ -736,7 +736,7 @@ fn paragraph_key_retained_bytes(paragraph: &CT_P) -> usize {
     run_bytes.saturating_add(paragraph_vectors).saturating_add(
         paragraph
             .properties
-            .as_ref()
+            .as_deref()
             .map_or(0, paragraph_properties_bytes),
     )
 }
@@ -897,7 +897,12 @@ fn table_key_retained_bytes(table: &CT_Tbl) -> usize {
                 })
                 .fold(0usize, usize::saturating_add),
         )
-        .saturating_add(table.properties.as_ref().map_or(0, table_properties_bytes))
+        .saturating_add(
+            table
+                .properties
+                .as_deref()
+                .map_or(0, table_properties_bytes),
+        )
         .saturating_add(raw_entries_bytes(
             &table.extra_xml,
             table.extra_xml.capacity(),
@@ -1998,6 +2003,54 @@ fn multilingual_cache_bytes(
     bytes.unwrap_or(usize::MAX)
 }
 
+fn text_bytes(text: &TextSegment) -> usize {
+    text.text.capacity()
+        + text.glyph_ids.capacity() * std::mem::size_of::<u16>()
+        + text.advances.capacity() * std::mem::size_of::<f64>()
+        + text.hyperlink_url.as_ref().map_or(0, String::capacity)
+}
+pub(super) fn inline_bytes(item: &InlineItem, proof: Option<&WordLegacyCache>) -> usize {
+    match item {
+        InlineItem::Text(text) | InlineItem::Marker(text) => text_bytes(text),
+        InlineItem::MultilingualText(span) => multilingual_cache_bytes(span, proof),
+        InlineItem::Group { group, .. } => picture_group_bytes(group),
+        _ => 0,
+    }
+}
+/// What a group of nothing but pictures (a cropped picture: the box clip
+/// over the enlarged image) retains. Any other group is not cached.
+pub(super) fn picture_group_bytes(group: &GroupElement) -> usize {
+    let mut bytes = group
+        .children
+        .capacity()
+        .saturating_mul(std::mem::size_of::<PositionedElement>());
+    for child in &group.children {
+        let PositionedElement::Image {
+            data, content_type, ..
+        } = child
+        else {
+            return usize::MAX;
+        };
+        bytes = bytes
+            .saturating_add(data.capacity())
+            .saturating_add(content_type.capacity());
+    }
+    if group.effects.is_empty() {
+        bytes
+    } else {
+        usize::MAX
+    }
+}
+pub(super) fn line_item_bytes(item: &LineItem, proof: Option<&WordLegacyCache>) -> usize {
+    match item {
+        LineItem::Text(text) | LineItem::Marker(text) => text_bytes(text),
+        LineItem::MultilingualText(span) => multilingual_cache_bytes(span, proof),
+        LineItem::Tab { leader, .. } => leader.as_ref().map_or(0, text_bytes),
+        LineItem::Group { group, .. } => picture_group_bytes(group),
+        _ => 0,
+    }
+}
+
 pub(super) fn paragraph_cache_entry_bytes(
     paragraph: &CT_P,
     block: &ParagraphBlock,
@@ -2107,41 +2160,19 @@ pub(super) fn paragraph_cache_entry_bytes(
                                     })
                                     .fold(0usize, usize::saturating_add),
                             )
-                            .saturating_add(run.properties.as_ref().map_or(0, run_properties_bytes))
+                            .saturating_add(
+                                run.properties.as_deref().map_or(0, run_properties_bytes),
+                            )
                     })
                     .fold(0usize, usize::saturating_add),
             )
             .saturating_add(
                 paragraph
                     .properties
-                    .as_ref()
+                    .as_deref()
                     .map_or(0, paragraph_properties_bytes),
             )
     }
-    fn text_bytes(text: &TextSegment) -> usize {
-        text.text.capacity()
-            + text.glyph_ids.capacity() * std::mem::size_of::<u16>()
-            + text.advances.capacity() * std::mem::size_of::<f64>()
-            + text.hyperlink_url.as_ref().map_or(0, String::capacity)
-    }
-    fn inline_bytes(item: &InlineItem, proof: Option<&WordLegacyCache>) -> usize {
-        match item {
-            InlineItem::Text(text) | InlineItem::Marker(text) => text_bytes(text),
-            InlineItem::MultilingualText(span) => multilingual_cache_bytes(span, proof),
-            InlineItem::Group { .. } => usize::MAX,
-            _ => 0,
-        }
-    }
-    fn line_item_bytes(item: &LineItem, proof: Option<&WordLegacyCache>) -> usize {
-        match item {
-            LineItem::Text(text) | LineItem::Marker(text) => text_bytes(text),
-            LineItem::MultilingualText(span) => multilingual_cache_bytes(span, proof),
-            LineItem::Tab { leader, .. } => leader.as_ref().map_or(0, text_bytes),
-            LineItem::Group { .. } => usize::MAX,
-            _ => 0,
-        }
-    }
-
     let proof = paint.and_then(|paint| paint.legacy_cache.as_ref());
     let paragraph_bytes = paragraph_key_bytes(paragraph);
     let line_bytes = block

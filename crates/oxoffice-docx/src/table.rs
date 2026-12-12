@@ -1150,11 +1150,11 @@ fn inherited_empty_paragraph(source: &CT_Tc) -> CT_P {
     else {
         return paragraph;
     };
-    let fallback = source.runs.last().and_then(|run| run.properties.as_ref());
+    let fallback = source.runs.last().and_then(|run| run.properties.as_deref());
     let Some(mut properties) = source
         .properties
         .clone()
-        .or_else(|| fallback.map(|_| oxoffice_docx_oxml::properties::CT_PPr::default()))
+        .or_else(|| fallback.map(|_| Box::default()))
     else {
         return paragraph;
     };
@@ -2531,7 +2531,7 @@ impl<'a> Table<'a> {
     }
 
     fn ensure_tbl_pr(&mut self) -> &mut CT_TblPr {
-        self.inner.properties.get_or_insert_with(CT_TblPr::default)
+        self.inner.properties.get_or_insert_with(Default::default)
     }
 }
 
@@ -3020,10 +3020,10 @@ impl<'a> Cell<'a> {
         };
 
         let mut tbl = CT_Tbl::new();
-        tbl.properties = Some(CT_TblPr {
+        tbl.properties = Some(Box::new(CT_TblPr {
             width: Some(CT_TblWidth::dxa(col_width.0 * cols as i32)),
             ..Default::default()
-        });
+        }));
         tbl.grid = Some(grid);
 
         for _ in 0..rows {
@@ -3066,10 +3066,10 @@ impl<'a> Cell<'a> {
         }
 
         let mut table = CT_Tbl::new();
-        table.properties = Some(CT_TblPr {
+        table.properties = Some(Box::new(CT_TblPr {
             width: Some(CT_TblWidth::dxa(col_width.0 * columns)),
             ..Default::default()
-        });
+        }));
         table.grid = Some(CT_TblGrid {
             columns: (0..cols)
                 .map(|_| CT_TblGridCol { width: col_width })

@@ -51,7 +51,9 @@ use oxoffice_layout::{
     TextSegment, Transform, Underline, break_multilingual_into_lines,
 };
 
+mod cropped_picture;
 mod drawings;
+mod vml_shapes;
 pub(crate) use drawings::{paragraph_anchors, paragraph_inline_boxes};
 mod field_format;
 mod fonts_annotations;

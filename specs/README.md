@@ -160,3 +160,4 @@ dependency bumps and documentation.
 | 2026-12-07 | [Matching across a deleted paragraph mark](2026-12-07-docx-match-across-deleted-paragraph-mark.md) | accepted |
 | 2026-12-11 | [Comparing beside a bookmark start between paragraphs](2026-12-11-docx-compare-body-level-bookmarks.md) | accepted |
 | 2026-12-11 | [One suite, every commit, under five minutes](2026-12-11-one-suite-under-five-minutes.md) | accepted |
+| 2026-12-11 | [docx: what a read costs in memory, and the budget that bounds it](2026-12-11-docx-read-footprint.md) | accepted |

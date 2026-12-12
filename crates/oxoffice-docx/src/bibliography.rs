@@ -979,13 +979,13 @@ impl Document {
         attach_style_metadata(&mut candidate, options.style)?;
         let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
         let mut run = oxoffice_docx_oxml::text::CT_R::new("");
-        run.content = vec![oxoffice_docx_oxml::text::RunContent::Field(
+        run.content = vec![oxoffice_docx_oxml::text::RunContent::Field(Box::new(
             oxoffice_docx_oxml::text::Field::from_instruction(
                 instruction,
                 oxoffice_docx_oxml::text::FieldForm::Complex,
                 Vec::new(),
             )?,
-        )];
+        ))];
         paragraph.runs.push(run);
         candidate.insert_content(position, crate::ContentFragment::paragraph(paragraph)?)?;
         candidate.prepare_staged_package()?;
@@ -1031,13 +1031,13 @@ impl Document {
             oxoffice_docx_oxml::text::FieldInstruction::new("BIBLIOGRAPHY", Vec::new(), switches)?;
         let mut paragraph = oxoffice_docx_oxml::text::CT_P::new();
         let mut run = oxoffice_docx_oxml::text::CT_R::new("");
-        run.content = vec![oxoffice_docx_oxml::text::RunContent::Field(
+        run.content = vec![oxoffice_docx_oxml::text::RunContent::Field(Box::new(
             oxoffice_docx_oxml::text::Field::from_instruction(
                 instruction,
                 oxoffice_docx_oxml::text::FieldForm::Complex,
                 Vec::new(),
             )?,
-        )];
+        ))];
         paragraph.runs.push(run);
 
         if self.tracking.is_some() || self.unsavable_body_edit().is_some() {

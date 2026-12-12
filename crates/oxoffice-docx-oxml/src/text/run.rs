@@ -14,7 +14,7 @@ pub enum RunContent {
     Break(BreakType, BreakClear),
     Drawing(CT_Drawing),
     /// A simple or complex Word field.
-    Field(Field),
+    Field(Box<Field>),
     /// A footnote reference (`<w:footnoteReference w:id="..."/>`).
     FootnoteRef {
         id: i32,
@@ -631,7 +631,7 @@ impl BreakClear {
 #[derive(Debug, Clone, PartialEq)]
 #[allow(non_snake_case)]
 pub struct CT_R {
-    pub properties: Option<CT_RPr>,
+    pub properties: Option<Box<CT_RPr>>,
     pub content: Vec<RunContent>,
     /// Unknown child elements captured as raw XML.
     pub extra_xml: Vec<Vec<u8>>,
@@ -1231,7 +1231,7 @@ impl CT_R {
                 let shifted = Self::raw_child_position(*position) + 1;
                 Self::set_raw_child_position(position, shifted);
             }
-            self.properties = Some(CT_RPr::default());
+            self.properties = Some(Box::new(CT_RPr::default()));
         }
         self.properties.as_mut().expect("properties were inserted")
     }
@@ -1627,7 +1627,11 @@ impl CT_R {
                         // as an `mc:AlternateContent` drawing is.
                         let vml_picture = (!legacy_horizontal_rule
                             && (is_word_pict || is_word_object))
-                            .then(|| crate::vml_picture::parse_vml_picture(&raw, &prefixes))
+                            .then(|| {
+                                crate::vml_picture::parse_vml_picture(&raw, &prefixes).or_else(
+                                    || crate::vml_shapes::parse_vml_shapes(&raw, &prefixes),
+                                )
+                            })
                             .flatten();
                         let has_vml_picture = vml_picture.is_some();
                         alt_drawings.extend(vml_picture);
@@ -1903,7 +1907,7 @@ impl CT_R {
             *output = selected_property;
         }
         Ok(CT_R {
-            properties,
+            properties: properties.map(Box::new),
             content,
             extra_xml,
             extra_xml_positions,
@@ -2762,10 +2766,10 @@ pub fn hyperlink_revision_index(slot: usize) -> Option<usize> {
     (slot & HYPERLINK_REVISION_FLAG != 0).then_some(slot & !HYPERLINK_REVISION_FLAG)
 }
 
-pub(crate) fn field_run(field: Field, properties: Option<CT_RPr>) -> CT_R {
+pub(crate) fn field_run(field: Field, properties: Option<Box<CT_RPr>>) -> CT_R {
     CT_R {
         properties,
-        content: vec![RunContent::Field(field)],
+        content: vec![RunContent::Field(Box::new(field))],
         extra_xml: Vec::new(),
         extra_xml_positions: Vec::new(),
         alt_drawings: Vec::new(),

@@ -325,6 +325,18 @@ resolving the result both ways must give the edit and the paragraph before it,
 or the edit is refused. Revision ids come from the identifier registry, which
 reads every tracked change and move range at open.
 
+A Word document is read only when its XML parts, together, fit the read
+budget (`document/read_budget.rs`): at most 1,000,000 Word paragraphs, tables,
+rows and cells (`w:p`, `w:tbl`, `w:tr`, `w:tc`) and 4,000,000 XML elements for
+the whole package, counted on the bytes of every XML part before any model is
+built and refused by name.
+The model costs far more than its XML (an empty `w:p` is six bytes and about
+three kilobytes read: the model, the opening copy kept to tell what an edit
+changed, and the block's own scan), so the budget is what keeps a small
+hostile part from exhausting memory. Large property structs (`pPr`, `rPr`,
+`tblPr`, drawings, fields) are boxed in the model so that an element without
+them costs a pointer; see specs/2026-12-11-docx-read-footprint.md.
+
 ## Model conventions
 
 - **quick-xml pull parsing, written by hand.** No serde, no derive, no code

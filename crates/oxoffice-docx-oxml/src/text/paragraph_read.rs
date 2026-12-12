@@ -1199,7 +1199,7 @@ impl CT_P {
             output.resize(extra_xml.len(), None);
         }
         Ok(CT_P {
-            properties,
+            properties: properties.map(Box::new),
             runs,
             hyperlinks,
             comment_ranges,
