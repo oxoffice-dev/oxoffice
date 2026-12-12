@@ -336,10 +336,11 @@ pub(crate) use story_xml::{SourceBlockMarker, source_block_bookmarks, source_boo
 use story_xml::{
     StoryNamespace, StorySdtContext, changed_story_namespace_scope, comment_move_source_edits,
     comment_reference_run_span, field_instruction_has_name, modeled_story_child,
-    scoped_proof_marker, scoped_proof_sentinel, story_element_end, story_element_sdt_context,
-    story_frame_local_name, story_namespace, story_range_block_spans_from_inventory,
-    story_range_paragraph_spans, story_range_paragraph_spans_from_inventory, story_sdt_context,
-    story_word_prefixes_at, word_element, xml_decodes,
+    scoped_proof_marker, scoped_proof_sentinel, story_element_end, story_element_end_noting,
+    story_element_sdt_context, story_frame_local_name, story_namespace,
+    story_range_block_spans_from_inventory, story_range_paragraph_spans,
+    story_range_paragraph_spans_from_inventory, story_sdt_context, story_word_prefixes_at,
+    word_element, xml_decodes,
 };
 use template_programs::{
     paired_scoped_edits, paired_scoped_ranges, prepare_template_source_programs,
@@ -1576,6 +1577,9 @@ struct XmlElementFrame {
     word_prefixes: Arc<Vec<String>>,
     opaque: bool,
     typed_sdt_content_seen: bool,
+    /// Where the content controls inside the element checked last under this one end, so that each of them
+    /// is not read again from its own start tag.
+    sdt_ends: Option<Arc<HashMap<usize, usize>>>,
 }
 
 #[derive(Clone, Default)]

@@ -502,6 +502,7 @@ pub(crate) fn scan_story_owners_with_special(
                     word_prefixes,
                     opaque,
                     typed_sdt_content_seen: false,
+                    sdt_ends: None,
                 });
             }
             Event::Empty(element) => {
@@ -1433,6 +1434,7 @@ pub(super) fn scan_story_control_block_spans(
                         word_prefixes,
                         opaque,
                         typed_sdt_content_seen: false,
+                        sdt_ends: None,
                     });
                 }
             }
@@ -1639,6 +1641,7 @@ pub(super) fn scan_story_items(
                     word_prefixes,
                     opaque,
                     typed_sdt_content_seen: false,
+                    sdt_ends: None,
                 });
             }
             Event::Empty(element) => {
@@ -1936,6 +1939,7 @@ pub(super) fn scan_story_item_links(
                     word_prefixes,
                     opaque,
                     typed_sdt_content_seen: false,
+                    sdt_ends: None,
                 });
             }
             Event::Empty(element) => {

@@ -3257,9 +3257,10 @@ impl CT_Sdt {
         self.write_xml_role_checked(writer, role, source_context, work, emission, true)
     }
 
-    /// `preflighted` is set for a control written by the control holding it
-    /// directly, whose own check has already covered the whole subtree: a check
-    /// at each level reads the controls below it again, depth times over.
+    /// `preflight` is off for a control written by the control holding it
+    /// directly, whose own admission and check have already covered the whole
+    /// subtree: a check at each level reads the controls below it again, depth
+    /// times over.
     fn write_xml_role_checked<W: Write>(
         &self,
         writer: &mut Writer<W>,
@@ -3271,7 +3272,9 @@ impl CT_Sdt {
     ) -> Result<()> {
         let _source_scope =
             (role == XmlWriteRole::Source).then(|| crate::text::root_binding_scope(0));
-        crate::document::admit_word_model(crate::document::WordOwner::Control(self))?;
+        if preflight {
+            crate::document::admit_word_model(crate::document::WordOwner::Control(self))?;
+        }
         let budget = if role == XmlWriteRole::Publication {
             self.publication_budget(work)?
         } else {
@@ -3930,7 +3933,7 @@ fn nested_control_in_place(
     if !parent.projected_aliases() || parent.has_field_origins() {
         return Ok(None);
     }
-    let saved = reader.clone();
+    let saved = Box::new(reader.clone());
     let (raw_in_source, mut facts) = match parent.take(owner) {
         Some((raw, children)) => (raw, children),
         None => (false, parent.empty()),
@@ -3971,7 +3974,7 @@ fn nested_control_in_place(
         }));
     }
     // Kept as written: read again from the start tag, as a capture.
-    *reader = saved;
+    *reader = *saved;
     let raw = capture_element(reader, start)?;
     Ok(Some(NestedControl { control: None, raw }))
 }
@@ -4148,6 +4151,159 @@ fn project_complete_inline_fields(
     Ok(())
 }
 
+/// An empty element of a control's content (see `retain_revision_child` on
+/// why it is out of line).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn retain_empty_child(
+    reader: &mut Reader<&[u8]>,
+    child: &BytesStart<'_>,
+    inherited: &[String],
+    owner: SdtOwner,
+    event_start: u64,
+    revisions: &mut Vec<(usize, CT_Revision)>,
+    inline_run_sources: &mut Vec<InlineRunSource>,
+    content: &mut Vec<SdtContent>,
+    mut control_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+    mut source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+) -> Result<()> {
+    let prefixes = word_prefixes_at(child, inherited)?;
+    let owned_word_child = [
+        b"p".as_slice(),
+        b"tbl".as_slice(),
+        b"tr".as_slice(),
+        b"tc".as_slice(),
+        b"r".as_slice(),
+        b"fldSimple".as_slice(),
+    ]
+    .into_iter()
+    .find(|local| is_word_element(child.name().as_ref(), local, &prefixes));
+    if owned_word_child.is_some_and(|local| !owner.owns(local)) {
+        append_retained_sdt_content(content, None, capture_empty(child, reader.empty_writing())?);
+    } else if owned_word_child.is_some() {
+        append_modeled_content_child(
+            reader,
+            child,
+            inherited,
+            true,
+            event_start,
+            content,
+            inline_run_sources,
+            control_facts.as_deref_mut(),
+            source_maps.as_deref_mut(),
+        )?;
+    } else {
+        let raw = capture_empty(child, reader.empty_writing())?;
+        retain_revision_child(
+            reader,
+            raw,
+            &prefixes,
+            event_start,
+            control_facts.as_deref(),
+            source_maps,
+            revisions,
+            content,
+        )?;
+    }
+    Ok(())
+}
+
+/// A nested control read from a capture of it, for what the read in place
+/// does not take (see `retain_revision_child` on why it is out of line).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn retain_captured_nested_control(
+    reader: &mut Reader<&[u8]>,
+    child: &BytesStart<'_>,
+    prefixes: &[String],
+    owner: SdtOwner,
+    event_start: u64,
+    content: &mut Vec<SdtContent>,
+    control_facts: Option<&mut crate::document::ControlSourceCursor<'_>>,
+    source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+) -> Result<()> {
+    let raw = capture_element(reader, child)?;
+    let captured_map = control_facts
+        .as_deref()
+        .and_then(|facts| facts.captured_map(reader, event_start..reader.buffer_position(), &raw));
+    let mut child_maps = source_maps
+        .as_ref()
+        .map(|maps| crate::text::WordBlockSourceMaps {
+            collect_word_texts: maps.collect_word_texts,
+            collect_properties: maps.collect_properties,
+            ..Default::default()
+        });
+    let parsed = CT_Sdt::from_raw_with_mapped_context_and_maps(
+        &raw,
+        prefixes,
+        owner,
+        control_facts,
+        captured_map,
+        child_maps.as_mut(),
+    );
+    if parsed.is_some()
+        && let (Some(output), Some(parsed_maps)) = (source_maps, child_maps)
+    {
+        output.append(
+            crate::text::WordBlockComponent::SdtContent(content.len()),
+            parsed_maps,
+        );
+    }
+    append_retained_sdt_content(content, parsed, raw);
+    Ok(())
+}
+
+/// A child of a control's content that is neither modelled nor a control,
+/// kept as it was read and, when it is a revision, modelled too. Kept out of
+/// line: `parse_content` recurses once per nesting level, and what a level
+/// holds on the stack is what its frames add up to.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn retain_revision_child(
+    reader: &Reader<&[u8]>,
+    raw: Vec<u8>,
+    prefixes: &[String],
+    event_start: u64,
+    control_facts: Option<&crate::document::ControlSourceCursor<'_>>,
+    mut source_maps: Option<&mut crate::text::WordBlockSourceMaps>,
+    revisions: &mut Vec<(usize, CT_Revision)>,
+    content: &mut Vec<SdtContent>,
+) -> Result<()> {
+    let mapped = control_facts
+        .and_then(|facts| facts.field_input(reader, event_start..reader.buffer_position(), &raw));
+    let mut revision_maps = source_maps
+        .as_ref()
+        .filter(|maps| maps.collect_word_texts)
+        .map(|_| crate::text::WordBlockSourceMaps::default());
+    if let Some(revision) = CT_Revision::from_raw_with_read_output(
+        raw.clone(),
+        prefixes,
+        true,
+        mapped.as_ref(),
+        revision_maps.as_mut(),
+    )? {
+        if let (Some(output), Some(child)) = (source_maps.as_deref_mut(), revision_maps) {
+            output.append(
+                crate::text::WordBlockComponent::ControlRevision(revisions.len()),
+                child,
+            );
+        }
+        if let (Some(output), Some(mapped)) = (source_maps, mapped.as_ref())
+            && output.collect_word_texts
+        {
+            output.word_raws.push((
+                vec![crate::text::WordBlockComponent::ControlRevision(
+                    revisions.len(),
+                )],
+                std::sync::Arc::new(mapped.projection_parts().0.clone()),
+            ));
+        }
+        revisions.push((content.len(), revision));
+    }
+    append_retained_sdt_content(content, None, raw);
+    Ok(())
+}
+
 fn parse_content(
     reader: &mut Reader<&[u8]>,
     inherited: &[String],
@@ -4220,146 +4376,42 @@ fn parse_content(
                 {
                     append_retained_sdt_content(&mut content, parsed.control, parsed.raw);
                 } else if is_word_element(child.name().as_ref(), b"sdt", &prefixes) {
-                    let raw = capture_element(reader, &child)?;
-                    let captured_map = control_facts.as_deref().and_then(|facts| {
-                        facts.captured_map(reader, event_start..reader.buffer_position(), &raw)
-                    });
-                    let mut child_maps =
-                        source_maps
-                            .as_ref()
-                            .map(|maps| crate::text::WordBlockSourceMaps {
-                                collect_word_texts: maps.collect_word_texts,
-                                collect_properties: maps.collect_properties,
-                                ..Default::default()
-                            });
-                    let parsed = CT_Sdt::from_raw_with_mapped_context_and_maps(
-                        &raw,
-                        &prefixes,
-                        owner,
-                        control_facts.as_deref_mut(),
-                        captured_map,
-                        child_maps.as_mut(),
-                    );
-                    if parsed.is_some()
-                        && let (Some(output), Some(parsed_maps)) =
-                            (source_maps.as_deref_mut(), child_maps)
-                    {
-                        output.append(
-                            crate::text::WordBlockComponent::SdtContent(content.len()),
-                            parsed_maps,
-                        );
-                    }
-                    append_retained_sdt_content(&mut content, parsed, raw);
-                } else {
-                    let raw = capture_element(reader, &child)?;
-                    let mapped = control_facts.as_deref().and_then(|facts| {
-                        facts.field_input(reader, event_start..reader.buffer_position(), &raw)
-                    });
-                    let mut revision_maps = source_maps
-                        .as_ref()
-                        .filter(|maps| maps.collect_word_texts)
-                        .map(|_| crate::text::WordBlockSourceMaps::default());
-                    if let Some(revision) = CT_Revision::from_raw_with_read_output(
-                        raw.clone(),
-                        &prefixes,
-                        true,
-                        mapped.as_ref(),
-                        revision_maps.as_mut(),
-                    )? {
-                        if let (Some(output), Some(child)) =
-                            (source_maps.as_deref_mut(), revision_maps)
-                        {
-                            output.append(
-                                crate::text::WordBlockComponent::ControlRevision(revisions.len()),
-                                child,
-                            );
-                        }
-                        if let (Some(output), Some(mapped)) =
-                            (source_maps.as_deref_mut(), mapped.as_ref())
-                            && output.collect_word_texts
-                        {
-                            output.word_raws.push((
-                                vec![crate::text::WordBlockComponent::ControlRevision(
-                                    revisions.len(),
-                                )],
-                                std::sync::Arc::new(mapped.projection_parts().0.clone()),
-                            ));
-                        }
-                        revisions.push((content.len(), revision));
-                    }
-                    append_retained_sdt_content(&mut content, None, raw);
-                }
-            }
-            Ok(Event::Empty(child)) => {
-                let prefixes = word_prefixes_at(&child, inherited)?;
-                let owned_word_child = [
-                    b"p".as_slice(),
-                    b"tbl".as_slice(),
-                    b"tr".as_slice(),
-                    b"tc".as_slice(),
-                    b"r".as_slice(),
-                    b"fldSimple".as_slice(),
-                ]
-                .into_iter()
-                .find(|local| is_word_element(child.name().as_ref(), local, &prefixes));
-                if owned_word_child.is_some_and(|local| !owner.owns(local)) {
-                    append_retained_sdt_content(
-                        &mut content,
-                        None,
-                        capture_empty(&child, reader.empty_writing())?,
-                    );
-                } else if owned_word_child.is_some() {
-                    append_modeled_content_child(
+                    retain_captured_nested_control(
                         reader,
                         &child,
-                        inherited,
-                        true,
+                        &prefixes,
+                        owner,
                         event_start,
                         &mut content,
-                        inline_run_sources,
                         control_facts.as_deref_mut(),
                         source_maps.as_deref_mut(),
                     )?;
                 } else {
-                    let raw = capture_empty(&child, reader.empty_writing())?;
-                    let mapped = control_facts.as_deref().and_then(|facts| {
-                        facts.field_input(reader, event_start..reader.buffer_position(), &raw)
-                    });
-                    let mut revision_maps = source_maps
-                        .as_ref()
-                        .filter(|maps| maps.collect_word_texts)
-                        .map(|_| crate::text::WordBlockSourceMaps::default());
-                    if let Some(revision) = CT_Revision::from_raw_with_read_output(
-                        raw.clone(),
+                    let raw = capture_element(reader, &child)?;
+                    retain_revision_child(
+                        reader,
+                        raw,
                         &prefixes,
-                        true,
-                        mapped.as_ref(),
-                        revision_maps.as_mut(),
-                    )? {
-                        if let (Some(output), Some(child)) =
-                            (source_maps.as_deref_mut(), revision_maps)
-                        {
-                            output.append(
-                                crate::text::WordBlockComponent::ControlRevision(revisions.len()),
-                                child,
-                            );
-                        }
-                        if let (Some(output), Some(mapped)) =
-                            (source_maps.as_deref_mut(), mapped.as_ref())
-                            && output.collect_word_texts
-                        {
-                            output.word_raws.push((
-                                vec![crate::text::WordBlockComponent::ControlRevision(
-                                    revisions.len(),
-                                )],
-                                std::sync::Arc::new(mapped.projection_parts().0.clone()),
-                            ));
-                        }
-                        revisions.push((content.len(), revision));
-                    }
-                    append_retained_sdt_content(&mut content, None, raw);
+                        event_start,
+                        control_facts.as_deref(),
+                        source_maps.as_deref_mut(),
+                        revisions,
+                        &mut content,
+                    )?;
                 }
             }
+            Ok(Event::Empty(child)) => retain_empty_child(
+                reader,
+                &child,
+                inherited,
+                owner,
+                event_start,
+                revisions,
+                inline_run_sources,
+                &mut content,
+                control_facts.as_deref_mut(),
+                source_maps.as_deref_mut(),
+            )?,
             Ok(Event::End(end)) if matches_local_name(end.name().as_ref(), b"sdtContent") => break,
             Ok(Event::Eof) => {
                 return Err(OxmlError::MissingElement("w:sdtContent end".to_owned()));

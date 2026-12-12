@@ -955,6 +955,15 @@ fn pure_empty_google_comment_control(xml: &[u8], scope: &BTreeMap<String, String
 }
 
 pub(super) fn story_element_end(xml: &[u8], start: usize) -> Result<usize> {
+    story_element_end_noting(xml, start, None)
+}
+
+/// The end of the element at `start`, with where each content control inside it ends when `controls` is given.
+pub(super) fn story_element_end_noting(
+    xml: &[u8],
+    start: usize,
+    mut controls: Option<&mut HashMap<usize, usize>>,
+) -> Result<usize> {
     let fragment = xml
         .get(start..)
         .ok_or_else(|| Error::Other("story element begins outside its source part".to_owned()))?;
@@ -962,17 +971,29 @@ pub(super) fn story_element_end(xml: &[u8], start: usize) -> Result<usize> {
     reader.config_mut().trim_text(false);
     let mut depth = 0usize;
     let mut buffer = Vec::new();
+    // Where each open element began, when the controls are noted.
+    let mut open = Vec::<Option<usize>>::new();
     loop {
+        let before = start + reader.buffer_position() as usize;
         match reader
             .read_event_into(&mut buffer)
             .map_err(|error| Error::Other(format!("story element scan failed: {error}")))?
         {
-            Event::Start(_) => depth += 1,
+            Event::Start(element) => {
+                depth += 1;
+                if controls.is_some() {
+                    open.push((element.local_name().as_ref() == b"sdt").then_some(before));
+                }
+            }
             Event::Empty(_) if depth == 0 => {
                 return Ok(start + reader.buffer_position() as usize);
             }
             Event::End(_) => {
                 depth = depth.saturating_sub(1);
+                if let (Some(controls), Some(Some(opened))) = (controls.as_deref_mut(), open.pop())
+                {
+                    controls.insert(opened, start + reader.buffer_position() as usize);
+                }
                 if depth == 0 {
                     return Ok(start + reader.buffer_position() as usize);
                 }

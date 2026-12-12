@@ -29,3 +29,20 @@ fn a_comparison_through_deeply_nested_controls_stays_small() {
         .expect("the nested controls compare");
     assert!(texts(&original).concat().contains("gamma"));
 }
+
+/// Controls nested 200 deep, as `D_sdt200` of the hostile catalogue has them, read, compare and save within the
+/// stack of a test thread (8 MiB, `.cargo/config.toml`) at opt-level 0. Each level keeps in its frames only what the
+/// walk needs once it has gone down: the work that settles a comparison, or that reads the control, is done in
+/// functions of their own that return first.
+#[test]
+fn controls_nested_200_deep_read_compare_and_save_at_opt_level_0() {
+    let mut original = doc_with_body(&nested_controls(200, "alpha beta"));
+    let edited = doc_with_body(&nested_controls(200, "alpha gamma"));
+    assert!(texts(&original).concat().contains("beta"));
+    original
+        .compare(&edited, AUTHOR, DATE)
+        .expect("the nested controls compare");
+    assert!(texts(&original).concat().contains("gamma"));
+    let saved = original.to_bytes().expect("the compared document saves");
+    assert!(!saved.is_empty());
+}

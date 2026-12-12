@@ -33,595 +33,656 @@ pub(super) fn compare_control_from_xml(
     original_xml: &str,
 ) -> Result<String> {
     let leaf_mark = metadata.leaf_publications.len();
-    let output = (|| -> Result<String> {
-        if control_property_signature(original) != control_property_signature(edited) {
-            return Err(Error::Other(format!(
-                "comparison cannot revise content-control properties at {location}"
-            )));
+    let output = match plan_control_comparison(
+        original,
+        edited,
+        location,
+        metadata,
+        diagnostics,
+        original_xml,
+    )? {
+        ControlStep::Done(output) => output,
+        ControlStep::Plan(plan) => {
+            compare_planned_control(*plan, location, metadata, diagnostics, original_xml)?
         }
-        control_metadata_diagnostics(original, edited, location, diagnostics)?;
-        let original_content = modeled_control_content(original);
-        let edited_content = modeled_control_content(edited);
-        // Runs that only split the same text differently read as equal, as
-        // they do in a paragraph, and keep the original source. Equal runs
-        // keep the path below.
-        let only_runs = |content: &[&SdtContent]| {
-            !content.is_empty()
-                && content
-                    .iter()
-                    .all(|child| matches!(child, SdtContent::Run(_)))
-        };
-        if !metadata.leaf_capture
-            && only_runs(&original_content)
-            && only_runs(&edited_content)
-            && original_content != edited_content
-        {
-            let runs_of = |content: &[&SdtContent]| {
-                let mut paragraph = CT_P::new();
-                paragraph.runs = content
-                    .iter()
-                    .filter_map(|child| match child {
-                        SdtContent::Run(run) => Some(run.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                paragraph
-            };
-            if coalesced_paragraphs_equal(
-                &runs_of(&original_content),
-                &runs_of(&edited_content),
-                metadata.options,
-                metadata,
-            ) {
-                return Ok(original_xml.to_owned());
-            }
-        }
-        let direct_run_or_raw =
-            |content: &&SdtContent| matches!(content, SdtContent::Run(_) | SdtContent::RawXml(_));
-        if uses_attributed_run_path(metadata.options)
-            && original_content.iter().all(direct_run_or_raw)
-            && edited_content.iter().all(direct_run_or_raw)
-            && (!original_content.is_empty() || !edited_content.is_empty())
-            && inline_control_raw_boundaries(&original_content, metadata.options)
-                == inline_control_raw_boundaries(&edited_content, metadata.options)
-        {
-            let property_sources = [
-                original_content
-                    .iter()
-                    .filter_map(|child| match child {
-                        SdtContent::Run(run) => Some(metadata.run_source(run).cloned()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>(),
-                edited_content
-                    .iter()
-                    .filter_map(|child| match child {
-                        SdtContent::Run(run) => Some(metadata.run_source(run).cloned()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>(),
-            ];
-            let original_runs = original_content
-                .iter()
-                .filter_map(|content| match content {
-                    SdtContent::Run(run) => Some(run.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            let edited_runs = edited_content
-                .iter()
-                .filter_map(|content| match content {
-                    SdtContent::Run(run) => Some(run.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            let content_spans = direct_word_element_spans(original_xml, "sdtContent")?;
-            let content_span = content_spans.first().ok_or_else(|| {
-                Error::Other(format!(
-                    "comparison could not find inline-control content at {location}"
-                ))
-            })?;
-            let scoped_content = source_child(original_xml, content_span.clone())?;
-            let content_source = scoped_content.as_str();
-            let inner = element_inner_range_any_prefix(content_source, "sdtContent")?;
-            // Raw children remain physical shell boundaries after the runs are
-            // extracted. Logical boundary equality above does not preserve them
-            // in the run-only alignment by itself.
-            let raw_runs = |content: &[&SdtContent]| {
-                let mut runs = 0;
-                content
-                    .iter()
-                    .filter_map(|child| match child {
-                        SdtContent::Run(_) => {
-                            runs += 1;
-                            None
-                        }
-                        SdtContent::RawXml(_) => Some(runs),
-                        _ => unreachable!(),
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let boundaries = raw_runs(&original_content)
-                .into_iter()
-                .zip(raw_runs(&edited_content))
-                .collect::<Vec<_>>();
-            let modeled_spans = modeled_control_source_spans(&original_content, content_source)?;
-            let run_spans = original_content
-                .iter()
-                .zip(modeled_spans)
-                .filter_map(|(child, span)| {
-                    matches!(child, SdtContent::Run(_))
-                        .then_some(span.start - inner.start..span.end - inner.start)
-                })
-                .collect::<Vec<_>>();
-            let child_mark = metadata.leaf_publications.len();
-            let mut field_bindings =
-                metadata.bind_cloned_control_runs(&original_content, &original_runs)?;
-            field_bindings
-                .extend(metadata.bind_cloned_control_runs(&edited_content, &edited_runs)?);
-            let compared_result = compare_control_runs_with_options(
-                [&original_runs, &edited_runs],
-                Some((
-                    &source_fragment(
-                        &format!(
-                            "<w:inlineControl>{}</w:inlineControl>",
-                            &content_source[inner]
-                        ),
-                        &root_namespace_bindings(content_source, "sdtContent", &[])?,
-                    )?,
-                    &run_spans,
-                )),
-                Some(&property_sources),
-                &boundaries,
-                location,
-                &root_namespace_bindings(content_source, "sdtContent", &[])?,
-                metadata,
-                diagnostics,
-            );
-            metadata.unbind_cloned_control_runs(field_bindings)?;
-            let compared = compared_result?;
-            // The leaves sit where the written content starts, which moves
-            // when a self-closing content gets its end tag.
-            let (output, inner_start) =
-                replace_element_inner(original_xml, "w:sdtContent", &compared)?;
-            shift_leaf_publications(
-                &mut metadata.leaf_publications[child_mark..],
-                inner_start as isize,
-            )?;
-            return Ok(output);
-        }
-        // No tracked change records a control itself, and the last paragraph
-        // mark of a block control's content cannot be taken out: removing it
-        // merges the paragraph after the control into it, and a control that
-        // loses all its blocks is removed whole. A block control holding
-        // nothing in one version reads as holding one empty paragraph, as an
-        // empty story does (see `holds_block`): the other version's content
-        // is compared with that paragraph, and the resolution that gives the
-        // empty version back leaves it. Runs of an inline one compare above.
-        let blocks = |content: &[&SdtContent]| {
-            content
-                .iter()
-                .any(|item| matches!(item, SdtContent::Paragraph(_) | SdtContent::Table(_)))
-        };
-        if original_content.is_empty() != edited_content.is_empty()
-            && (blocks(&original_content) || blocks(&edited_content))
-        {
-            if original_content.is_empty() {
-                let (filled, filled_xml) = filled_block_control(original, original_xml)?;
-                return compare_control_from_xml(
-                    &filled,
-                    edited,
-                    location,
-                    metadata,
-                    diagnostics,
-                    &filled_xml,
-                );
-            }
-            let mut filled = edited.clone();
-            filled.content.push(SdtContent::Paragraph(CT_P::new()));
-            return compare_control_from_xml(
-                original,
-                &filled,
-                location,
-                metadata,
-                diagnostics,
-                original_xml,
-            );
-        }
-        let whitespace_slots = control_whitespace_slots(original)?;
-        let original_signatures = original_content
-            .iter()
-            .map(|content| control_content_signature_with_options(content, metadata.options))
-            .collect::<Vec<_>>();
-        let edited_signatures = edited_content
-            .iter()
-            .map(|content| control_content_signature_with_options(content, metadata.options))
-            .collect::<Vec<_>>();
-        fn paragraphs<'a>(content: &[&'a SdtContent]) -> Vec<Option<&'a CT_P>> {
-            content
-                .iter()
-                .map(|content| match content {
-                    SdtContent::Paragraph(paragraph) => Some(paragraph),
-                    _ => None,
-                })
-                .collect()
-        }
-        let original_paragraphs = paragraphs(&original_content);
-        let edited_paragraphs = paragraphs(&edited_content);
-        let (aligned, carried) = replace_changed_paragraph_runs(
-            pair_gaps_by_kind(
-                align(&original_signatures, &edited_signatures),
-                &original_signatures,
-                &edited_signatures,
-            ),
-            &original_paragraphs,
-            &edited_paragraphs,
-            &original_signatures,
-            &edited_signatures,
-            metadata.options,
-            &metadata.shared_bookmarks,
-        )?;
-        // A bookmark marker between paragraphs that one side alone holds goes
-        // into the paragraph of that side beside it, and a marker both
-        // versions hold ends the paragraphs before it for their marks as
-        // the end of the content does (see `compare_body_impl`).
-        let mut carried_markers = carried_markers(
-            aligned.len(),
-            |position| {
-                let (side, content) = match aligned[position] {
-                    (Some(left), None) => (0, original_content[left]),
-                    (None, Some(right)) => (1, edited_content[right]),
-                    _ => return None,
-                };
-                Some((
-                    side,
-                    match content {
-                        SdtContent::Paragraph(_) => OneSidedOwner::Paragraph(false),
-                        SdtContent::RawXml(raw) => OneSidedOwner::Raw(raw),
-                        _ => OneSidedOwner::Other,
-                    },
-                ))
-            },
-            &metadata.shared_bookmarks,
-            |position| format!("{location}/content[{position}]"),
-        )?;
-        let visible_of = |carried: &[Option<CarriedMarker>]| {
-            (0..aligned.len())
-                .filter(|&position| carried[position].is_none())
-                .collect::<Vec<_>>()
-        };
-        let mut visible = visible_of(&carried_markers);
-        let one_sided_owner = |side: usize, content: &SdtContent| match content {
-            SdtContent::Paragraph(_) => AlignedOwner::Paragraph(Some(side)),
-            SdtContent::Table(_) | SdtContent::ContentControl(_) => AlignedOwner::Block(Some(side)),
-            _ => AlignedOwner::Other,
-        };
-        if relocate_kept_markers(
-            &visible,
-            |position| match aligned[position] {
-                (Some(left), Some(right)) => {
-                    match (original_content[left], edited_content[right]) {
-                        (SdtContent::RawXml(raw), SdtContent::RawXml(_))
-                            if raw_bookmark(raw).is_some() =>
-                        {
-                            AlignedOwner::Marker
-                        }
-                        (SdtContent::Paragraph(_), SdtContent::Paragraph(_)) => {
-                            AlignedOwner::Paragraph(None)
-                        }
-                        (
-                            SdtContent::Table(_) | SdtContent::ContentControl(_),
-                            SdtContent::Table(_) | SdtContent::ContentControl(_),
-                        ) => AlignedOwner::Block(None),
-                        _ => AlignedOwner::Other,
-                    }
-                }
-                (Some(left), None) => one_sided_owner(0, original_content[left]),
-                (None, Some(right)) => one_sided_owner(1, edited_content[right]),
-                (None, None) => AlignedOwner::Other,
-            },
-            &mut carried_markers,
-            |position| format!("{location}/content[{position}]"),
-        )? {
-            visible = visible_of(&carried_markers);
-        }
-        let (carried_markers, visible) = (carried_markers, visible);
-        let visible_aligned = visible
-            .iter()
-            .map(|&position| aligned[position])
-            .collect::<Vec<_>>();
-        // The first and last positions of each run of paragraphs one side
-        // alone holds that ends at a marker both versions hold or ends the
-        // content.
-        let trailing_runs = |one_sided: &dyn Fn((Option<usize>, Option<usize>)) -> bool| {
-            visible_aligned
-                .iter()
-                .enumerate()
-                .filter(|(_, (left, right))| {
-                    right.is_some()
-                        && left.is_some_and(|index| {
-                            matches!(original_content[index], SdtContent::RawXml(_))
-                        })
-                })
-                .map(|(position, _)| position)
-                .chain(std::iter::once(visible_aligned.len()))
-                .filter_map(|barrier| {
-                    let first = (0..barrier)
-                        .rev()
-                        .take_while(|&position| one_sided(visible_aligned[position]))
-                        .last()?;
-                    Some((visible[first], visible[barrier - 1]))
-                })
-                .collect::<Vec<_>>()
-        };
-        let trailing_inserted = trailing_runs(&|(left, right)| {
-            left.is_none()
-                && right
-                    .and_then(|index| edited_content.get(index))
-                    .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
-        });
-        let trailing_deleted = trailing_runs(&|(left, right)| {
-            right.is_none()
-                && left
-                    .and_then(|index| original_content.get(index))
-                    .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
-        });
-        let run_start = |runs: &[(usize, usize)], position: usize| {
-            runs.iter()
-                .find(|(first, last)| (*first..=*last).contains(&position))
-                .map(|(first, _)| *first)
-        };
-        let content_spans = direct_word_element_spans(original_xml, "sdtContent")?;
-        let content_span = content_spans.first().ok_or_else(|| {
-            Error::Other(format!(
-                "comparison could not find content-control content at {location}"
-            ))
-        })?;
-        let scoped_content = source_child(original_xml, content_span.clone())?;
-        let content_source = scoped_content.as_str();
-        let content_range = element_inner_range_any_prefix(content_source, "sdtContent")?;
-        let original_spans = modeled_control_source_spans(&original_content, content_source)?
-            .into_iter()
-            .map(|span| span.start - content_range.start..span.end - content_range.start)
-            .collect::<Vec<_>>();
-        let content_inner = &content_source[content_range];
-        let bindings = root_namespace_bindings(original_xml, "sdt", &[])?;
-        let bindings = root_namespace_bindings(content_source, "sdtContent", &bindings)?;
-        if original_spans.len() != original_content.len() {
-            return Err(Error::Other(format!(
-                "comparison could not correlate content-control owners at {location}"
-            )));
-        }
-        let mut content: Vec<(EmittedOwner, String)> = Vec::new();
-        let mut trailing_merged = PropertySide::default();
-        let mut whitespace_emitted = vec![false; whitespace_slots.len()];
-        let mut child_offsets = Vec::new();
-        for (position, (left, right)) in aligned.iter().copied().enumerate() {
-            let whitespace_boundary = left.or_else(|| {
-                let right = right?;
-                let (Some(next_left), None) = aligned.get(position + 1).copied()? else {
-                    return None;
-                };
-                (matches!(original_content[next_left], SdtContent::Paragraph(_))
-                    && matches!(edited_content[right], SdtContent::Table(_)))
-                .then_some(next_left)
-            });
-            if let Some(index) = whitespace_boundary
-                && !whitespace_emitted[index]
-                && !whitespace_slots[index].is_empty()
-            {
-                content.push((EmittedOwner::Whitespace, whitespace_slots[index].clone()));
-                whitespace_emitted[index] = true;
-            }
-            let item = |(left, right): (Option<usize>, Option<usize>)| {
-                right
-                    .and_then(|index| edited_content.get(index).copied())
-                    .or_else(|| left.and_then(|index| original_content.get(index).copied()))
-            };
-            let child_mark = metadata.leaf_publications.len();
-            if carried_markers[position].is_some() {
-                content.push((EmittedOwner::Whitespace, String::new()));
-                continue;
-            }
-            let visible_position = visible.binary_search(&position).map_err(|_| {
-                Error::Other(format!(
-                    "comparison lost the position of {location} owner {position}"
-                ))
-            })?;
-            let next_takes_mark = next_kept_owner(&visible_aligned, visible_position, |pair| {
-                matches!(
-                    item(pair),
-                    Some(SdtContent::Table(_) | SdtContent::ContentControl(_))
-                )
-            })
-            .is_some_and(|pair| {
-                matches!(
-                    item(pair),
-                    Some(
-                        SdtContent::Paragraph(_)
-                            | SdtContent::Table(_)
-                            | SdtContent::ContentControl(_)
-                    )
-                )
-            });
-            let child_offset = content.iter().map(|(_, xml)| xml.len()).sum::<usize>();
-            let child_location = format!("{location}/content[{position}]");
-            match (left, right) {
-                (Some(i), Some(j)) => content.push((
-                    EmittedOwner::of_control(
-                        original_content[i],
-                        edited_content[j],
-                        None,
-                        metadata,
-                    )?,
-                    compare_control_content(
-                        original_content[i],
-                        edited_content[j],
-                        Some(&source_fragment(
-                            &content_inner[original_spans[i].clone()],
-                            &bindings,
-                        )?),
-                        &child_location,
-                        &bindings,
-                        metadata,
-                        diagnostics,
-                    )?,
-                )),
-                (Some(i), None) => {
-                    let whole = carried.original.contains(&i);
-                    if let SdtContent::Paragraph(paragraph) = original_content[i]
-                        && let Some(start) = run_start(&trailing_deleted, position)
-                    {
-                        if start == position {
-                            trailing_merged =
-                                mark_previous_paragraph(&mut content, "del", &bindings, metadata)?;
-                        }
-                        if next_takes_mark {
-                            content.push((
-                                EmittedOwner::paragraph(paragraph, paragraph, metadata)?,
-                                marked_control_content(
-                                    original_content[i],
-                                    "del",
-                                    whole,
-                                    &bindings,
-                                    metadata,
-                                )?,
-                            ));
-                        } else {
-                            content.push(final_paragraph(
-                                paragraph,
-                                "del",
-                                None,
-                                whole,
-                                trailing_merged.clone(),
-                                metadata,
-                            )?);
-                        }
-                    } else if let SdtContent::Paragraph(paragraph) = original_content[i]
-                        && !next_takes_mark
-                    {
-                        let merged =
-                            mark_previous_paragraph(&mut content, "del", &bindings, metadata)?;
-                        content.push(final_paragraph(
-                            paragraph, "del", None, whole, merged, metadata,
-                        )?);
-                    } else {
-                        content.push((
-                            EmittedOwner::of_control(
-                                original_content[i],
-                                original_content[i],
-                                Some("del"),
-                                metadata,
-                            )?,
-                            marked_control_content(
-                                original_content[i],
-                                "del",
-                                whole,
-                                &bindings,
-                                metadata,
-                            )?,
-                        ));
-                    }
-                }
-                (None, Some(j)) => {
-                    let whole = carried.edited.contains(&j);
-                    if let SdtContent::Paragraph(paragraph) = edited_content[j]
-                        && let Some(start) = run_start(&trailing_inserted, position)
-                    {
-                        if start == position {
-                            trailing_merged =
-                                mark_previous_paragraph(&mut content, "ins", &bindings, metadata)?;
-                        }
-                        if next_takes_mark {
-                            content.push((
-                                EmittedOwner::paragraph(paragraph, paragraph, metadata)?,
-                                marked_control_content(
-                                    edited_content[j],
-                                    "ins",
-                                    whole,
-                                    &bindings,
-                                    metadata,
-                                )?,
-                            ));
-                        } else {
-                            content.push(final_paragraph(
-                                paragraph,
-                                "ins",
-                                None,
-                                whole,
-                                trailing_merged.clone(),
-                                metadata,
-                            )?);
-                        }
-                    } else if let SdtContent::Paragraph(paragraph) = edited_content[j]
-                        && !next_takes_mark
-                    {
-                        let merged =
-                            mark_previous_paragraph(&mut content, "ins", &bindings, metadata)?;
-                        content.push(final_paragraph(
-                            paragraph, "ins", None, whole, merged, metadata,
-                        )?);
-                    } else {
-                        content.push((
-                            EmittedOwner::of_control(
-                                edited_content[j],
-                                edited_content[j],
-                                Some("ins"),
-                                metadata,
-                            )?,
-                            marked_control_content(
-                                edited_content[j],
-                                "ins",
-                                whole,
-                                &bindings,
-                                metadata,
-                            )?,
-                        ));
-                    }
-                }
-                (None, None) => unreachable!(),
-            }
-            carry_markers(
-                &carried_markers,
-                position,
-                |marker| {
-                    let (side, content) = match aligned[marker] {
-                        (Some(left), _) => (0, original_content[left]),
-                        (None, Some(right)) => (1, edited_content[right]),
-                        _ => return None,
-                    };
-                    match content {
-                        SdtContent::RawXml(raw) => Some((side, raw.as_slice())),
-                        _ => None,
-                    }
-                },
-                content.last_mut().map(|(_, xml)| xml),
-                child_mark,
-                metadata,
-            )?;
-            child_offsets.push((child_mark, metadata.leaf_publications.len(), child_offset));
-        }
-        if let Some(trailing) = whitespace_slots.last()
-            && !trailing.is_empty()
-        {
-            content.push((EmittedOwner::Whitespace, trailing.clone()));
-        }
-        let content = content.into_iter().map(|(_, xml)| xml).collect::<String>();
-        let (output, inner_start) = replace_element_inner(original_xml, "w:sdtContent", &content)?;
-        for (start, end, offset) in child_offsets {
-            shift_leaf_publications(
-                &mut metadata.leaf_publications[start..end],
-                (inner_start + offset) as isize,
-            )?;
-        }
-        Ok(output)
-    })()?;
+    };
     let old_open = element_opening(&output)?.0;
     let output = metadata.restore_owner_root(original as *const CT_Sdt as usize, output)?;
     shift_leaf_publications(
         &mut metadata.leaf_publications[leaf_mark..],
         element_opening(&output)?.0 as isize - old_open as isize,
     )?;
+    Ok(output)
+}
+
+/// A child of a control that one version alone holds, as the mark `mark`
+/// ("del" or "ins") writes it. Kept out of line: the comparison of a control
+/// recurses once per nesting level, and what a level holds on the stack is
+/// what its frames add up to.
+struct OneSidedChild<'a> {
+    child: &'a SdtContent,
+    mark: &'static str,
+    whole: bool,
+    run_start: Option<usize>,
+    position: usize,
+    next_takes_mark: bool,
+}
+
+#[inline(never)]
+fn push_one_sided_control_child<'a>(
+    one: OneSidedChild<'a>,
+    trailing_merged: &mut PropertySide<'a>,
+    content: &mut Vec<(EmittedOwner<'a>, String)>,
+    bindings: &NamespaceBindings,
+    metadata: &mut Metadata<'_>,
+) -> Result<()> {
+    let OneSidedChild {
+        child,
+        mark,
+        whole,
+        run_start,
+        position,
+        next_takes_mark,
+    } = one;
+    if let SdtContent::Paragraph(paragraph) = child
+        && let Some(start) = run_start
+    {
+        if start == position {
+            *trailing_merged = mark_previous_paragraph(content, mark, bindings, metadata)?;
+        }
+        if next_takes_mark {
+            content.push((
+                EmittedOwner::paragraph(paragraph, paragraph, metadata)?,
+                marked_control_content(child, mark, whole, bindings, metadata)?,
+            ));
+        } else {
+            content.push(final_paragraph(
+                paragraph,
+                mark,
+                None,
+                whole,
+                trailing_merged.clone(),
+                metadata,
+            )?);
+        }
+    } else if let SdtContent::Paragraph(paragraph) = child
+        && !next_takes_mark
+    {
+        let merged = mark_previous_paragraph(content, mark, bindings, metadata)?;
+        content.push(final_paragraph(
+            paragraph, mark, None, whole, merged, metadata,
+        )?);
+    } else {
+        content.push((
+            EmittedOwner::of_control(child, child, Some(mark), metadata)?,
+            marked_control_content(child, mark, whole, bindings, metadata)?,
+        ));
+    }
+    Ok(())
+}
+
+/// What a control's comparison needs after the work that settles the
+/// alignment of its content: kept apart from the walk that writes it, so
+/// that the frames of the work done once per control are gone from the stack
+/// before the walk recurses into a nested control.
+struct ControlPlan<'a> {
+    original_content: Vec<&'a SdtContent>,
+    edited_content: Vec<&'a SdtContent>,
+    whitespace_slots: Vec<String>,
+    aligned: Alignment,
+    carried: CarriedParagraphs,
+    carried_markers: Vec<Option<CarriedMarker>>,
+    visible: Vec<usize>,
+    visible_aligned: Alignment,
+    trailing_inserted: Vec<(usize, usize)>,
+    trailing_deleted: Vec<(usize, usize)>,
+    content_source: String,
+    content_range: std::ops::Range<usize>,
+    original_spans: Vec<std::ops::Range<usize>>,
+    bindings: NamespaceBindings,
+}
+
+enum ControlStep<'a> {
+    Done(String),
+    Plan(Box<ControlPlan<'a>>),
+}
+
+#[inline(never)]
+fn plan_control_comparison<'a>(
+    original: &'a CT_Sdt,
+    edited: &'a CT_Sdt,
+    location: &str,
+    metadata: &mut Metadata<'_>,
+    diagnostics: &mut Vec<ComparisonDiagnostic>,
+    original_xml: &str,
+) -> Result<ControlStep<'a>> {
+    if control_property_signature(original) != control_property_signature(edited) {
+        return Err(Error::Other(format!(
+            "comparison cannot revise content-control properties at {location}"
+        )));
+    }
+    control_metadata_diagnostics(original, edited, location, diagnostics)?;
+    let original_content = modeled_control_content(original);
+    let edited_content = modeled_control_content(edited);
+    // Runs that only split the same text differently read as equal, as
+    // they do in a paragraph, and keep the original source. Equal runs
+    // keep the path below.
+    let only_runs = |content: &[&SdtContent]| {
+        !content.is_empty()
+            && content
+                .iter()
+                .all(|child| matches!(child, SdtContent::Run(_)))
+    };
+    if !metadata.leaf_capture
+        && only_runs(&original_content)
+        && only_runs(&edited_content)
+        && original_content != edited_content
+    {
+        let runs_of = |content: &[&SdtContent]| {
+            let mut paragraph = CT_P::new();
+            paragraph.runs = content
+                .iter()
+                .filter_map(|child| match child {
+                    SdtContent::Run(run) => Some(run.clone()),
+                    _ => None,
+                })
+                .collect();
+            paragraph
+        };
+        if coalesced_paragraphs_equal(
+            &runs_of(&original_content),
+            &runs_of(&edited_content),
+            metadata.options,
+            metadata,
+        ) {
+            return Ok(ControlStep::Done(original_xml.to_owned()));
+        }
+    }
+    let direct_run_or_raw =
+        |content: &&SdtContent| matches!(content, SdtContent::Run(_) | SdtContent::RawXml(_));
+    if uses_attributed_run_path(metadata.options)
+        && original_content.iter().all(direct_run_or_raw)
+        && edited_content.iter().all(direct_run_or_raw)
+        && (!original_content.is_empty() || !edited_content.is_empty())
+        && inline_control_raw_boundaries(&original_content, metadata.options)
+            == inline_control_raw_boundaries(&edited_content, metadata.options)
+    {
+        let property_sources = [
+            original_content
+                .iter()
+                .filter_map(|child| match child {
+                    SdtContent::Run(run) => Some(metadata.run_source(run).cloned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            edited_content
+                .iter()
+                .filter_map(|child| match child {
+                    SdtContent::Run(run) => Some(metadata.run_source(run).cloned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        ];
+        let original_runs = original_content
+            .iter()
+            .filter_map(|content| match content {
+                SdtContent::Run(run) => Some(run.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let edited_runs = edited_content
+            .iter()
+            .filter_map(|content| match content {
+                SdtContent::Run(run) => Some(run.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let content_spans = direct_word_element_spans(original_xml, "sdtContent")?;
+        let content_span = content_spans.first().ok_or_else(|| {
+            Error::Other(format!(
+                "comparison could not find inline-control content at {location}"
+            ))
+        })?;
+        let scoped_content = source_child(original_xml, content_span.clone())?;
+        let content_source = scoped_content.as_str();
+        let inner = element_inner_range_any_prefix(content_source, "sdtContent")?;
+        // Raw children remain physical shell boundaries after the runs are
+        // extracted. Logical boundary equality above does not preserve them
+        // in the run-only alignment by itself.
+        let raw_runs = |content: &[&SdtContent]| {
+            let mut runs = 0;
+            content
+                .iter()
+                .filter_map(|child| match child {
+                    SdtContent::Run(_) => {
+                        runs += 1;
+                        None
+                    }
+                    SdtContent::RawXml(_) => Some(runs),
+                    _ => unreachable!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let boundaries = raw_runs(&original_content)
+            .into_iter()
+            .zip(raw_runs(&edited_content))
+            .collect::<Vec<_>>();
+        let modeled_spans = modeled_control_source_spans(&original_content, content_source)?;
+        let run_spans = original_content
+            .iter()
+            .zip(modeled_spans)
+            .filter_map(|(child, span)| {
+                matches!(child, SdtContent::Run(_))
+                    .then_some(span.start - inner.start..span.end - inner.start)
+            })
+            .collect::<Vec<_>>();
+        let child_mark = metadata.leaf_publications.len();
+        let mut field_bindings =
+            metadata.bind_cloned_control_runs(&original_content, &original_runs)?;
+        field_bindings.extend(metadata.bind_cloned_control_runs(&edited_content, &edited_runs)?);
+        let compared_result = compare_control_runs_with_options(
+            [&original_runs, &edited_runs],
+            Some((
+                &source_fragment(
+                    &format!(
+                        "<w:inlineControl>{}</w:inlineControl>",
+                        &content_source[inner]
+                    ),
+                    &root_namespace_bindings(content_source, "sdtContent", &[])?,
+                )?,
+                &run_spans,
+            )),
+            Some(&property_sources),
+            &boundaries,
+            location,
+            &root_namespace_bindings(content_source, "sdtContent", &[])?,
+            metadata,
+            diagnostics,
+        );
+        metadata.unbind_cloned_control_runs(field_bindings)?;
+        let compared = compared_result?;
+        // The leaves sit where the written content starts, which moves
+        // when a self-closing content gets its end tag.
+        let (output, inner_start) = replace_element_inner(original_xml, "w:sdtContent", &compared)?;
+        shift_leaf_publications(
+            &mut metadata.leaf_publications[child_mark..],
+            inner_start as isize,
+        )?;
+        return Ok(ControlStep::Done(output));
+    }
+    // No tracked change records a control itself, and the last paragraph
+    // mark of a block control's content cannot be taken out: removing it
+    // merges the paragraph after the control into it, and a control that
+    // loses all its blocks is removed whole. A block control holding
+    // nothing in one version reads as holding one empty paragraph, as an
+    // empty story does (see `holds_block`): the other version's content
+    // is compared with that paragraph, and the resolution that gives the
+    // empty version back leaves it. Runs of an inline one compare above.
+    let blocks = |content: &[&SdtContent]| {
+        content
+            .iter()
+            .any(|item| matches!(item, SdtContent::Paragraph(_) | SdtContent::Table(_)))
+    };
+    if original_content.is_empty() != edited_content.is_empty()
+        && (blocks(&original_content) || blocks(&edited_content))
+    {
+        if original_content.is_empty() {
+            let (filled, filled_xml) = filled_block_control(original, original_xml)?;
+            return compare_control_from_xml(
+                &filled,
+                edited,
+                location,
+                metadata,
+                diagnostics,
+                &filled_xml,
+            )
+            .map(ControlStep::Done);
+        }
+        let mut filled = edited.clone();
+        filled.content.push(SdtContent::Paragraph(CT_P::new()));
+        return compare_control_from_xml(
+            original,
+            &filled,
+            location,
+            metadata,
+            diagnostics,
+            original_xml,
+        )
+        .map(ControlStep::Done);
+    }
+    let whitespace_slots = control_whitespace_slots(original)?;
+    let original_signatures = original_content
+        .iter()
+        .map(|content| control_content_signature_with_options(content, metadata.options))
+        .collect::<Vec<_>>();
+    let edited_signatures = edited_content
+        .iter()
+        .map(|content| control_content_signature_with_options(content, metadata.options))
+        .collect::<Vec<_>>();
+    fn paragraphs<'a>(content: &[&'a SdtContent]) -> Vec<Option<&'a CT_P>> {
+        content
+            .iter()
+            .map(|content| match content {
+                SdtContent::Paragraph(paragraph) => Some(paragraph),
+                _ => None,
+            })
+            .collect()
+    }
+    let original_paragraphs = paragraphs(&original_content);
+    let edited_paragraphs = paragraphs(&edited_content);
+    let (aligned, carried) = replace_changed_paragraph_runs(
+        pair_gaps_by_kind(
+            align(&original_signatures, &edited_signatures),
+            &original_signatures,
+            &edited_signatures,
+        ),
+        &original_paragraphs,
+        &edited_paragraphs,
+        &original_signatures,
+        &edited_signatures,
+        metadata.options,
+        &metadata.shared_bookmarks,
+    )?;
+    // A bookmark marker between paragraphs that one side alone holds goes
+    // into the paragraph of that side beside it, and a marker both
+    // versions hold ends the paragraphs before it for their marks as
+    // the end of the content does (see `compare_body_impl`).
+    let mut carried_markers = carried_markers(
+        aligned.len(),
+        |position| {
+            let (side, content) = match aligned[position] {
+                (Some(left), None) => (0, original_content[left]),
+                (None, Some(right)) => (1, edited_content[right]),
+                _ => return None,
+            };
+            Some((
+                side,
+                match content {
+                    SdtContent::Paragraph(_) => OneSidedOwner::Paragraph(false),
+                    SdtContent::RawXml(raw) => OneSidedOwner::Raw(raw),
+                    _ => OneSidedOwner::Other,
+                },
+            ))
+        },
+        &metadata.shared_bookmarks,
+        |position| format!("{location}/content[{position}]"),
+    )?;
+    let visible_of = |carried: &[Option<CarriedMarker>]| {
+        (0..aligned.len())
+            .filter(|&position| carried[position].is_none())
+            .collect::<Vec<_>>()
+    };
+    let mut visible = visible_of(&carried_markers);
+    let one_sided_owner = |side: usize, content: &SdtContent| match content {
+        SdtContent::Paragraph(_) => AlignedOwner::Paragraph(Some(side)),
+        SdtContent::Table(_) | SdtContent::ContentControl(_) => AlignedOwner::Block(Some(side)),
+        _ => AlignedOwner::Other,
+    };
+    if relocate_kept_markers(
+        &visible,
+        |position| match aligned[position] {
+            (Some(left), Some(right)) => match (original_content[left], edited_content[right]) {
+                (SdtContent::RawXml(raw), SdtContent::RawXml(_)) if raw_bookmark(raw).is_some() => {
+                    AlignedOwner::Marker
+                }
+                (SdtContent::Paragraph(_), SdtContent::Paragraph(_)) => {
+                    AlignedOwner::Paragraph(None)
+                }
+                (
+                    SdtContent::Table(_) | SdtContent::ContentControl(_),
+                    SdtContent::Table(_) | SdtContent::ContentControl(_),
+                ) => AlignedOwner::Block(None),
+                _ => AlignedOwner::Other,
+            },
+            (Some(left), None) => one_sided_owner(0, original_content[left]),
+            (None, Some(right)) => one_sided_owner(1, edited_content[right]),
+            (None, None) => AlignedOwner::Other,
+        },
+        &mut carried_markers,
+        |position| format!("{location}/content[{position}]"),
+    )? {
+        visible = visible_of(&carried_markers);
+    }
+    let (carried_markers, visible) = (carried_markers, visible);
+    let visible_aligned = visible
+        .iter()
+        .map(|&position| aligned[position])
+        .collect::<Vec<_>>();
+    // The first and last positions of each run of paragraphs one side
+    // alone holds that ends at a marker both versions hold or ends the
+    // content.
+    let trailing_runs = |one_sided: &dyn Fn((Option<usize>, Option<usize>)) -> bool| {
+        visible_aligned
+            .iter()
+            .enumerate()
+            .filter(|(_, (left, right))| {
+                right.is_some()
+                    && left.is_some_and(|index| {
+                        matches!(original_content[index], SdtContent::RawXml(_))
+                    })
+            })
+            .map(|(position, _)| position)
+            .chain(std::iter::once(visible_aligned.len()))
+            .filter_map(|barrier| {
+                let first = (0..barrier)
+                    .rev()
+                    .take_while(|&position| one_sided(visible_aligned[position]))
+                    .last()?;
+                Some((visible[first], visible[barrier - 1]))
+            })
+            .collect::<Vec<_>>()
+    };
+    let trailing_inserted = trailing_runs(&|(left, right)| {
+        left.is_none()
+            && right
+                .and_then(|index| edited_content.get(index))
+                .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
+    });
+    let trailing_deleted = trailing_runs(&|(left, right)| {
+        right.is_none()
+            && left
+                .and_then(|index| original_content.get(index))
+                .is_some_and(|content| matches!(content, SdtContent::Paragraph(_)))
+    });
+    let content_spans = direct_word_element_spans(original_xml, "sdtContent")?;
+    let content_span = content_spans.first().ok_or_else(|| {
+        Error::Other(format!(
+            "comparison could not find content-control content at {location}"
+        ))
+    })?;
+    let scoped_content = source_child(original_xml, content_span.clone())?;
+    let content_source = scoped_content.as_str();
+    let content_range = element_inner_range_any_prefix(content_source, "sdtContent")?;
+    let original_spans = modeled_control_source_spans(&original_content, content_source)?
+        .into_iter()
+        .map(|span| span.start - content_range.start..span.end - content_range.start)
+        .collect::<Vec<_>>();
+    let bindings = root_namespace_bindings(original_xml, "sdt", &[])?;
+    let bindings = root_namespace_bindings(content_source, "sdtContent", &bindings)?;
+    if original_spans.len() != original_content.len() {
+        return Err(Error::Other(format!(
+            "comparison could not correlate content-control owners at {location}"
+        )));
+    }
+    Ok(ControlStep::Plan(Box::new(ControlPlan {
+        original_content,
+        edited_content,
+        whitespace_slots,
+        aligned,
+        carried,
+        carried_markers,
+        visible,
+        visible_aligned,
+        trailing_inserted,
+        trailing_deleted,
+        content_source: scoped_content,
+        content_range,
+        original_spans,
+        bindings,
+    })))
+}
+
+#[inline(never)]
+fn compare_planned_control(
+    plan: ControlPlan<'_>,
+    location: &str,
+    metadata: &mut Metadata<'_>,
+    diagnostics: &mut Vec<ComparisonDiagnostic>,
+    original_xml: &str,
+) -> Result<String> {
+    let ControlPlan {
+        original_content,
+        edited_content,
+        whitespace_slots,
+        aligned,
+        carried,
+        carried_markers,
+        visible,
+        visible_aligned,
+        trailing_inserted,
+        trailing_deleted,
+        content_source,
+        content_range,
+        original_spans,
+        bindings,
+    } = plan;
+    let content_inner = &content_source[content_range];
+    let run_start = |runs: &[(usize, usize)], position: usize| {
+        runs.iter()
+            .find(|(first, last)| (*first..=*last).contains(&position))
+            .map(|(first, _)| *first)
+    };
+    let mut content: Vec<(EmittedOwner, String)> = Vec::new();
+    let mut trailing_merged = PropertySide::default();
+    let mut whitespace_emitted = vec![false; whitespace_slots.len()];
+    let mut child_offsets = Vec::new();
+    for (position, (left, right)) in aligned.iter().copied().enumerate() {
+        let whitespace_boundary = left.or_else(|| {
+            let right = right?;
+            let (Some(next_left), None) = aligned.get(position + 1).copied()? else {
+                return None;
+            };
+            (matches!(original_content[next_left], SdtContent::Paragraph(_))
+                && matches!(edited_content[right], SdtContent::Table(_)))
+            .then_some(next_left)
+        });
+        if let Some(index) = whitespace_boundary
+            && !whitespace_emitted[index]
+            && !whitespace_slots[index].is_empty()
+        {
+            content.push((EmittedOwner::Whitespace, whitespace_slots[index].clone()));
+            whitespace_emitted[index] = true;
+        }
+        let item = |(left, right): (Option<usize>, Option<usize>)| {
+            right
+                .and_then(|index| edited_content.get(index).copied())
+                .or_else(|| left.and_then(|index| original_content.get(index).copied()))
+        };
+        let child_mark = metadata.leaf_publications.len();
+        if carried_markers[position].is_some() {
+            content.push((EmittedOwner::Whitespace, String::new()));
+            continue;
+        }
+        let visible_position = visible.binary_search(&position).map_err(|_| {
+            Error::Other(format!(
+                "comparison lost the position of {location} owner {position}"
+            ))
+        })?;
+        let next_takes_mark = next_kept_owner(&visible_aligned, visible_position, |pair| {
+            matches!(
+                item(pair),
+                Some(SdtContent::Table(_) | SdtContent::ContentControl(_))
+            )
+        })
+        .is_some_and(|pair| {
+            matches!(
+                item(pair),
+                Some(
+                    SdtContent::Paragraph(_) | SdtContent::Table(_) | SdtContent::ContentControl(_)
+                )
+            )
+        });
+        let child_offset = content.iter().map(|(_, xml)| xml.len()).sum::<usize>();
+        let child_location = format!("{location}/content[{position}]");
+        match (left, right) {
+            (Some(i), Some(j)) => content.push((
+                EmittedOwner::of_control(original_content[i], edited_content[j], None, metadata)?,
+                compare_control_content(
+                    original_content[i],
+                    edited_content[j],
+                    Some(&source_fragment(
+                        &content_inner[original_spans[i].clone()],
+                        &bindings,
+                    )?),
+                    &child_location,
+                    &bindings,
+                    metadata,
+                    diagnostics,
+                )?,
+            )),
+            (Some(i), None) => push_one_sided_control_child(
+                OneSidedChild {
+                    child: original_content[i],
+                    mark: "del",
+                    whole: carried.original.contains(&i),
+                    run_start: run_start(&trailing_deleted, position),
+                    position,
+                    next_takes_mark,
+                },
+                &mut trailing_merged,
+                &mut content,
+                &bindings,
+                metadata,
+            )?,
+            (None, Some(j)) => push_one_sided_control_child(
+                OneSidedChild {
+                    child: edited_content[j],
+                    mark: "ins",
+                    whole: carried.edited.contains(&j),
+                    run_start: run_start(&trailing_inserted, position),
+                    position,
+                    next_takes_mark,
+                },
+                &mut trailing_merged,
+                &mut content,
+                &bindings,
+                metadata,
+            )?,
+            (None, None) => unreachable!(),
+        }
+        carry_markers(
+            &carried_markers,
+            position,
+            |marker| {
+                let (side, content) = match aligned[marker] {
+                    (Some(left), _) => (0, original_content[left]),
+                    (None, Some(right)) => (1, edited_content[right]),
+                    _ => return None,
+                };
+                match content {
+                    SdtContent::RawXml(raw) => Some((side, raw.as_slice())),
+                    _ => None,
+                }
+            },
+            content.last_mut().map(|(_, xml)| xml),
+            child_mark,
+            metadata,
+        )?;
+        child_offsets.push((child_mark, metadata.leaf_publications.len(), child_offset));
+    }
+    if let Some(trailing) = whitespace_slots.last()
+        && !trailing.is_empty()
+    {
+        content.push((EmittedOwner::Whitespace, trailing.clone()));
+    }
+    let content = content.into_iter().map(|(_, xml)| xml).collect::<String>();
+    let (output, inner_start) = replace_element_inner(original_xml, "w:sdtContent", &content)?;
+    for (start, end, offset) in child_offsets {
+        shift_leaf_publications(
+            &mut metadata.leaf_publications[start..end],
+            (inner_start + offset) as isize,
+        )?;
+    }
     Ok(output)
 }
 
