@@ -163,3 +163,60 @@ pub(crate) fn outline_stroke(outline: &LookOutline) -> Stroke {
     stroke.dash = dash_lengths(&outline.dash, outline.width);
     stroke
 }
+
+/// `paint` blended towards white (`shade` > 0) or black (`shade` < 0) by the
+/// fraction `shade`, as a preset's `lighten` and `darken` paths are.
+pub(crate) fn shaded(paint: &Paint, shade: f64) -> Paint {
+    let blend = |color: Color| {
+        let channel = |value: f64| {
+            if shade >= 0.0 {
+                value * (1.0 - shade) + shade
+            } else {
+                value * (1.0 + shade)
+            }
+        };
+        Color {
+            r: channel(color.r),
+            g: channel(color.g),
+            b: channel(color.b),
+            a: color.a,
+        }
+    };
+    let stops = |stops: &[GradientStop]| {
+        stops
+            .iter()
+            .map(|stop| GradientStop {
+                color: blend(stop.color),
+                ..*stop
+            })
+            .collect()
+    };
+    match paint {
+        Paint::Solid(color) => Paint::Solid(blend(*color)),
+        Paint::Linear {
+            start,
+            end,
+            stops: s,
+            extend,
+        } => Paint::Linear {
+            start: *start,
+            end: *end,
+            stops: stops(s),
+            extend: *extend,
+        },
+        Paint::Radial {
+            center,
+            radius,
+            focal,
+            stops: s,
+            extend,
+        } => Paint::Radial {
+            center: *center,
+            radius: *radius,
+            focal: *focal,
+            stops: stops(s),
+            extend: *extend,
+        },
+        other => other.clone(),
+    }
+}

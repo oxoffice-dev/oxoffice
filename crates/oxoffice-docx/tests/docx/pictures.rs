@@ -4210,6 +4210,36 @@ fn a_preset_leaves_unfilled_and_unstroked_the_paths_it_says_so_of() {
     assert_eq!(drawn, vec![(true, false), (false, true)]);
 }
 
+// The faces of a preset that Word shades (the lid of a `can`) take a lighter
+// or darker fill than its body, by the factors LibreOffice uses.
+#[test]
+fn a_preset_shades_the_fill_of_the_paths_that_lighten_or_darken_it() {
+    use oxoffice_layout::{Paint, PositionedElement};
+    let properties = r#"<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill>"#;
+    // The fill of each filled path, in percent per channel.
+    let fills = |preset: &str| {
+        let result = doc_with_picture_body(&wps_text_box(preset, properties))
+            .layout()
+            .unwrap();
+        let mut fills = Vec::new();
+        oxoffice_layout::walk(&result.layout.pages[0].elements, &mut |element, _| {
+            if let PositionedElement::Path(path) = element
+                && let Some(Paint::Solid(color)) = &path.fill
+            {
+                fills.push([color.r, color.g, color.b].map(|c| (c * 100.0).round() as i32));
+            }
+        });
+        fills
+    };
+    // The body as written, the lid two fifths of the way to white.
+    assert_eq!(fills("can"), vec![[100, 80, 0], [100, 88, 40]]);
+    // The front, the side a fifth of the way to black, the top a fifth to white.
+    assert_eq!(
+        fills("cube"),
+        vec![[100, 80, 0], [80, 64, 0], [100, 84, 20]]
+    );
+}
+
 // The document's colour map (`w:clrSchemeMapping`) says which theme colour
 // `tx1`, `bg1`... stand for: a dark mapping swaps them, for a shape and for a
 // chart alike.
