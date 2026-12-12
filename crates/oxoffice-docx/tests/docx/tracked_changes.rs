@@ -262,6 +262,50 @@ fn every_tracked_text_edit_resolves_to_its_untracked_twin_and_to_the_original() 
             unlike_compare: false,
         },
         Row {
+            shape: "a bookmark start between two deleted words, its end in the second",
+            document: || {
+                doc_with_body(&paragraph(&format!(
+                    r#"{}<w:bookmarkStart w:id="0" w:name="tail"/>{}<w:bookmarkEnd w:id="0"/>"#,
+                    run("Lead "),
+                    run("old tail")
+                )))
+            },
+            tracked: |doc| {
+                doc.edit_body_paragraph(0, |p| p.set_text("new tail"))
+                    .unwrap()
+            },
+            untracked: |doc| doc.paragraph_mut(0).unwrap().set_text("new tail").unwrap(),
+            revisions: &[
+                (RevisionKind::Deletion, "Lead old"),
+                (RevisionKind::Insertion, "new"),
+            ],
+            reject_own: true,
+            unlike_compare: true,
+        },
+        Row {
+            shape: "a replacement over a bookmark edge inside the match",
+            document: || {
+                doc_with_body(&paragraph(&format!(
+                    r#"{}<w:bookmarkStart w:id="0" w:name="due"/>{}<w:bookmarkEnd w:id="0"/>{}"#,
+                    run("Pay 30 "),
+                    run("days"),
+                    run(" net.")
+                )))
+            },
+            tracked: |doc| {
+                doc.try_replace_text("30 days", "45 days").unwrap();
+            },
+            untracked: |doc| {
+                doc.try_replace_text("30 days", "45 days").unwrap();
+            },
+            revisions: &[
+                (RevisionKind::Deletion, "30 days"),
+                (RevisionKind::Insertion, "45 days"),
+            ],
+            reject_own: true,
+            unlike_compare: true,
+        },
+        Row {
             shape: "a replacement across two runs keeps the first run's formatting",
             document: || doc_with_body(&paragraph(&(run("Pay within 30 ") + &bold("days net.")))),
             tracked: |doc| {
@@ -1498,27 +1542,6 @@ fn an_edit_a_session_cannot_write_is_refused_without_a_change() {
                 })
             },
             not_yet,
-        ),
-        (
-            "a bookmark start between two deleted words",
-            body(&format!(
-                r#"{}<w:bookmarkStart w:id="0" w:name="tail"/>{}<w:bookmarkEnd w:id="0"/>"#,
-                run("Lead "),
-                run("old tail")
-            )),
-            |doc| doc.edit_body_paragraph(0, |p| p.set_text("new tail")),
-            cannot,
-        ),
-        (
-            "a bookmark edge inside a match",
-            body(&format!(
-                r#"{}<w:bookmarkStart w:id="0" w:name="due"/>{}<w:bookmarkEnd w:id="0"/>{}"#,
-                run("Pay 30 "),
-                run("days"),
-                run(" net.")
-            )),
-            |doc| doc.try_replace_text("30 days", "45 days").map(|_| ()),
-            cannot,
         ),
         (
             "a text box, literal",

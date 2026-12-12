@@ -196,6 +196,9 @@ impl<'a> XmlTree<'a> {
                     }
                 }
             }
+            for mark in self.surviving_bookmark_marks(index, state) {
+                kept.extend(self.render_with_namespaces(mark, state, false, destination)?);
+            }
             Ok(kept)
         }
     }

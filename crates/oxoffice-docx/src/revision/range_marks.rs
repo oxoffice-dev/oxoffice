@@ -265,6 +265,59 @@ impl<'a> XmlTree<'a> {
         })
     }
 
+    /// The bookmark markers that the revision `index`, whose content the
+    /// resolution removes, leaves in a paragraph that keeps other content:
+    /// those whose other end is a direct child of that paragraph, outside the
+    /// revision. The range then ends where the removed text collapses to,
+    /// not nowhere; one whose two ends are both inside the revision goes
+    /// with it, and so does every one in a paragraph that goes whole.
+    pub(super) fn surviving_bookmark_marks(
+        &self,
+        index: usize,
+        state: &RenderState<'_>,
+    ) -> Vec<usize> {
+        let Some(owner) = self.elements[index].parent else {
+            return Vec::new();
+        };
+        if !(self.elements[owner].word && self.elements[owner].local == "p")
+            || self.paragraph_content_all_removed(owner, state)
+        {
+            return Vec::new();
+        }
+        // A bookmark marker as (is a start, id).
+        let key = |node: usize| {
+            let element = &self.elements[node];
+            if !element.word || !matches!(element.local.as_str(), "bookmarkStart" | "bookmarkEnd") {
+                return None;
+            }
+            self.element_id(node)
+                .map(|id| (element.local == "bookmarkStart", id))
+        };
+        let mut inside = Vec::new();
+        let mut pending = self.elements[index].children.clone();
+        while let Some(node) = pending.pop() {
+            if let Some(found) = key(node) {
+                inside.push((node, found));
+            }
+            pending.extend(self.elements[node].children.iter().copied());
+        }
+        inside.sort_unstable_by_key(|(node, _)| *node);
+        inside
+            .iter()
+            .filter(|(_, (start, id))| {
+                let other = |found: Option<(bool, String)>| {
+                    found.is_some_and(|(s, i)| s != *start && i == *id)
+                };
+                !inside.iter().any(|(_, found)| other(Some(found.clone())))
+                    && self.elements[owner]
+                        .children
+                        .iter()
+                        .any(|&child| other(key(child)))
+            })
+            .map(|(node, _)| *node)
+            .collect()
+    }
+
     /// Whether the element at `index` is a comment range marker whose
     /// comment goes whole with `group` (see `comment_goes_whole`).
     fn comment_marker_goes(

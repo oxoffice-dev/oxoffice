@@ -367,18 +367,26 @@ fn a_comment_mark_in_a_deletion_inside_a_rejected_insertion_goes_with_it() {
 /// The same document with the range end of comment 0 written between the
 /// table and the paragraph after it, and its reference run at the start of
 /// that paragraph, as Word writes a range that ends past a table.
-fn past_table(mut doc: Document) -> Document {
+fn past_table(doc: Document) -> Document {
+    ending_between(doc, "</w:tbl><w:p>")
+}
+
+/// The same, for a range end between two paragraphs of a table cell or of a
+/// block content control: `joint` is the end of one block and the start of
+/// the next, and the range end goes between them.
+fn ending_between(mut doc: Document, joint: &str) -> Document {
     let xml = doc.part_xml("/word/document.xml").unwrap();
     let end = r#"<w:commentRangeEnd w:id="0"/>"#;
     let reference = r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#;
     assert!(xml.contains(end) && xml.contains(reference), "{xml}");
     let xml = xml.replacen(end, "", 1).replacen(reference, "", 1);
+    let (closing, rest) = joint.split_at(joint.find("<w:p>").unwrap());
     let xml = xml.replacen(
-        "</w:tbl><w:p>",
-        &format!("</w:tbl>{end}<w:p>{reference}"),
+        joint,
+        &format!("{closing}{end}<w:p>{reference}{}", &rest["<w:p>".len()..]),
         1,
     );
-    assert!(xml.contains(&format!("</w:tbl>{end}")), "{xml}");
+    assert!(xml.contains(&format!("{closing}{end}")), "{xml}");
     Document::from_bytes(&crate::support::with_main_part(
         doc.to_bytes().unwrap(),
         &xml,
@@ -395,7 +403,7 @@ fn past_table(mut doc: Document) -> Document {
 fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
     const TEXT: &str = "The quick brown fox jumps over the lazy dog near the old river bank";
     const RECORD: &str = "/customXml/rdocxComparisonComments.xml";
-    const BETWEEN_BLOCKS: &str = "</w:tbl><w:commentRangeEnd";
+    const BETWEEN_BLOCKS: [&str; 2] = ["</w:tbl><w:commentRangeEnd", "</w:p><w:commentRangeEnd"];
     let word = ComparisonOptions {
         granularity: ComparisonGranularity::Word,
         ..Default::default()
@@ -479,6 +487,44 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         }
         reopen(&mut doc)
     };
+    // Two paragraphs inside a table cell or a block content control, the
+    // comment on the first, its range ending between them when `between`.
+    let in_container = |open: &str, close: &str, commented: bool, between: bool| {
+        let mut doc = doc_with_body(&format!(
+            concat!(
+                "{open}<w:p><w:r><w:t>A cell with a few words in it</w:t></w:r></w:p>",
+                "<w:p><w:r><w:t>Tail of it.</w:t></w:r></w:p>{close}",
+                "<w:p><w:r><w:t>After.</w:t></w:r></w:p>"
+            ),
+            open = open,
+            close = close,
+        ));
+        if commented {
+            doc.add_comment_on_text("few", "Ada", "Cell", Default::default())
+                .unwrap();
+        }
+        let doc = reopen(&mut doc);
+        match between {
+            true => ending_between(doc, "</w:p><w:p><w:r><w:t>Tail"),
+            false => doc,
+        }
+    };
+    let cell = |commented, between| {
+        in_container(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+            "</w:tc></w:tr></w:tbl>",
+            commented,
+            between,
+        )
+    };
+    let control = |commented, between| {
+        in_container(
+            "<w:sdt><w:sdtPr/><w:sdtContent>",
+            "</w:sdtContent></w:sdt>",
+            commented,
+            between,
+        )
+    };
     let mut failed = Vec::new();
     for (row, original, edited, options, alone_ids, record) in [
         (
@@ -549,6 +595,38 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
             false,
         ),
         (
+            "added, its range ending between two paragraphs of a table cell",
+            cell(false, false),
+            cell(true, true),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending between two paragraphs of a table cell",
+            cell(true, true),
+            cell(false, false),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "added, its range ending between two paragraphs of a block content control",
+            control(false, false),
+            control(true, true),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending between two paragraphs of a block content control",
+            control(true, true),
+            control(false, false),
+            &word,
+            &[],
+            false,
+        ),
+        (
             "added, whole runs compared",
             plain(TEXT),
             commented(TEXT, "Note"),
@@ -568,9 +646,8 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         let (mut original, mut edited) = (original, edited);
         let (accept, reject) = (comments(&mut edited), comments(&mut original));
         let held = |doc: &mut Document| {
-            doc.part_xml("/word/document.xml")
-                .unwrap()
-                .contains(BETWEEN_BLOCKS)
+            let xml = doc.part_xml("/word/document.xml").unwrap();
+            BETWEEN_BLOCKS.iter().any(|mark| xml.contains(mark))
         };
         let between_blocks = held(&mut original) || held(&mut edited);
         let mut redlined = original;
@@ -591,7 +668,7 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
             problems.push("shape");
         }
         // A range end between blocks stays between blocks.
-        if between_blocks != xml.contains(BETWEEN_BLOCKS) {
+        if between_blocks != BETWEEN_BLOCKS.iter().any(|mark| xml.contains(mark)) {
             problems.push("range end between blocks");
         }
         // No paragraph replaced whole: its mark stays as it was.
@@ -642,7 +719,10 @@ fn a_comparison_that_fails_twice_names_its_first_refusal() {
         .to_string();
     assert!(
         error.starts_with("comparison cannot replace")
-            && error.contains("existing tracked revision"),
+            && error.contains("existing tracked revision")
+            && error.contains(
+                "tracked whole fails too: comparison cannot insert an unmatched opaque body node"
+            ),
         "{error}"
     );
 }

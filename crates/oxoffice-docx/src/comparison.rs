@@ -747,13 +747,16 @@ impl Document {
                     // (a comment range mark between blocks, say, which no
                     // revision can hold), so it is said second.
                     pass(self, &mut again, false, &mut marked).map_err(|second| {
-                        let (first, second) = (first.to_string(), second.to_string());
-                        if first == second {
-                            return Error::Other(first);
+                        // Only a message can take the second cause; any other
+                        // kind of refusal stays as it was, kind and text.
+                        match first {
+                            Error::Other(first) if first != second.to_string() => {
+                                Error::Other(format!(
+                                    "{first} (comparing again with the comments' paragraphs tracked whole fails too: {second})"
+                                ))
+                            }
+                            first => first,
                         }
-                        Error::Other(format!(
-                            "{first} (comparing again with the comments' paragraphs tracked whole fails too: {second})"
-                        ))
                     })?
                 }
                 result => result?,

@@ -13,10 +13,12 @@ pub(super) struct TakenMark {
     start: bool,
     id: i32,
     offset: usize,
-    /// Whether it stood between two blocks of the body, outside any
+    /// How many block containers (the body, a table cell, a block content
+    /// control) enclose it when it stood between two blocks, outside any
     /// paragraph, as Word writes the end of a comment range that closes
-    /// after a table. It goes back there, and not into a paragraph.
-    between_blocks: bool,
+    /// after a table; 0 when it stood in a paragraph. It goes back between
+    /// two blocks of a container at that depth, and not into a paragraph.
+    block_depth: usize,
 }
 
 /// One token of the walk of a main part, or a range mark on the way.
@@ -177,6 +179,34 @@ impl<F: Fn(i64) -> bool> Walk<'_, F> {
     }
 }
 
+/// Whether the element at `index` holds blocks: the body, a table cell, or
+/// the content of a content control that stands between blocks.
+fn is_block_container(elements: &[crate::revision::XmlElement], index: usize) -> bool {
+    let element = &elements[index];
+    if !element.word {
+        return false;
+    }
+    match element.local.as_str() {
+        "body" | "tc" => true,
+        "sdtContent" => element
+            .parent
+            .and_then(|control| elements[control].parent)
+            .is_some_and(|holder| is_block_container(elements, holder)),
+        _ => false,
+    }
+}
+
+/// How many block containers enclose the element at `index`, itself included.
+fn block_depth(elements: &[crate::revision::XmlElement], index: usize) -> usize {
+    let mut depth = 0;
+    let mut at = Some(index);
+    while let Some(current) = at {
+        depth += usize::from(is_block_container(elements, current));
+        at = elements[current].parent;
+    }
+    depth
+}
+
 fn is_body(element: &crate::revision::XmlElement) -> bool {
     element.word && element.local == "body"
 }
@@ -301,14 +331,15 @@ pub(super) fn take_comment_marks(
                 start,
                 id: Some(id),
             } if ids.contains(&id) => {
-                let between_blocks = tree.elements[element]
+                let block_depth = tree.elements[element]
                     .parent
-                    .is_some_and(|parent| is_body(&tree.elements[parent]));
+                    .filter(|&parent| is_block_container(&tree.elements, parent))
+                    .map_or(0, |parent| block_depth(&tree.elements, parent));
                 taken.push(TakenMark {
                     start,
                     id,
                     offset,
-                    between_blocks,
+                    block_depth,
                 });
                 let element = &tree.elements[element];
                 spans.push(element.start..element.end);
@@ -376,17 +407,20 @@ pub(super) fn place_comment_marks(
         }
         elements[at].start
     };
-    // The block of the body that holds an element, if it is below the body.
-    let block_of = |mut at: usize| {
+    // The blocks that hold an element, outermost first: each is a child of a
+    // block container, so its position is its container's depth.
+    let blocks_of = |mut at: usize| {
+        let mut blocks = Vec::new();
         while let Some(parent) = elements[at].parent {
-            if is_body(&elements[parent]) {
-                return Some(at);
+            if is_block_container(elements, parent) {
+                blocks.push(at);
             }
             at = parent;
         }
-        None
+        blocks.reverse();
+        blocks
     };
-    // The offset of the first token of each block of the body.
+    // The offset of the first token of each block.
     let mut block_starts: HashMap<usize, usize> = HashMap::new();
     // The spot of each mark, by the token that follows it.
     let mut spots: Vec<Option<Spot>> = (0..marks.len()).map(|_| None).collect();
@@ -403,22 +437,23 @@ pub(super) fn place_comment_marks(
         if let Step::End { paragraph } = step {
             last_end = Some(*paragraph);
         }
-        let token_block = match *step {
-            Step::Text { run, .. } | Step::Leaf { run, .. } => block_of(run),
-            Step::End { paragraph } => block_of(paragraph),
-            Step::Mark { .. } => None,
+        let token_blocks = match *step {
+            Step::Text { run, .. } | Step::Leaf { run, .. } => blocks_of(run),
+            Step::End { paragraph } => blocks_of(paragraph),
+            Step::Mark { .. } => Vec::new(),
         };
-        if let Some(block) = token_block {
+        for &block in &token_blocks {
             block_starts.entry(block).or_insert(offset);
         }
         while let Some(&&mark) = pending.peek()
             && marks[mark].offset < offset + len
         {
             let at = marks[mark].offset - offset;
-            // A mark that stood between two blocks goes before the block
-            // whose first token follows it.
-            if marks[mark].between_blocks
-                && let Some(block) = token_block
+            // A mark that stood between two blocks goes before the block,
+            // in a container as deep as the one it stood in, whose first
+            // token follows it.
+            if marks[mark].block_depth > 0
+                && let Some(&block) = token_blocks.get(marks[mark].block_depth - 1)
                 && block_starts.get(&block) == Some(&marks[mark].offset)
             {
                 spots[mark] = Some(Spot::Before(elements[block].start));
@@ -450,7 +485,7 @@ pub(super) fn place_comment_marks(
     // A mark after the last token: at the end of the last paragraph, or for
     // one that stood between blocks, at the end of the body's blocks.
     for &mark in pending {
-        if marks[mark].between_blocks
+        if marks[mark].block_depth == 1
             && let Some(body) = elements.iter().find(|element| is_body(element))
         {
             let end = body
