@@ -7,9 +7,9 @@ use std::io::Cursor;
 
 use oxoffice_opc::OpcPackage;
 use oxoffice_pptx::{
-    Comment, CommentAuthor, Emu, Error, Fill, HeaderFooter, HeaderFooterDate, ImportSlideOptions,
-    Presentation, Section, ShapeOwner, SlideRef, TransitionDirection, TransitionKind,
-    ValidationIssue,
+    ChartData, ChartKind, Comment, CommentAuthor, Emu, Error, Fill, HeaderFooter, HeaderFooterDate,
+    ImportSlideOptions, Presentation, Section, ShapeOwner, SlideRef, TransitionDirection,
+    TransitionKind, ValidationIssue,
 };
 
 use crate::support::{corpus_deck, new_deck, reopen};
@@ -2357,4 +2357,191 @@ fn a_deck_read_with_a_relationship_to_a_missing_part_keeps_it_through_edits_and_
         kept.get_by_id("rId99").map(|item| item.target.as_str()),
         Some("../media/missing.png")
     );
+}
+
+const MISSING_IMAGE: &str = "../media/missing.png";
+const IMAGE_RELATIONSHIP: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+
+/// Where the first slide of [`deck_with_a_missing_image`] relates to the
+/// missing image.
+#[derive(Clone, Copy, Debug)]
+enum MissingImage {
+    /// On the slide, named by nothing.
+    Unnamed,
+    /// On the slide, shown by a picture, its last shape.
+    Shown,
+    /// On a chart of the slide, its last shape, named by nothing.
+    OnChart,
+}
+
+/// A deck read from bytes whose first slide and its layout relate to an
+/// image part the package does not hold: on the layout nothing names it; on
+/// the slide as `place` says.
+fn deck_with_a_missing_image(place: MissingImage) -> Presentation {
+    let shown = matches!(place, MissingImage::Shown);
+    let mut deck = deck_with_titles(&["First", "Second"]);
+    if let MissingImage::OnChart = place {
+        let data = ChartData {
+            categories: vec!["North".to_owned(), "South".to_owned()],
+            series: vec![("Sales".to_owned(), vec![1.0, 2.0])],
+            ..ChartData::default()
+        };
+        deck.add_chart(
+            0,
+            ChartKind::Bar,
+            Emu(0),
+            Emu(0),
+            Emu(914_400),
+            Emu(914_400),
+            &data,
+        )
+        .unwrap();
+    }
+    if shown {
+        let mut pixmap = tiny_skia::Pixmap::new(2, 2).unwrap();
+        pixmap.fill(tiny_skia::Color::from_rgba8(200, 20, 20, 255));
+        let image = pixmap.encode_png().unwrap();
+        deck.add_picture(0, &image, "image.png", Emu(0), Emu(0), None, None)
+            .unwrap();
+    }
+    let layout = deck
+        .layout_part_name(layout_named(&deck, "Title Only"))
+        .unwrap()
+        .to_owned();
+    let mut package = OpcPackage::from_reader(Cursor::new(deck.to_bytes().unwrap())).unwrap();
+    let slide = "/ppt/slides/slide1.xml";
+    if shown {
+        let relationships = package.get_part_rels_mut(slide).unwrap();
+        let image = relationships
+            .items
+            .iter_mut()
+            .find(|item| item.rel_type == IMAGE_RELATIONSHIP)
+            .expect("the picture relates to its image");
+        let part = OpcPackage::resolve_rel_target(slide, &image.target);
+        image.target = MISSING_IMAGE.to_owned();
+        package.remove_part(&part);
+    } else {
+        let owner = match place {
+            MissingImage::OnChart => {
+                let chart = package
+                    .get_part_rels(slide)
+                    .unwrap()
+                    .items
+                    .iter()
+                    .find(|item| item.rel_type.ends_with("/chart"))
+                    .expect("the slide relates to its chart")
+                    .target
+                    .clone();
+                OpcPackage::resolve_rel_target(slide, &chart)
+            }
+            _ => slide.to_owned(),
+        };
+        package.get_or_create_part_rels(&owner).add_with_id(
+            "rId99",
+            IMAGE_RELATIONSHIP,
+            MISSING_IMAGE,
+        );
+    }
+    package.get_or_create_part_rels(&layout).add_with_id(
+        "rId99",
+        IMAGE_RELATIONSHIP,
+        MISSING_IMAGE,
+    );
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    Presentation::from_bytes(bytes.get_ref()).unwrap()
+}
+
+/// How many relationships of the saved deck point at the missing image.
+fn missing_image_relationships(prs: &Presentation) -> usize {
+    let package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    package
+        .part_rels
+        .values()
+        .flat_map(|relationships| relationships.items.iter())
+        .filter(|item| item.target == MISSING_IMAGE)
+        .count()
+}
+
+/// A copy, inside `deck` or from `source` into a new deck.
+type SlideCopy = fn(&mut Presentation, &Presentation);
+
+#[test]
+fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
+    // Real files carry relationships to parts that are not there: a copy
+    // keeps them as they read, where it used to refuse the whole call. A
+    // duplicate inside the deck shares its chart, an import copies it.
+    // (path, inside the deck, relationships after it, for each place)
+    let rows: &[(&str, SlideCopy, bool, [usize; 3])] = &[
+        (
+            "duplicate_slide",
+            |deck, _| {
+                deck.duplicate_slide(0).unwrap();
+            },
+            true,
+            [3, 3, 2],
+        ),
+        (
+            "duplicate_layout",
+            |deck, _| {
+                deck.duplicate_layout(layout_named(deck, "Title Only"))
+                    .unwrap();
+            },
+            true,
+            [3, 3, 3],
+        ),
+        (
+            "duplicate_shape onto another slide",
+            |deck, _| {
+                let last = deck.slide(0).unwrap().shapes().len() - 1;
+                deck.duplicate_shape(0, last, 1, (Emu(0), Emu(0)), None)
+                    .unwrap();
+            },
+            true,
+            [2, 3, 3],
+        ),
+        (
+            "import_slide",
+            |deck, source| {
+                deck.import_slide(source, 0, None, None).unwrap();
+            },
+            false,
+            [1, 1, 1],
+        ),
+        (
+            "import_slides, keeping the source formatting",
+            |deck, source| {
+                let options = ImportSlideOptions {
+                    keep_source_formatting: true,
+                    ..ImportSlideOptions::default()
+                };
+                deck.import_slides(source, &[0, 1], &options, &[]).unwrap();
+            },
+            false,
+            [2, 2, 2],
+        ),
+    ];
+    let places = [
+        MissingImage::Unnamed,
+        MissingImage::Shown,
+        MissingImage::OnChart,
+    ];
+    for (column, place) in places.into_iter().enumerate() {
+        let source = deck_with_a_missing_image(place);
+        for (path, copy, inside, expected) in rows {
+            let mut deck = if *inside { source.clone() } else { new_deck() };
+            copy(&mut deck, &source);
+            assert_eq!(
+                missing_image_relationships(&deck),
+                expected[column],
+                "{path}, {place:?}"
+            );
+            assert_eq!(
+                missing_image_relationships(&reopen(&deck)),
+                expected[column],
+                "{path} reopened, {place:?}"
+            );
+        }
+    }
 }

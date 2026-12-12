@@ -598,7 +598,7 @@ impl Presentation {
                         "unsupported external relationship in selected layout",
                     ));
                 }
-            } else {
+            } else if !carried_without_part(&source_package, &record.part_name, relationship) {
                 let target =
                     OpcPackage::resolve_rel_target(&record.part_name, &relationship.target);
                 match relationship.rel_type.as_str() {
@@ -637,7 +637,9 @@ impl Presentation {
         let mut candidate = self.clone();
         let part = fresh_related_part_name(&candidate.package, &record.part_name);
         for relationship in &mut relationships.items {
-            if !relationship_is_external(relationship) {
+            if !relationship_is_external(relationship)
+                && !carried_without_part(&source_package, &record.part_name, relationship)
+            {
                 relationship.target = relative_part_target(
                     &part,
                     &OpcPackage::resolve_rel_target(&record.part_name, &relationship.target),

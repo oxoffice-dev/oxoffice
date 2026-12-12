@@ -43,6 +43,7 @@ impl Presentation {
         index: usize,
         destination_layout_index: usize,
     ) -> Result<SlideRef<'_>> {
+        self.note_copied_from(source);
         if index >= source.slides.len() {
             return Err(Error::UnknownSlideIndex {
                 index,
@@ -178,6 +179,7 @@ impl Presentation {
         existing_slide_map: &[(usize, usize)],
     ) -> Result<(Vec<usize>, Vec<String>)> {
         const OPERATION: &str = "import slide";
+        self.note_copied_from(source);
         let inserted = options.insert_index.unwrap_or(self.slides.len());
         if inserted > self.slides.len() {
             return Err(Error::UnknownSlideIndex {
@@ -1191,7 +1193,9 @@ fn preflight_cross_presentation_transfer(
     }
     let mut visited_diagram_parts = HashSet::new();
     for relationship in &relationships.items {
-        if relationship_is_external(relationship) {
+        if relationship_is_external(relationship)
+            || carried_without_part(source_package, &source.part_name, relationship)
+        {
             continue;
         }
         if relationship.rel_type != rel_types::SLIDE_LAYOUT
@@ -1257,7 +1261,9 @@ fn preflight_source_formatting(
             continue;
         };
         for relationship in &relationships.items {
-            if relationship_is_external(relationship) {
+            if relationship_is_external(relationship)
+                || carried_without_part(package, &part, relationship)
+            {
                 continue;
             }
             let target = OpcPackage::resolve_rel_target(&part, &relationship.target);
@@ -1365,7 +1371,9 @@ fn preflight_import_scope(
         .cloned()
         .unwrap_or_default();
     for relationship in &relationships.items {
-        if relationship_is_external(relationship) {
+        if relationship_is_external(relationship)
+            || carried_without_part(source_package, part, relationship)
+        {
             continue;
         }
         let resolved = OpcPackage::resolve_rel_target(part, &relationship.target);
@@ -1478,7 +1486,9 @@ pub(super) fn preflight_carried_part_graph(
         .cloned()
         .unwrap_or_default();
     for relationship in &relationships.items {
-        if relationship_is_external(relationship) {
+        if relationship_is_external(relationship)
+            || carried_without_part(source_package, part, relationship)
+        {
             continue;
         }
         let resolved = OpcPackage::resolve_rel_target(part, &relationship.target);
@@ -1556,7 +1566,9 @@ fn preflight_diagram_part_graph(
             continue;
         };
         for relationship in &relationships.items {
-            if relationship_is_external(relationship) {
+            if relationship_is_external(relationship)
+                || carried_without_part(source_package, &part, relationship)
+            {
                 continue;
             }
             let resolved = OpcPackage::resolve_rel_target(&part, &relationship.target);
@@ -1598,7 +1610,9 @@ fn duplicate_relationship_scope(
         None => (&mut owned_diagrams, &mut owned_parts),
     };
     for relationship in &source_relationships.items {
-        let target = if relationship_is_external(relationship) {
+        let target = if relationship_is_external(relationship)
+            || carried_without_part(source_package, source_part, relationship)
+        {
             relationship.target.clone()
         } else {
             let resolved = match relationship.rel_type.as_str() {
@@ -1757,7 +1771,9 @@ fn duplicate_diagram_part_graph(
         let mut destination_relationships = Relationships::new();
         let mut relationship_map = HashMap::new();
         for relationship in &source_relationships.items {
-            let target = if relationship_is_external(relationship) {
+            let target = if relationship_is_external(relationship)
+                || carried_without_part(source_package, &part, relationship)
+            {
                 relationship.target.clone()
             } else {
                 let resolved = OpcPackage::resolve_rel_target(&part, &relationship.target);
@@ -1979,7 +1995,9 @@ pub(super) fn duplicate_part_graph(
         .unwrap_or_default();
     let mut destination_relationships = Relationships::new();
     for relationship in &source_relationships.items {
-        let target = if relationship_is_external(relationship) {
+        let target = if relationship_is_external(relationship)
+            || carried_without_part(source_package, source_part, relationship)
+        {
             relationship.target.clone()
         } else {
             let resolved = OpcPackage::resolve_rel_target(source_part, &relationship.target);
@@ -2010,6 +2028,33 @@ pub(super) fn duplicate_part_graph(
             .insert(destination_part.clone(), destination_relationships.into());
     }
     Ok(destination_part)
+}
+
+/// Whether a copy carries this relationship as it reads, with no part
+/// behind it: an internal relationship to a part the source package does
+/// not hold (real files keep such leftovers, and a save keeps them), unless
+/// the copy rebinds it to a part of its own (another slide, the notes, the
+/// comments, the layout, the master or the theme).
+pub(super) fn carried_without_part(
+    package: &OpcPackage,
+    source_part: &str,
+    relationship: &Relationship,
+) -> bool {
+    !relationship_is_external(relationship)
+        && !matches!(
+            relationship.rel_type.as_str(),
+            rel_types::SLIDE
+                | rel_types::NOTES_SLIDE
+                | rel_types::POWERPOINT_COMMENTS
+                | rel_types::SLIDE_LAYOUT
+                | rel_types::NOTES_MASTER
+                | rel_types::SLIDE_MASTER
+                | rel_types::THEME
+        )
+        && !package.contains_part(&OpcPackage::resolve_rel_target(
+            source_part,
+            &relationship.target,
+        ))
 }
 
 fn is_audio_video_relationship(relationship_type: &str) -> bool {
