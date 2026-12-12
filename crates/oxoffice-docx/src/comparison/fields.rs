@@ -1748,6 +1748,7 @@ fn tracked_field_result(
         relocated_bookmarks: HashSet::new(),
         carried_bookmarks: Default::default(),
         whole_hyperlinks: metadata.whole_hyperlinks.scope(),
+        final_pair: false,
     };
     let mut diagnostics = Vec::new();
     let result = compare_paragraph(

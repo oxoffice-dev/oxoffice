@@ -1,5 +1,6 @@
 //! Bookmarks in replaced, inserted and removed paragraphs.
 
+use super::no_change::resolves_both_ways;
 use super::*;
 
 /// A heading holding these bookmarks, as (id, name).
@@ -750,4 +751,50 @@ fn bookmark_markers_between_paragraphs_that_differ_in_an_attribute_are_not_the_s
     let edited = doc_with_body(&body("1"));
     let error = original.compare(&edited, AUTHOR, DATE).unwrap_err();
     assert!(error.to_string().contains("bookmark marker"), "{error}");
+}
+
+#[test]
+fn a_reference_field_follows_the_bookmark_it_names_when_that_is_renamed() {
+    // A producer renames a bookmark and the fields that name it together.
+    let version = |name: &str, tail: &str| {
+        doc_with_body(&format!(
+            r#"<w:p><w:bookmarkStart w:id="3" w:name="{name}"/><w:r><w:t>Target text.</w:t></w:r><w:bookmarkEnd w:id="3"/></w:p><w:p><w:r><w:t xml:space="preserve">See </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF {name} \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Target text.</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:r><w:t>{tail}</w:t></w:r></w:p>"#
+        ))
+    };
+    for (from, to, case) in [("Alpha", "Beta", "renamed"), ("Alpha", "Alpha", "kept")] {
+        resolves_both_ways(
+            || version(from, "After."),
+            || version(to, "After changed."),
+            case,
+        );
+    }
+}
+
+#[test]
+fn bookmarks_exchanging_their_names_with_the_fields_naming_them_are_refused_plainly() {
+    // No tracked change records a bookmark, and no producer exchanges the
+    // names of two: the comparison names the bookmark and writes nothing.
+    let version = |first: &str, second: &str, tail: &str| {
+        let target = |id: i32, name: &str, text: &str| {
+            format!(
+                r#"<w:p><w:bookmarkStart w:id="{id}" w:name="{name}"/><w:r><w:t>{text}</w:t></w:r><w:bookmarkEnd w:id="{id}"/></w:p>"#
+            )
+        };
+        let reference = |name: &str, text: &str| {
+            format!(
+                r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF {name} \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>{text}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+            )
+        };
+        doc_with_body(&format!(
+            "{}{}{}{}<w:p><w:r><w:t>{tail}</w:t></w:r></w:p>",
+            target(1, first, "One."),
+            target(2, second, "Two."),
+            reference("Alpha", "One."),
+            reference("Beta", "Two.")
+        ))
+    };
+    let refused = version("Alpha", "Beta", "After.")
+        .compare(&version("Beta", "Alpha", "After changed."), AUTHOR, DATE)
+        .unwrap_err();
+    assert!(refused.to_string().contains("bookmark"), "{refused}");
 }

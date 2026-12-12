@@ -111,13 +111,6 @@ fn verify(dir: &Path, package: &OpcPackage) -> (bool, String) {
 }
 
 #[test]
-fn a_signed_word_file_is_valid_as_opened() {
-    let dir = scratch("valid");
-    assert_eq!(verify(&dir, &signed_package()), (true, "valid".to_owned()));
-    fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
 fn a_signed_word_file_the_library_would_rewrite_is_valid_as_opened() {
     let dir = scratch("rewritten");
     let mut doc = Document::new();
@@ -164,4 +157,15 @@ fn a_word_file_changed_after_signing_is_invalid() {
     assert!(!passed, "a changed signed part fails the check");
     assert_eq!(status, "invalid");
     fs::remove_dir_all(&dir).ok();
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn a_signed_word_file_is_valid_as_opened() {
+        let dir = scratch("valid");
+        assert_eq!(verify(&dir, &signed_package()), (true, "valid".to_owned()));
+        fs::remove_dir_all(&dir).ok();
+    }
 }

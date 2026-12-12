@@ -1410,6 +1410,11 @@ impl WordProjectionSourceMaps {
     }
 }
 
+/// The deepest nesting of complex fields read: Word nests them 20 deep at
+/// most. Each field is admitted over its whole source, nested fields
+/// included, so the cost of a paragraph grows with the square of the depth.
+const MAX_COMPLEX_FIELD_NESTING: usize = 32;
+
 pub(super) fn project_complex_fields(projection: ComplexFieldProjection<'_>) -> Result<bool> {
     let ComplexFieldProjection {
         mut source_maps,
@@ -1544,6 +1549,13 @@ pub(super) fn project_complex_fields(projection: ComplexFieldProjection<'_>) -> 
             true,
         )?;
         for event in events {
+            if matches!(event, ComplexFieldEvent::Begin(..))
+                && stack.len() >= MAX_COMPLEX_FIELD_NESTING
+            {
+                return Err(OxmlError::InvalidValue(format!(
+                    "complex fields nested more than {MAX_COMPLEX_FIELD_NESTING} deep"
+                )));
+            }
             match event {
                 ComplexFieldEvent::Begin(dirty, raw_slot) => stack.push(ComplexFieldBuilder {
                     publication_local_start: publication_sources

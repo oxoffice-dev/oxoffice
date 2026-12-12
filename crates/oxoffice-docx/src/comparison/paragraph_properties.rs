@@ -681,6 +681,11 @@ pub(super) fn deleted_paragraph(
     carried: bool,
     metadata: &mut Metadata<'_>,
 ) -> Result<String> {
+    refuse_changed_alternate_content(
+        raw_children(&paragraph.extra_xml),
+        [],
+        "in a paragraph deleted whole",
+    )?;
     let (mut output, closing) = paragraph_shell(metadata.paragraph_source(paragraph))?;
     output.push_str(&paragraph_mark_properties(paragraph, "del", metadata)?);
     let (mut children, mut published) =
@@ -707,6 +712,11 @@ pub(super) fn inserted_paragraph(
     carried: bool,
     metadata: &mut Metadata<'_>,
 ) -> Result<String> {
+    refuse_changed_alternate_content(
+        [],
+        raw_children(&paragraph.extra_xml),
+        "in a paragraph inserted whole",
+    )?;
     let (mut output, closing) = paragraph_shell(metadata.paragraph_source(paragraph))?;
     output.push_str(&paragraph_mark_properties(paragraph, "ins", metadata)?);
     let (mut children, mut published) =

@@ -238,7 +238,7 @@ use paragraph_properties::{
 use paragraphs::{
     coalesced_held_owner_equal, coalesced_paragraphs_equal, compare_body_content,
     compare_paragraph, deleted_body_content, inserted_body_content, paragraph_boundaries_differ,
-    paragraph_shell, uses_attributed_run_path,
+    paragraph_shell, raw_children, refuse_changed_alternate_content, uses_attributed_run_path,
 };
 use projection::{
     attach_projection_actions, coalesced_granular_alignment, projection_action_ledgers,
@@ -401,6 +401,9 @@ struct Metadata<'a> {
     /// acceptance keeps there.
     carried_bookmarks: [HashSet<i32>; 2],
     whole_hyperlinks: WholeHyperlinks,
+    /// Whether the paragraph pair being compared holds the last paragraph of
+    /// its story on each side, whose mark is the story's terminator.
+    final_pair: bool,
 }
 
 #[derive(Clone)]
@@ -896,6 +899,7 @@ impl Document {
                     point_bookmarks: HashSet::new(),
                     relocated_bookmarks: HashSet::new(),
                     carried_bookmarks: Default::default(),
+                    final_pair: false,
                     // Before the relationships are remapped: the comment
                     // story compares in place only when both inputs hold the
                     // same comment relationships.
@@ -1110,6 +1114,7 @@ impl Document {
             point_bookmarks,
             relocated_bookmarks: HashSet::new(),
             carried_bookmarks: Default::default(),
+            final_pair: false,
             whole_hyperlinks: WholeHyperlinks {
                 targets: std::rc::Rc::new(link_targets),
                 owner: original.doc_part_name.clone(),

@@ -636,12 +636,10 @@ pub(super) fn compare_cell_from_xml(
                     .content
                     .iter()
                     .zip(&edited.content)
-                    .enumerate()
-                    .any(|(index, pair)| match pair {
+                    .any(|pair| match pair {
                         (CellContent::Paragraph(left), CellContent::Paragraph(right)) => {
                             paragraph_boundaries_differ(left, right, metadata.options)
-                                && (left.bookmark_markers != right.bookmark_markers
-                                    || index == last)
+                                && left.bookmark_markers != right.bookmark_markers
                         }
                         (CellContent::Table(_), CellContent::Table(_))
                         | (CellContent::ContentControl(_), CellContent::ContentControl(_)) => false,
@@ -651,6 +649,11 @@ pub(super) fn compare_cell_from_xml(
             && (original.content.len() != edited.content.len()
                 || original.extra_xml != edited.extra_xml)
         {
+            refuse_changed_alternate_content(
+                raw_children(&original.extra_xml),
+                raw_children(&edited.extra_xml),
+                &format!("at {location}"),
+            )?;
             return Err(Error::Other(format!(
                 "comparison cannot revise cell boundary structures at {location}"
             )));
@@ -684,14 +687,14 @@ pub(super) fn compare_cell_from_xml(
             let source = sources.next().expect("one source per cell child span")?;
             let source = source.as_str();
             let child_mark = metadata.leaf_publications.len();
-            replacements.push(compare_cell_child(
-                left,
-                right,
-                source,
-                &child_location,
-                metadata,
-                diagnostics,
-            )?);
+            // The last paragraph of a cell holds its terminator mark.
+            metadata.final_pair = index == last
+                && matches!(left, CellContent::Paragraph(_))
+                && matches!(right, CellContent::Paragraph(_));
+            let compared =
+                compare_cell_child(left, right, source, &child_location, metadata, diagnostics);
+            metadata.final_pair = false;
+            replacements.push(compared?);
             child_leaves.push(metadata.leaf_publications.split_off(child_mark));
         }
         splice_leaf_publications(

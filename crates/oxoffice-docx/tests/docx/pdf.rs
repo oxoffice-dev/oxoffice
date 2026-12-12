@@ -1544,32 +1544,6 @@ fn laid_out_runs(doc: &Document) -> (Vec<(String, f64, oxoffice_layout::Color)>,
 
 const MATH: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 
-// Word writes a w:rPr in every math run and an m:ctrlPr in every
-// construct's properties or at the end of an argument: the equation is drawn
-// whole, with no diagnostic, and a `∼` has a glyph with the bundled fonts.
-#[test]
-fn an_equation_with_the_run_formatting_word_writes_is_drawn_whole() {
-    let cambria = r#"<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>"#;
-    let body = format!(
-        r#"<w:p><m:oMathPara xmlns:m="{MATH}"><m:oMath><m:sSub><m:sSubPr><m:ctrlPr>{cambria}</m:ctrlPr></m:sSubPr><m:e><m:r>{cambria}<m:t>y</m:t></m:r><m:ctrlPr>{cambria}</m:ctrlPr></m:e><m:sub><m:r>{cambria}<m:t>i</m:t></m:r></m:sub></m:sSub><m:r>{cambria}<m:t>∼⊤</m:t></m:r></m:oMath></m:oMathPara></w:p>"#
-    );
-    let doc = doc_with_body(&body);
-    let (_, diagnostics) = laid_out_runs(&doc);
-    assert!(
-        diagnostics
-            .iter()
-            .all(|message| !message.contains("OfficeMath")),
-        "{diagnostics:?}"
-    );
-    let pdf = pdf_of(&doc);
-    let drawn = pdf.drawn(0);
-    assert!(
-        drawn.iter().any(|piece| piece.text.contains('∼')),
-        "{drawn:#?}"
-    );
-    assert!(drawn.iter().all(|piece| piece.notdef == 0), "{drawn:#?}");
-}
-
 // A w:rPr that tracks an insertion is not formatting the layout draws, in a
 // math run or in a construct's control properties: the equation still says
 // it left something out.
@@ -2790,47 +2764,6 @@ fn title_author_subject_and_keywords_reach_the_document_information() {
 
 // ---- Determinism and other outputs ----
 
-#[test]
-fn the_same_document_converts_to_the_same_bytes() {
-    let build = || {
-        let mut doc = Document::new();
-        doc.set_title("Same bytes");
-        doc.add_paragraph("Heading").style("Heading1");
-        doc.add_paragraph("Plain and ").add_run("bold").bold(true);
-        doc.add_table(2, 2).cell(1, 1).unwrap().set_text("cell");
-        let dot = png(1, 1, &[[9, 9, 9]]);
-        doc.add_picture(&dot, "dot.png", Length::inches(0.5), Length::inches(0.5));
-        doc
-    };
-    // Two documents built apart, and the next session's copy.
-    let first = build().to_pdf_deterministic().unwrap();
-    assert!(
-        first == build().to_pdf_deterministic().unwrap(),
-        "two builds convert differently"
-    );
-    let mut doc = build();
-    let reopened = reopen(&mut doc).to_pdf_deterministic().unwrap();
-    assert!(first == reopened, "a reopened copy converts differently");
-    let archived = doc.to_pdfa_deterministic(PdfConformance::PdfA2b).unwrap();
-    let again = build()
-        .to_pdfa_deterministic(PdfConformance::PdfA2b)
-        .unwrap();
-    assert!(archived == again, "two PDF/A builds differ");
-
-    // to_pdf repeats itself on one machine too, and save_pdf writes its bytes.
-    let plain = doc.to_pdf().unwrap();
-    assert!(
-        plain == build().to_pdf().unwrap(),
-        "two builds convert differently through to_pdf"
-    );
-    let name = format!("oxoffice-docx-pdf-{}.pdf", std::process::id());
-    let path = std::env::temp_dir().join(name);
-    doc.save_pdf(&path).unwrap();
-    let saved = std::fs::read(&path).unwrap();
-    let _ = std::fs::remove_file(&path);
-    assert!(saved == plain, "save_pdf wrote other bytes");
-}
-
 /// How many pixels of `rgb` the 72 DPI image of page 0 holds inside the box
 /// of the drawn text `text`, from its baseline to its font size above it.
 fn pixels_in_text_box(doc: &Document, text: &str, rgb: [u8; 3]) -> usize {
@@ -3336,6 +3269,22 @@ fn a_list_marker_with_a_theme_font_is_drawn_in_the_theme_font() {
     assert_eq!(fonts, ["Carlito", "LiberationSerif"]);
 }
 
+// A run of 160 000 spaces took over a minute to lay out (cost grew with the
+// square of the run: each glyph cluster was found by a scan of the ones before
+// it) and now takes well under a second. The bound is 100 times what the run
+// takes in a debug-assertion build, so a load spike does not trip it and a
+// return of the square does.
+#[test]
+fn a_long_run_of_spaces_lays_out_in_linear_time() {
+    let mut doc = Document::new();
+    doc.add_paragraph(&" ".repeat(160_000));
+    let started = std::time::Instant::now();
+    let pdf = doc.to_pdf_deterministic().unwrap();
+    let elapsed = started.elapsed();
+    assert!(!pdf.is_empty());
+    assert!(elapsed.as_secs() < 20, "{elapsed:?} for 160 000 spaces");
+}
+
 // A font that is not installed is drawn by the bundled face that has its
 // metrics when there is one (Helvetica, Courier), and else by the face of the
 // class the font table gives it: serif for `w:family` roman, sans for swiss,
@@ -3390,5 +3339,76 @@ fn a_missing_font_falls_back_to_a_face_of_its_class() {
             diagnostics.iter().any(|d| d.message.starts_with(&note)),
             "{font}: {diagnostics:?}"
         );
+    }
+}
+
+mod system {
+    use super::*;
+
+    // Word writes a w:rPr in every math run and an m:ctrlPr in every
+    // construct's properties or at the end of an argument: the equation is drawn
+    // whole, with no diagnostic, and a `∼` has a glyph with the bundled fonts.
+    #[test]
+    fn an_equation_with_the_run_formatting_word_writes_is_drawn_whole() {
+        let cambria = r#"<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>"#;
+        let body = format!(
+            r#"<w:p><m:oMathPara xmlns:m="{MATH}"><m:oMath><m:sSub><m:sSubPr><m:ctrlPr>{cambria}</m:ctrlPr></m:sSubPr><m:e><m:r>{cambria}<m:t>y</m:t></m:r><m:ctrlPr>{cambria}</m:ctrlPr></m:e><m:sub><m:r>{cambria}<m:t>i</m:t></m:r></m:sub></m:sSub><m:r>{cambria}<m:t>∼⊤</m:t></m:r></m:oMath></m:oMathPara></w:p>"#
+        );
+        let doc = doc_with_body(&body);
+        let (_, diagnostics) = laid_out_runs(&doc);
+        assert!(
+            diagnostics
+                .iter()
+                .all(|message| !message.contains("OfficeMath")),
+            "{diagnostics:?}"
+        );
+        let pdf = pdf_of(&doc);
+        let drawn = pdf.drawn(0);
+        assert!(
+            drawn.iter().any(|piece| piece.text.contains('∼')),
+            "{drawn:#?}"
+        );
+        assert!(drawn.iter().all(|piece| piece.notdef == 0), "{drawn:#?}");
+    }
+
+    #[test]
+    fn the_same_document_converts_to_the_same_bytes() {
+        let build = || {
+            let mut doc = Document::new();
+            doc.set_title("Same bytes");
+            doc.add_paragraph("Heading").style("Heading1");
+            doc.add_paragraph("Plain and ").add_run("bold").bold(true);
+            doc.add_table(2, 2).cell(1, 1).unwrap().set_text("cell");
+            let dot = png(1, 1, &[[9, 9, 9]]);
+            doc.add_picture(&dot, "dot.png", Length::inches(0.5), Length::inches(0.5));
+            doc
+        };
+        // Two documents built apart, and the next session's copy.
+        let first = build().to_pdf_deterministic().unwrap();
+        assert!(
+            first == build().to_pdf_deterministic().unwrap(),
+            "two builds convert differently"
+        );
+        let mut doc = build();
+        let reopened = reopen(&mut doc).to_pdf_deterministic().unwrap();
+        assert!(first == reopened, "a reopened copy converts differently");
+        let archived = doc.to_pdfa_deterministic(PdfConformance::PdfA2b).unwrap();
+        let again = build()
+            .to_pdfa_deterministic(PdfConformance::PdfA2b)
+            .unwrap();
+        assert!(archived == again, "two PDF/A builds differ");
+
+        // to_pdf repeats itself on one machine too, and save_pdf writes its bytes.
+        let plain = doc.to_pdf().unwrap();
+        assert!(
+            plain == build().to_pdf().unwrap(),
+            "two builds convert differently through to_pdf"
+        );
+        let name = format!("oxoffice-docx-pdf-{}.pdf", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        doc.save_pdf(&path).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(saved == plain, "save_pdf wrote other bytes");
     }
 }

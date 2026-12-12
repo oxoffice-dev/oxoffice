@@ -1049,32 +1049,6 @@ fn a_chart_exports_to_markdown_as_a_data_table() {
     }
 }
 
-#[test]
-#[cfg(feature = "render")]
-fn every_chart_kind_renders_as_a_chart_not_a_placeholder() {
-    let source = data(&["1", "2", "3"], &[("Sales", &[3.0, 7.0, 5.0])]);
-    for kind in EVERY_KIND {
-        let mut prs = blank_deck(1);
-        chart_on(&mut prs, 0, kind, &source);
-        let (png, diagnostics) = prs
-            .render_slide_to_png_with_diagnostics(
-                0,
-                48.0,
-                &[],
-                oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true),
-            )
-            .unwrap();
-        let png = png.expect("the slide renders");
-        assert!(png.starts_with(b"\x89PNG"), "{kind:?}");
-        let chart_notes: Vec<_> = diagnostics
-            .iter()
-            .map(|d| format!("{d:?}"))
-            .filter(|d| d.contains("chart"))
-            .collect();
-        assert!(chart_notes.is_empty(), "{kind:?}: {chart_notes:?}");
-    }
-}
-
 // --- Decks saved by other producers ------------------------------------------
 
 #[test]
@@ -1170,4 +1144,34 @@ fn a_chart_shared_with_a_duplicate_stays_until_its_last_slide_goes() {
 
     prs.remove_slide(0).unwrap();
     assert!(chart_parts(&reopen(&prs)).is_empty());
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    #[cfg(feature = "render")]
+    fn every_chart_kind_renders_as_a_chart_not_a_placeholder() {
+        let source = data(&["1", "2", "3"], &[("Sales", &[3.0, 7.0, 5.0])]);
+        for kind in EVERY_KIND {
+            let mut prs = blank_deck(1);
+            chart_on(&mut prs, 0, kind, &source);
+            let (png, diagnostics) = prs
+                .render_slide_to_png_with_diagnostics(
+                    0,
+                    48.0,
+                    &[],
+                    oxoffice_pptx::PptxRenderOptions::default().with_bundled_fonts_only(true),
+                )
+                .unwrap();
+            let png = png.expect("the slide renders");
+            assert!(png.starts_with(b"\x89PNG"), "{kind:?}");
+            let chart_notes: Vec<_> = diagnostics
+                .iter()
+                .map(|d| format!("{d:?}"))
+                .filter(|d| d.contains("chart"))
+                .collect();
+            assert!(chart_notes.is_empty(), "{kind:?}: {chart_notes:?}");
+        }
+    }
 }

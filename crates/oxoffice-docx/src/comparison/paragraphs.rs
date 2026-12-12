@@ -42,10 +42,83 @@ pub(super) fn compare_body_content(
                 "comparison cannot replace the bookmark marker between paragraphs at {location} with another one: no tracked change records a bookmark"
             )))
         }
-        _ => Err(Error::Other(format!(
-            "comparison cannot replace unlike body structures at {location}"
-        ))),
+        _ => {
+            refuse_changed_alternate_content(
+                raw_body_node(original),
+                raw_body_node(edited),
+                &format!("at {location}"),
+            )?;
+            Err(Error::Other(format!(
+                "comparison cannot replace unlike body structures at {location}"
+            )))
+        }
     }
+}
+
+/// Whether `raw` is an `mc:AlternateContent` holding ordinary content (runs
+/// or paragraphs) rather than a drawing, a picture or an object. The model
+/// reads none of its branches, so a tracked change inside one could be
+/// neither accepted nor rejected. Word writes its text boxes and shapes as
+/// a drawing in one: their boxes compare as stories of their own.
+pub(super) fn ordinary_alternate_content(raw: &[u8]) -> bool {
+    let mut reader = Reader::from_reader(raw);
+    let Ok(Event::Start(root)) = reader.read_event() else {
+        return false;
+    };
+    if root.local_name().as_ref() != b"AlternateContent" {
+        return false;
+    }
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element) | Event::Empty(element))
+                if matches!(
+                    element.local_name().as_ref(),
+                    b"drawing" | b"pict" | b"object"
+                ) =>
+            {
+                return false;
+            }
+            Ok(Event::Eof) | Err(_) => return true,
+            _ => {}
+        }
+    }
+}
+
+fn raw_body_node(content: &BodyContent) -> Option<&[u8]> {
+    match content {
+        BodyContent::RawXml(raw) => Some(raw.as_slice()),
+        _ => None,
+    }
+}
+
+/// The unmodelled children of a paragraph or a cell.
+pub(super) fn raw_children(extra_xml: &[(usize, Vec<u8>)]) -> impl Iterator<Item = &[u8]> {
+    extra_xml.iter().map(|(_, raw)| raw.as_slice())
+}
+
+/// Refuse, naming the construct, when an ordinary `mc:AlternateContent`
+/// (see [`ordinary_alternate_content`]) is in one version and not the
+/// other: changed inside, added or removed. `place` says where, as "at
+/// body/paragraph[2]".
+pub(super) fn refuse_changed_alternate_content<'a>(
+    original: impl IntoIterator<Item = &'a [u8]>,
+    edited: impl IntoIterator<Item = &'a [u8]>,
+    place: &str,
+) -> Result<()> {
+    let original = original
+        .into_iter()
+        .filter(|raw| ordinary_alternate_content(raw))
+        .collect::<Vec<_>>();
+    let edited = edited
+        .into_iter()
+        .filter(|raw| ordinary_alternate_content(raw))
+        .collect::<Vec<_>>();
+    if original == edited {
+        return Ok(());
+    }
+    Err(Error::Other(format!(
+        "comparison cannot track a change inside an mc:AlternateContent holding runs or paragraphs {place}: no tracked change inside one can be accepted or rejected; make the edit outside it"
+    )))
 }
 
 pub(super) fn deleted_body_content(
@@ -59,9 +132,15 @@ pub(super) fn deleted_body_content(
         BodyContent::ContentControl(control) => {
             marked_control(control, "del", None, carried, None, metadata)
         }
-        BodyContent::RawXml(_) => Err(Error::Other(
-            "comparison cannot delete an unmatched opaque body node".to_owned(),
-        )),
+        BodyContent::RawXml(raw) => {
+            let raw = [raw.as_slice()];
+            let none = [];
+            let (original, edited) = (raw, none);
+            refuse_changed_alternate_content(original, edited, "between paragraphs")?;
+            Err(Error::Other(
+                "comparison cannot delete an unmatched opaque body node".to_owned(),
+            ))
+        }
     }
 }
 
@@ -76,9 +155,15 @@ pub(super) fn inserted_body_content(
         BodyContent::ContentControl(control) => {
             marked_control(control, "ins", None, carried, None, metadata)
         }
-        BodyContent::RawXml(_) => Err(Error::Other(
-            "comparison cannot insert an unmatched opaque body node".to_owned(),
-        )),
+        BodyContent::RawXml(raw) => {
+            let raw = [raw.as_slice()];
+            let none = [];
+            let (original, edited) = (none, raw);
+            refuse_changed_alternate_content(original, edited, "between paragraphs")?;
+            Err(Error::Other(
+                "comparison cannot insert an unmatched opaque body node".to_owned(),
+            ))
+        }
     }
 }
 
@@ -440,6 +525,62 @@ pub(super) fn coalesced_paragraphs_equal(
             == coalesced_paragraph_signature(edited, options)
 }
 
+/// The last paragraph of a story on each side, whose boundaries differ: its
+/// mark is the terminator of the story, which neither a deletion nor an
+/// insertion can take, so the one paragraph holds the original's content
+/// deleted and the edited one's inserted, with the changes of its properties.
+fn replaced_final_paragraph(
+    original: &CT_P,
+    edited: &CT_P,
+    original_source: Option<&str>,
+    location: &str,
+    metadata: &mut Metadata<'_>,
+    diagnostics: &mut Vec<ComparisonDiagnostic>,
+) -> Result<String> {
+    let (mut output, closing) = paragraph_shell(original_source)?;
+    output.push_str(&paragraph_properties_xml(
+        original,
+        edited,
+        location,
+        metadata,
+        diagnostics,
+    )?);
+    let mut content = |paragraph: &CT_P, deleted: bool| -> Result<String> {
+        let (mut children, mut published) =
+            paragraph_children_xml(paragraph, deleted, true, metadata)?;
+        place_shared_bookmarks(&mut children, &mut published, deleted, metadata)?;
+        let kind = if deleted { "del" } else { "ins" };
+        crate::revision::tracked_paragraph_children(
+            &children,
+            deleted,
+            false,
+            &published,
+            &mut |content| {
+                metadata
+                    .ids
+                    .revision(kind, metadata.author, metadata.timestamp, content)
+            },
+        )
+    };
+    let (deleted, inserted) = (content(original, true)?, content(edited, false)?);
+    // A bookmark both inputs hold is written once, its start in the insertion
+    // and its end in the deletion, so the insertion comes first.
+    let shared = original.bookmark_markers.iter().any(|marker| {
+        marker
+            .id()
+            .is_some_and(|id| metadata.shared_bookmarks.contains(&id))
+    });
+    if shared {
+        output.push_str(&inserted);
+        output.push_str(&deleted);
+    } else {
+        output.push_str(&deleted);
+        output.push_str(&inserted);
+    }
+    output.push_str(&closing);
+    metadata.ids.generated(output)
+}
+
 pub(super) fn compare_paragraph(
     original: &CT_P,
     edited: &CT_P,
@@ -455,10 +596,27 @@ pub(super) fn compare_paragraph(
     {
         return Ok(source.to_owned());
     }
+    // Only this pair is the last of its story: whatever it holds is not.
+    let final_pair = std::mem::take(&mut metadata.final_pair);
+    refuse_changed_alternate_content(
+        raw_children(&original.extra_xml),
+        raw_children(&edited.extra_xml),
+        &format!("at {location}"),
+    )?;
     let output = (|| -> Result<String> {
         if original.bookmark_markers == edited.bookmark_markers
             && paragraph_boundaries_differ(original, edited, metadata.options)
         {
+            if final_pair {
+                return replaced_final_paragraph(
+                    original,
+                    edited,
+                    original_source,
+                    location,
+                    metadata,
+                    diagnostics,
+                );
+            }
             let deleted = deleted_paragraph(original, false, metadata)?;
             let inserted = inserted_paragraph(edited, false, metadata)?;
             // A bookmark both inputs hold is written once, its start in the

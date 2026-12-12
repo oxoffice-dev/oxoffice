@@ -1,4 +1,4 @@
-//! Text boxes edited, deleted, replaced and reframed.
+//! Text boxes edited, deleted, replaced and reframed, and alternate content.
 
 use super::*;
 
@@ -10,6 +10,7 @@ fn text_box_of_form(form: &str, content: &str) -> String {
     let between = |open: &str, close: &str| &run[run.find(open).unwrap()..run.find(close).unwrap()];
     match form {
         "alternate content" => run,
+        "canvas" | "anchored canvas" => canvas_run(form == "anchored canvas", content),
         "drawing" => format!(
             r#"<w:r>{}</w:r>"#,
             between("<w:drawing>", "</mc:Choice>").replacen(
@@ -29,13 +30,53 @@ fn text_box_of_form(form: &str, content: &str) -> String {
     }
 }
 
+/// A run holding a drawing canvas, as Word writes its flowcharts: a
+/// rectangle holding `content` and an arrow holding no text, inline or
+/// anchored, DrawingML alone.
+fn canvas_run(anchored: bool, content: &str) -> String {
+    let (open, close) = if anchored {
+        (
+            concat!(
+                r#"<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" "#,
+                r#"behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>"#,
+                r#"<wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>"#,
+                r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+                r#"<wp:extent cx="1828800" cy="914400"/><wp:wrapNone/>"#
+            ),
+            "</wp:anchor>",
+        )
+    } else {
+        (
+            r#"<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1828800" cy="914400"/>"#,
+            "</wp:inline>",
+        )
+    };
+    format!(
+        concat!(
+            r#"<w:r><w:drawing xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" "#,
+            r#"xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" "#,
+            r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">{open}"#,
+            r#"<wp:docPr id="2" name="Canvas 2"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas"><wpc:wpc><wpc:bg/><wpc:whole/>"#,
+            r#"<wps:wsp><wps:cNvPr id="3" name="Rectangle 3"/><wps:cNvSpPr/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>"#,
+            r#"<wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"#,
+            r#"<wps:wsp><wps:cNvPr id="5" name="Down Arrow 5"/><wps:cNvSpPr/><wps:spPr><a:prstGeom prst="downArrow"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp>"#,
+            r#"</wpc:wpc></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
+        ),
+        open = open,
+        close = close,
+        content = content,
+    )
+}
+
 #[test]
 fn a_text_box_edited_inside_is_tracked_inside_each_copy_of_the_box() {
     // An edit inside a box is marked inside it, in each copy an alternate
     // content holds, as Word marks it: the redline is valid and resolves to
     // either version, in the body or a header, formatting compared or
-    // ignored. Text typed into an empty box and an edit beside the box as
-    // well compare the same.
+    // ignored, by run or by word, with a drawing inside the box or not, in
+    // a drawing canvas too. Text typed into an empty box and an edit beside
+    // the box as well compare the same.
     let paragraph = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
     let version = |part: &str, before: &str, form: &str, content: &str| {
         let boxed = text_box_of_form(form, content);
@@ -52,18 +93,63 @@ fn a_text_box_edited_inside_is_tracked_inside_each_copy_of_the_box() {
         })
     };
     let (body, header) = ("document.xml", "header1.xml");
-    for (form, case, part, ignore_formatting) in [
-        ("alternate content", "edit inside", body, false),
-        ("alternate content", "typed into an empty box", body, false),
-        ("alternate content", "edit beside too", body, false),
-        ("alternate content", "edit inside", body, true),
-        ("alternate content", "edit inside", header, true),
-        ("drawing", "edit inside", body, false),
-        ("vml", "edit inside", body, false),
+    // A drawing inside the box, beside the edited words.
+    let shape = concat!(
+        r#"<w:r><w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+        r#"<wp:inline distT="0" distB="0" distL="0" distR="0">"#,
+        r#"<wp:extent cx="91440" cy="91440"/><wp:docPr id="40" name="Shape 40"/>"#,
+        r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+        r#"<wps:wsp><wps:cNvSpPr/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    );
+    let (run, word) = (ComparisonGranularity::Run, ComparisonGranularity::Word);
+    for (form, case, part, ignore_formatting, granularity) in [
+        ("alternate content", "edit inside", body, false, run),
+        (
+            "alternate content",
+            "typed into an empty box",
+            body,
+            false,
+            run,
+        ),
+        ("alternate content", "edit beside too", body, false, run),
+        ("alternate content", "edit inside", body, true, run),
+        ("alternate content", "edit inside", header, true, run),
+        (
+            "alternate content",
+            "edit beside a drawing",
+            body,
+            false,
+            word,
+        ),
+        ("drawing", "edit inside", body, false, run),
+        ("drawing", "edit inside", body, false, word),
+        ("drawing", "edit beside a drawing", body, false, run),
+        ("drawing", "edit beside a drawing", body, false, word),
+        ("vml", "edit inside", body, false, run),
+        ("vml", "edit beside a drawing", body, false, word),
+        ("canvas", "edit inside", body, false, word),
+        ("anchored canvas", "edit inside", body, false, run),
+        ("anchored canvas", "edit inside", body, false, word),
+        ("anchored canvas", "edit beside only", body, false, word),
     ] {
         let copies = if form == "alternate content" { 2 } else { 1 };
+        // An edit beside an unchanged box leaves the box as written.
+        let unchanged = case == "edit beside only";
         let (from, to, text) = if case == "typed into an empty box" {
             ("<w:p/>".to_owned(), paragraph("Typed"), "Typed")
+        } else if case == "edit beside only" {
+            let inside = paragraph("Inside the box");
+            (inside.clone(), inside, "Inside the box")
+        } else if case == "edit beside a drawing" {
+            let inside = |text: &str| paragraph(text).replace("</w:p>", &format!("{shape}</w:p>"));
+            (
+                inside("Inside the box"),
+                inside("Within the box"),
+                "Within the box",
+            )
         } else {
             (
                 paragraph("Inside the box"),
@@ -71,14 +157,17 @@ fn a_text_box_edited_inside_is_tracked_inside_each_copy_of_the_box() {
                 "Within the box",
             )
         };
-        let beside = if case == "edit beside too" {
+        let beside = if matches!(case, "edit beside too" | "edit beside only") {
             "After"
         } else {
             "Before"
         };
-        let case = format!("{form}, {case}, {part}, ignore formatting {ignore_formatting}");
+        let case = format!(
+            "{form}, {case}, {part}, ignore formatting {ignore_formatting}, {granularity:?}"
+        );
         let options = ComparisonOptions {
             ignore_formatting,
+            granularity,
             ..ComparisonOptions::default()
         };
         let edited = version(part, beside, form, &to);
@@ -99,12 +188,18 @@ fn a_text_box_edited_inside_is_tracked_inside_each_copy_of_the_box() {
                     .is_some_and(|at| piece[at..].contains("<w:ins "))
             })
             .count();
-        assert_eq!(marked, copies, "{case}: {xml}");
+        assert_eq!(marked, if unchanged { 0 } else { copies }, "{case}: {xml}");
         let (mut accepted, mut rejected) = (accepted(&mut doc), rejected(&mut doc));
+        // The first word is the changed one, whole by run or by word.
+        let first = text.split(' ').next().unwrap();
         let written =
-            |doc: &mut Document| part_xml(doc, part).matches(&format!(">{text}<")).count();
+            |doc: &mut Document| part_xml(doc, part).matches(&format!(">{first}")).count();
         assert_eq!(written(&mut accepted), copies, "{case}");
-        assert_eq!(written(&mut rejected), 0, "{case}");
+        assert_eq!(
+            written(&mut rejected),
+            if unchanged { copies } else { 0 },
+            "{case}"
+        );
         assert_eq!(story_texts(&accepted), story_texts(&edited), "{case}");
         assert_eq!(
             story_texts(&rejected),
@@ -542,5 +637,86 @@ fn a_group_of_text_boxes_compares_inside_each_box_and_beside_it() {
                 "{case}"
             );
         }
+    }
+}
+
+#[test]
+fn an_edit_inside_alternate_content_holding_runs_or_paragraphs_is_refused_naming_it() {
+    // An mc:AlternateContent holding runs or paragraphs is kept as written:
+    // the model reads none of its branches, so a change inside one is
+    // refused with a message naming it, in a paragraph, the body or a cell,
+    // in the choice or the fallback. One holding a text box compares inside
+    // the box.
+    let alternate = |choice: &str, fallback: &str| {
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="w14">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let run = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+    let paragraph = |text: &str| format!("<w:p>{}</w:p>", run(text));
+    let version = |shape: &str, choice: &str, fallback: &str| {
+        let body = match shape {
+            "paragraph" => format!(
+                "<w:p>{}{}</w:p>",
+                run("Before "),
+                alternate(&run(choice), &run(fallback))
+            ),
+            "body" => alternate(&paragraph(choice), &paragraph(fallback)),
+            "body text box" => alternate(
+                &format!(
+                    "<w:p>{}</w:p>",
+                    text_box_of_form("drawing", &paragraph(choice))
+                ),
+                &format!(
+                    "<w:p>{}</w:p>",
+                    text_box_of_form("vml", &paragraph(fallback))
+                ),
+            ),
+            _ => format!(
+                "<w:tbl><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr><w:tc>{}{}</w:tc></w:tr></w:tbl>",
+                paragraph("Cell."),
+                alternate(&paragraph(choice), &paragraph(fallback))
+            ),
+        };
+        doc_with_body(&format!("{body}{}", plain("Tail.")))
+    };
+    for (shape, choice, fallback) in [
+        ("paragraph", "Changed choice", "Fallback"),
+        ("body", "Choice", "Changed fallback"),
+        ("cell", "Changed choice", "Fallback"),
+        ("body text box", "Changed choice", "Changed fallback"),
+    ] {
+        let mut doc = version(shape, "Choice", "Fallback");
+        let edited = version(shape, choice, fallback);
+        let result = doc.compare(&edited, AUTHOR, DATE);
+        if shape == "body text box" {
+            result.unwrap_or_else(|error| panic!("{shape}: {error}"));
+            let mut doc = reopen(&mut doc);
+            assert_eq!(story_texts(&accepted(&mut doc)), story_texts(&edited));
+            continue;
+        }
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("inside an mc:AlternateContent holding runs or paragraphs")
+                && error.contains("make the edit outside it"),
+            "{shape}: {error}"
+        );
+    }
+    // One holding a text box, as DrawingML or VML, is never taken for one
+    // holding runs or paragraphs, even when it is removed whole.
+    for form in ["drawing", "vml"] {
+        let boxed = format!("<w:p>{}</w:p>", text_box_of_form(form, &paragraph("Box")));
+        let mut doc = doc_with_body(&format!(
+            "{}{}",
+            alternate(&boxed, "<w:p/>"),
+            plain("Tail.")
+        ));
+        let error = doc
+            .compare(&doc_with_body(&plain("Tail.")), AUTHOR, DATE)
+            .map_or_else(|error| error.to_string(), |_| String::new());
+        assert!(
+            !error.contains("holding runs or paragraphs"),
+            "{form}: {error}"
+        );
     }
 }

@@ -370,51 +370,6 @@ fn citation_switches_come_inline_or_from_json() {
 }
 
 #[test]
-fn names_are_taken_in_kebab_or_snake_case_and_refused_with_the_known_ones() {
-    let dir = scratch("names");
-    let input = document(&dir, &["Text"]);
-    let input = input.to_str().unwrap();
-    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
-    for (style, name) in [("harvard-anglia", "1.docx"), ("harvard_anglia", "2.docx")] {
-        ok(&["set-style", input, "--style", style, "-o", &path(name)]);
-        assert_eq!(
-            json_of(&["style", &path(name), "--json"])["style"]["name"],
-            "harvard_anglia"
-        );
-    }
-    let error = refused(&["set-style", input, "--style", "apa", "-o", &path("3.docx")]);
-    assert!(error.contains("apa6, chicago, gb7714"), "{error}");
-
-    let mut source = smith();
-    source["kind"] = json!("Book");
-    let source = write_json(&dir, "xml-name.json", &source);
-    let error = refused(&[
-        "add-source",
-        input,
-        "--source",
-        &source,
-        "-o",
-        &path("4.docx"),
-    ]);
-    assert!(error.contains("unknown source kind \"Book\""), "{error}");
-    let mut source = smith();
-    source["contributors"][0]["corporate"] = json!("WHO");
-    let source = write_json(&dir, "both.json", &source);
-    let error = refused(&[
-        "add-source",
-        input,
-        "--source",
-        &source,
-        "-o",
-        &path("5.docx"),
-    ]);
-    assert!(error.contains("either \"people\""), "{error}");
-    assert!(!dir.join("4.docx").exists() && !dir.join("5.docx").exists());
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn bibliography_selectors_and_spaced_citation_switches_reach_the_fields() {
     let dir = scratch("selectors");
     let input = document(&dir, &["First", "Second"]);
@@ -485,4 +440,53 @@ fn bibliography_selectors_and_spaced_citation_switches_reach_the_fields() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn names_are_taken_in_kebab_or_snake_case_and_refused_with_the_known_ones() {
+        let dir = scratch("names");
+        let input = document(&dir, &["Text"]);
+        let input = input.to_str().unwrap();
+        let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+        for (style, name) in [("harvard-anglia", "1.docx"), ("harvard_anglia", "2.docx")] {
+            ok(&["set-style", input, "--style", style, "-o", &path(name)]);
+            assert_eq!(
+                json_of(&["style", &path(name), "--json"])["style"]["name"],
+                "harvard_anglia"
+            );
+        }
+        let error = refused(&["set-style", input, "--style", "apa", "-o", &path("3.docx")]);
+        assert!(error.contains("apa6, chicago, gb7714"), "{error}");
+
+        let mut source = smith();
+        source["kind"] = json!("Book");
+        let source = write_json(&dir, "xml-name.json", &source);
+        let error = refused(&[
+            "add-source",
+            input,
+            "--source",
+            &source,
+            "-o",
+            &path("4.docx"),
+        ]);
+        assert!(error.contains("unknown source kind \"Book\""), "{error}");
+        let mut source = smith();
+        source["contributors"][0]["corporate"] = json!("WHO");
+        let source = write_json(&dir, "both.json", &source);
+        let error = refused(&[
+            "add-source",
+            input,
+            "--source",
+            &source,
+            "-o",
+            &path("5.docx"),
+        ]);
+        assert!(error.contains("either \"people\""), "{error}");
+        assert!(!dir.join("4.docx").exists() && !dir.join("5.docx").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
