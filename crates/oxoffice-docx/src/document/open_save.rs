@@ -1290,6 +1290,10 @@ fn naming_truncated_part(error: impl Into<Error>, part: &str) -> Error {
     };
     if cut_short {
         Error::Other(format!("part {part} ends before its root element closes"))
+    } else if let Error::Oxml(OxmlError::InvalidValue(message)) = &error
+        && message.starts_with("complex fields nested more than")
+    {
+        Error::Other(format!("part {part}: {message}"))
     } else {
         error
     }
