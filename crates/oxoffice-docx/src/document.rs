@@ -1373,16 +1373,6 @@ impl StoryItemSpan {
     }
 }
 
-/// Scans of the current main-part body children.
-///
-/// Each record is the exact child bytes plus the head and tail passed to
-/// `scan_body_block`. Those slices are the scanner input. A field, tab, or
-/// bookmark changes the child bytes, so the next lookup cannot treat the old
-/// record as the same input. A namespace or body-frame change changes the
-/// head or tail and drops the record. Reopen copies this record only when
-/// the reopened part serializes that same head and tail. Each subsequent
-/// lookup aligns exact current child bytes before using any carried fact.
-/// It does not copy model field caches or relationship checks.
 /// What header and footer parts' bytes say about the sections that show
 /// them ([`Document::header_footer_root`]), by part name and kind (footer,
 /// header), with the
@@ -1400,6 +1390,16 @@ pub(crate) struct HeaderFooterRoot {
     root: std::result::Result<Option<(usize, u64)>, String>,
 }
 
+/// Scans of the current main-part body children.
+///
+/// Each record is the exact child bytes plus the head and tail passed to
+/// `scan_body_block`. Those slices are the scanner input. A field, tab, or
+/// bookmark changes the child bytes, so the next lookup cannot treat the old
+/// record as the same input. A namespace or body-frame change changes the
+/// head or tail and drops the record. Reopen copies this record only when
+/// the reopened part serializes that same head and tail. Each subsequent
+/// lookup aligns exact current child bytes before using any carried fact.
+/// It does not copy model field caches or relationship checks.
 #[derive(Clone, Default)]
 struct MainBodyScans {
     head: Vec<u8>,

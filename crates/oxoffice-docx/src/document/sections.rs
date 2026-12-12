@@ -1986,6 +1986,26 @@ mod tests {
         ] {
             document.create_section_story(index, kind, variant).unwrap();
         }
+        // A header part a section cannot show (a footer's root): the third
+        // section's default header is the first one's.
+        let unusable = document
+            .section_story(2, HeaderFooterKind::Header, HdrFtrType::Default)
+            .unwrap()
+            .unwrap()
+            .story()
+            .part_name()
+            .to_owned();
+        document.package.set_part(
+            &unusable,
+            format!(r#"<w:ftr xmlns:w="{W_NS}"><w:p/></w:ftr>"#).into_bytes(),
+        );
+        assert_eq!(
+            document
+                .section_story(2, HeaderFooterKind::Header, HdrFtrType::Default)
+                .unwrap()
+                .map(|story| story.source_section()),
+            Some(0)
+        );
         let table = document.section_story_table().unwrap();
         assert_eq!(table.len(), document.section_count());
         for (index, row) in table.into_iter().enumerate() {

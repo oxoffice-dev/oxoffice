@@ -22,10 +22,12 @@ Measured with the alloc-counter wheel, these are the costs:
   section can show it. That made about 270 typed reads for each call, twice
   for each add. This is not a cost every first edit pays: only header
   edits pay it.
-- **About 14 KB for each header paragraph: a typed read of the part just
-  written**, to check that it can still be shown.
-- **About 5 KB for each header paragraph: a second item scan of the story**,
-  to know where the block was added.
+- **6 KB (a plain paragraph) to 14 KB (a form field) for each header
+  paragraph: a typed read of the part just written**, to check that it can
+  still be shown.
+- **0.4 KB (a plain paragraph) to 5 KB (a form field) for each header
+  paragraph: a second item scan of the story**, to know where the block was
+  added.
 - **About 120 KB for each header paragraph: the Python owner index reads
   every owner of the edited part again** (`WordPieces::read_part`). A story
   location carries its part's fingerprint, so after an edit, every owner of
@@ -41,7 +43,8 @@ Measured with the alloc-counter wheel, these are the costs:
   writes. This holds when the part was usable and the inserted fragment reads
   usable on its own in the part's root, because the typed reader reads each
   child of the root on its own. A debug assertion checks this against the
-  full read.
+  full read. A unit test checks that the read is kept; the band below is
+  too wide to see it.
 - `Document::append_content` (doc hidden) returns the item index of the
   first block it adds. For a header or footer part, it takes that index from
   the insert's own scan.

@@ -2489,10 +2489,26 @@ pub(super) mod tests {
         let mut document = with_header_picture();
         // Twice, the second time on what the first one wrote.
         for kind in [StoryKind::Header, StoryKind::Header] {
-            let story = story_of(&document, kind);
+            // The section story is looked up first, as the binding does.
+            let story = document
+                .section_story(0, HeaderFooterKind::Header, HdrFtrType::Default)
+                .unwrap()
+                .unwrap()
+                .story()
+                .clone();
+            assert_eq!(story, story_of(&document, kind));
             let before = document.story_items(&story).unwrap().len();
             let index = document.append_content(&story, paragraph("added")).unwrap();
             assert_eq!(index, before);
+            // The insert kept the part's read for the bytes it wrote: the
+            // next section story lookup does not read the part again.
+            let xml = document.package.get_part(story.part_name()).unwrap();
+            let content = (xml.len(), structural_fingerprint(xml).unwrap());
+            assert!(
+                document.header_footer_roots.lock().unwrap().0[story.part_name()][1]
+                    .as_ref()
+                    .is_some_and(|(read, root)| *read == content && root.usable)
+            );
             let items = document
                 .story_items(&story_of(&document, kind))
                 .unwrap()
