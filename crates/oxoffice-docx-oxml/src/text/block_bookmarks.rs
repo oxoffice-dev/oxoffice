@@ -46,6 +46,18 @@ impl BlockBookmarks {
         self.paragraphs.extend(Self::attribute(items).paragraphs);
     }
 
+    /// Whether a bookmark start between these blocks has a name `taken`
+    /// accepts, read in one walk that allocates nothing for a paragraph.
+    /// A start no paragraph takes counts too.
+    pub fn any_start_name(content: &[BodyContent], taken: impl FnMut(&str) -> bool) -> bool {
+        let mut probe = StartNameProbe {
+            taken,
+            found: false,
+        };
+        push_blocks(content, &mut probe);
+        probe.found
+    }
+
     /// The names of the bookmark starts between blocks.
     pub fn start_names(&self) -> impl Iterator<Item = &str> {
         self.paragraphs
@@ -325,6 +337,19 @@ struct MarkerProbe(bool);
 impl<'a> ItemSink<'a> for MarkerProbe {
     fn push(&mut self, item: BlockItem<'a>) {
         self.0 |= matches!(item, BlockItem::Marker(..));
+    }
+}
+
+struct StartNameProbe<F> {
+    taken: F,
+    found: bool,
+}
+
+impl<'a, F: FnMut(&str) -> bool> ItemSink<'a> for StartNameProbe<F> {
+    fn push(&mut self, item: BlockItem<'a>) {
+        if let BlockItem::Marker(true, _, Some(name)) = item {
+            self.found = self.found || (self.taken)(&name);
+        }
     }
 }
 

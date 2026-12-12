@@ -216,15 +216,13 @@ impl Document {
 
 impl Document {
     /// Whether a bookmark start of the main story already has `name`, in
-    /// any case: the names [`Self::bookmarks`] lists, read without their
-    /// ranges and text, and without allocating for a paragraph.
+    /// any case: the names [`Self::bookmarks`] lists (and a start between
+    /// blocks no paragraph takes), read without their ranges and text, and
+    /// without allocating for a paragraph.
     fn main_story_bookmark_name_taken(&self, name: &str) -> bool {
         let same = |existing: &str| oxoffice_docx_oxml::text::same_bookmark_name(existing, name);
         let content = &self.document.body.content;
-        if oxoffice_docx_oxml::text::BlockBookmarks::of_blocks(content)
-            .start_names()
-            .any(same)
-        {
+        if oxoffice_docx_oxml::text::BlockBookmarks::any_start_name(content, same) {
             return true;
         }
         let mut taken = false;
