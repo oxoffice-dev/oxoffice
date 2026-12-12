@@ -2726,3 +2726,38 @@ fn fields_nested_past_the_limit_are_refused_and_those_within_it_read() {
         "{error}"
     );
 }
+
+// The refusal names the part it came from, whichever story holds the fields.
+#[test]
+fn fields_nested_past_the_limit_in_a_header_or_a_note_name_their_part() {
+    for (part, end_tag) in [("header", "</w:hdr>"), ("footnotes", "</w:footnote>")] {
+        let mut doc = doc_with(&["body"]);
+        doc.set_header("h");
+        let id = doc.add_footnote("n");
+        doc.paragraph_mut(0).unwrap().add_footnote_ref(id);
+        let bytes = doc.to_bytes().unwrap();
+        let name = crate::support::package_parts(&bytes)
+            .into_keys()
+            .find(|name| name.starts_with("word/") && name.contains(part))
+            .map(|name| format!("/{name}"))
+            .unwrap_or_else(|| panic!("a {part} part"));
+        let mut package =
+            oxoffice_opc::OpcPackage::from_reader(std::io::Cursor::new(bytes)).unwrap();
+        let xml = String::from_utf8(package.get_part(&name).unwrap().to_vec()).unwrap();
+        let end = xml.rfind(end_tag).expect("the end of the story");
+        let deep = format!("{}{}{}", &xml[..end], nested_if_fields(33), &xml[end..]);
+        package.set_part(&name, deep.into_bytes());
+        let mut out = std::io::Cursor::new(Vec::new());
+        package.write_to(&mut out).unwrap();
+        let error = Document::from_bytes(&out.into_inner())
+            .unwrap()
+            .fields()
+            .err()
+            .unwrap_or_else(|| panic!("33 nested fields in {part} are refused"))
+            .to_string();
+        assert!(
+            error.contains("nested more than 32 deep") && error.contains(&name),
+            "{error}"
+        );
+    }
+}

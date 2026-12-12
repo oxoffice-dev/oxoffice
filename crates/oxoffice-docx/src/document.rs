@@ -376,6 +376,7 @@ mod fragment_sources;
 mod main_source;
 mod nested_element_routes;
 mod open_save;
+pub(crate) use open_save::naming_truncated_part;
 mod owner_snapshots;
 mod read_budget;
 pub use owner_snapshots::resolved_xml_events;

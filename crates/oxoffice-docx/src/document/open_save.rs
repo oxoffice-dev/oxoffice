@@ -1277,7 +1277,7 @@ impl Document {
 
 /// A part cut short names the part and what is wrong, never the reader's
 /// internal wrapper element or a bare syntax error.
-fn naming_truncated_part(error: impl Into<Error>, part: &str) -> Error {
+pub(crate) fn naming_truncated_part(error: impl Into<Error>, part: &str) -> Error {
     use oxoffice_docx_oxml::OxmlError;
     use quick_xml::errors::SyntaxError;
     let error = error.into();
