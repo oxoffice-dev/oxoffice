@@ -185,9 +185,11 @@ from the decision above. The measures decided each difference.
   release: the release workflow runs them itself, beside its builds, and
   commits, tags and publishes nothing unless they are green. Decisions 4
   and 7 are not taken as written.
-- **Linux**: Rust in four shards and the render leg (not folded: under
-  nextest every render test would render the corpus again); Python in five
-  shards and a leg for each of the two guide files.
+- **Linux**: Rust in five shards and the render leg (not folded: under
+  nextest every render test would render the corpus again); Python in six
+  shards and three legs for the two guide files (the Word examples apart).
+  The legs are written in the workflow, no job computes them, so that
+  they start with the run; a lint step refuses shards that are not whole.
 - **System tests** are `mod system` blocks in the test files (Rust) and a
   list of files in `conftest.py` (Python), not a `tests/system` folder: a
   test stays beside the tests of its subject. 59 Rust tests (57 on Windows)
@@ -204,24 +206,32 @@ from the decision above. The measures decided each difference.
 - **The whole suites on macOS and Windows** run at the release and on
   demand (`ci.yml` with `whole`), on the test build; the release wheels are
   installed and exercised on each platform by the release as before.
-- **One job is over five minutes**: the leg of `test_guide_examples.py`,
-  about six. One of its tests runs the 390 blocks of the Word examples, about
-  575 CPU seconds on a runner, 230 s at best on four CPUs, after 105 s of
-  wheel build. No arrangement of legs brings it under five minutes; its
-  blocks have to be shared between two runners or made cheaper.
+- **A run takes about six minutes, not five.** No test job is over five
+  minutes (the Word examples of the guide, 363 s in one leg, have a leg of
+  their own: 248 s). But every job first builds the workspace's crates
+  again, 100 to 165 s (the cache keeps the third-party crates only), which
+  leaves two to three minutes of tests a job and no margin for a runner
+  30 % slower than the last. The JavaScript chain is the longest: the
+  package build (250 to 290 s), then the checks in a browser on a second
+  runner (about a minute). Under five minutes needs the workspace's crates
+  out of every job's build (a compile cache): #1000.
+- **Light optimisation of the test build is not taken**: opt-level 1 for
+  the workspace's crates makes their build 3.2 times longer (56 s to 177 s
+  on four CPUs), more than the tests gain.
 
 A run on a commit, before and after (seconds, the longest job of each
 kind, caches warm):
 
 | | Before | After |
 | --- | --- | --- |
-| Python, Linux | 517 | 303 (guide examples: 363) |
-| Rust, Linux | 310 | 282 |
-| Rust, macOS and Windows | 350, 339 | 94, 158 |
-| Python, macOS and Windows | 182, 189 | 181, 169 |
+| Python, Linux | 517 | 301 (guide legs: 248, 180, 211) |
+| Rust, Linux | 310 | 280 |
+| Rust, macOS and Windows | 350, 339 | 97, 265 |
+| Python, macOS and Windows | 182, 189 | 213, 241 |
 | Timings | 310 | gone |
-| JavaScript, build then checks | 255 + 104 | 250 + 64 |
+| JavaScript, build then checks | 255 + 104 | 291 + 57 |
 | Push to `main`, longest job | 794 (Windows, whole suite) | as a pull request |
+| A run, start to end | about 9 min (pull request), 13 to 17 (`main`) | about 6 min |
 
 ## Links
 
