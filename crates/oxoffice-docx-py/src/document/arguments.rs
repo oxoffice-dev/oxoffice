@@ -383,7 +383,16 @@ pub(super) fn given_or_current_length(
 
 /// Fillable forms need the accepted view: a field value would mix inserted
 /// and deleted text. Refused here, before Rust, like the other clashes.
-pub(super) fn check_fillable_forms(fillable_forms: bool, revision_view: &str) -> PyResult<bool> {
+pub(super) fn check_fillable_forms(
+    fillable_forms: bool,
+    revision_view: &str,
+    comments: &str,
+) -> PyResult<bool> {
+    if fillable_forms && comments == "margin" {
+        return Err(PyValueError::new_err(
+            "comments in a margin and fillable forms exclude each other",
+        ));
+    }
     if fillable_forms && revision_view == "tracked" {
         return Err(PyValueError::new_err(
             "fillable_forms applies only with revision_view=\"accepted\"",
@@ -411,7 +420,17 @@ pub(super) fn with_font_switches(
 pub(super) fn parse_render_options(
     revision_view: &str,
     revision_style: &str,
+    comments: &str,
 ) -> PyResult<oxoffice_docx::RenderOptions> {
+    let comments = match comments {
+        "none" => oxoffice_docx::CommentsDisplay::None,
+        "margin" => oxoffice_docx::CommentsDisplay::Margin,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unknown comments display {other:?}, expected none or margin"
+            )));
+        }
+    };
     let revision_view = match revision_view {
         "accepted" => oxoffice_docx::RevisionView::Accepted,
         "tracked" => oxoffice_docx::RevisionView::Tracked,
@@ -439,7 +458,8 @@ pub(super) fn parse_render_options(
     }
     Ok(oxoffice_docx::RenderOptions::default()
         .with_revision_view(revision_view)
-        .with_revision_style(revision_style))
+        .with_revision_style(revision_style)
+        .with_comments(comments))
 }
 
 pub(super) fn parse_raster_format(

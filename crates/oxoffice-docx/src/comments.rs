@@ -412,6 +412,11 @@ impl CommentRef<'_> {
         self.parent_id
     }
 
+    /// The typed comment this handle reads.
+    pub(crate) fn model(&self) -> &CT_Comment {
+        self.inner
+    }
+
     /// `None` when this comment has no `commentsExtended` entry.
     /// A present entry with no `w15:done` is `Some(false)`.
     pub fn resolved(&self) -> Option<bool> {

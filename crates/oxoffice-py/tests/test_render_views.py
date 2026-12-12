@@ -55,3 +55,20 @@ def test_pptx_changed_slides_and_contact_sheet():
     after.slides[1].shapes[0].text_frame.text = "edited"
     assert after.changed_slides(before) == [1]
     assert png_size(after.contact_sheet(max_size=500))[0] <= 500
+
+
+def test_docx_comments_in_the_margin_render_and_refuse_bad_values():
+    doc = oxdocx.Document()
+    doc.add_paragraph("Commented words in a paragraph.")
+    doc.add_comment_on_text("words", author="Ada", text="Check this", undated=True)
+    plain = doc.to_pdf(bundled_fonts_only=True)
+    margin = doc.to_pdf(comments="margin", bundled_fonts_only=True)
+    assert margin.startswith(b"%PDF") and margin != plain
+    assert doc.to_pdf(comments="none", bundled_fonts_only=True) == plain
+    for call, kwargs in (
+        (doc.to_pdf, {"comments": "bogus"}),
+        (doc.to_pdf, {"comments": "margin", "fillable_forms": True}),
+        (doc.render_all_pages, {"comments": "bogus"}),
+    ):
+        with pytest.raises(ValueError, match="comments"):
+            call(**kwargs)

@@ -30,6 +30,24 @@ pub struct RenderOptions {
     /// empty signature field. Image rendering draws the controls as usual,
     /// and the tracked view refuses this option.
     pub fillable_forms: bool,
+    /// How the comments print. By default they do not; [`CommentsDisplay::Margin`]
+    /// prints them in a pane on the right of each page, as Word prints its
+    /// markup: the page shrinks to make room on the same paper. Exclusive
+    /// with `fillable_forms`.
+    pub comments: CommentsDisplay,
+}
+
+/// How a render prints the comments of a document.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CommentsDisplay {
+    /// The comments do not print.
+    #[default]
+    None,
+    /// Each comment prints in a balloon in a pane on the right of the page,
+    /// joined to the start of its range by a dashed line. Every page shrinks
+    /// to leave room for the pane on the same paper, as in Word.
+    Margin,
 }
 
 impl RenderOptions {
@@ -57,6 +75,12 @@ impl RenderOptions {
         self
     }
 
+    /// These options with `comments` set.
+    pub const fn with_comments(mut self, comments: CommentsDisplay) -> Self {
+        self.comments = comments;
+        self
+    }
+
     /// These options with `fillable_forms` set.
     pub const fn with_fillable_forms(mut self, fillable_forms: bool) -> Self {
         self.fillable_forms = fillable_forms;
@@ -68,6 +92,11 @@ impl RenderOptions {
 /// inserted and deleted text.
 pub(super) const FILLABLE_FORMS_NEED_ACCEPTED_VIEW: &str =
     "fillable forms need the accepted revision view, not the tracked one";
+
+/// Why comments in a margin refuse fillable forms: the widgets would not
+/// follow the shrunk page.
+pub(super) const COMMENTS_MARGIN_EXCLUDES_FORMS: &str =
+    "comments in a margin and fillable forms exclude each other";
 
 /// The refusal for an explicit system-font request on a feature-off build.
 pub(super) const SYSTEM_FONTS_UNAVAILABLE: &str =

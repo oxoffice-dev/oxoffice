@@ -169,6 +169,50 @@ fn wrap_side(wrap: &PlacedWrap, text_left: f64, text_right: f64) -> Option<(bool
     (reserve > 0.0).then_some((on_the_left, reserve))
 }
 
+/// The narrowest strip beside a float Word still sets a line in, in points.
+/// A float that leaves less of the line than this keeps the text off its band
+/// altogether and the line starts below it, rather than one word per line.
+const MIN_WRAP_CHANNEL: f64 = 1.0;
+
+/// Where a line at `line_top` starts once the floats that close its band are
+/// cleared: its own top when a channel is left, else the bottom of the
+/// floats that share the band. Floats on one side overlap, so the widest of
+/// a side counts.
+fn below_closed_channel(
+    wraps: &[PlacedWrap],
+    mut line_top: f64,
+    line_height: f64,
+    text_left: f64,
+    text_right: f64,
+) -> f64 {
+    // Each pass moves below at least one more float, so this many end it.
+    for _ in 0..=wraps.len() {
+        let (mut left, mut right, mut bottom) = (0.0_f64, 0.0_f64, line_top);
+        for wrap in wraps
+            .iter()
+            .filter(|wrap| wrap.wrap != WrapType::TopAndBottom)
+            .filter(|wrap| {
+                wrap.keep_out_top() < line_top + line_height && wrap.keep_out_bottom() > line_top
+            })
+        {
+            let Some((on_the_left, reserve)) = wrap_side(wrap, text_left, text_right) else {
+                continue;
+            };
+            if on_the_left {
+                left = left.max(reserve);
+            } else {
+                right = right.max(reserve);
+            }
+            bottom = bottom.max(wrap.keep_out_bottom());
+        }
+        if text_right - text_left - left - right >= MIN_WRAP_CHANNEL || bottom == line_top {
+            break;
+        }
+        line_top = bottom;
+    }
+    line_top
+}
+
 #[allow(clippy::too_many_arguments)]
 fn line_reservations(
     para: &ParagraphBlock,
@@ -241,6 +285,10 @@ fn line_reservations(
                 if line_top == previous {
                     break;
                 }
+            }
+            if policy == WrapReflowPolicy::Furniture {
+                line_top =
+                    below_closed_channel(wraps, line_top, line.height, text_left, text_right);
             }
             let gap = line_top - before;
             if index == 0 {

@@ -3,6 +3,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod block;
+pub mod comment_margin;
 mod convert;
 pub mod engine;
 mod forms;

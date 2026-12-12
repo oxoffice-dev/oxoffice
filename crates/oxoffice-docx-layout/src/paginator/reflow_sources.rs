@@ -278,10 +278,13 @@ pub(super) fn conditional_hyphen_visual_items(
                         }
                         direction => direction,
                     };
+                    // A text with no letter that says its direction, in a
+                    // paragraph that does not say its own, reads left to
+                    // right, as Word has it.
                     let prefix_index = match direction {
                         oxoffice_layout::TextDirection::RightToLeft => index.checked_add(1),
-                        oxoffice_layout::TextDirection::LeftToRight => index.checked_sub(1),
-                        oxoffice_layout::TextDirection::Auto => unreachable!("Auto was resolved"),
+                        oxoffice_layout::TextDirection::LeftToRight
+                        | oxoffice_layout::TextDirection::Auto => index.checked_sub(1),
                     };
                     let Some(prefix_source) = prefix_index
                         .and_then(|prefix_index| line_items.get(prefix_index))
