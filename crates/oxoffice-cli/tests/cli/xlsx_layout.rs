@@ -94,36 +94,6 @@ fn columns_autofit_writes_the_width_the_cells_need_and_says_it() {
 }
 
 #[test]
-fn rows_autofit_gives_a_wrapped_row_its_height() {
-    let dir = std::env::temp_dir().join(format!("oxoffice-cli-xlsx-rowfit-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
-    let (start, set, fitted) = (path("a.xlsx"), path("b.xlsx"), path("c.xlsx"));
-    run(&["new", "-o", &start]);
-    run(&["set", &start, "A1", "a\nb\nc", "-o", &set]);
-    let map = path("map.json");
-    fs::write(&map, r#"[{"range": "A1", "style": {"wrap_text": true}}]"#).unwrap();
-    run(&["edit", &set, "--map", &map, "-o", &start, "--force"]);
-    let output = run(&["rows", &start, "1:2", "autofit", "-o", &fitted]);
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("1 47.25"),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    // The same fit as an entry of `edit`, which was built and never applied.
-    fs::write(&map, r#"[{"rows": "1:2", "autofit": true}]"#).unwrap();
-    let output = run(&["edit", &start, "--map", &map, "-o", &fitted, "--force"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let grid: Value = serde_json::from_slice(&run(&["grid", "--json", &fitted]).stdout).unwrap();
-    assert_eq!(grid["sheets"][0]["rows"][0]["height"], 47.25);
-}
-
-#[test]
 fn columns_width_counts_the_digit_of_the_normal_font() {
     use std::io::{Read, Write};
 
@@ -160,4 +130,40 @@ fn columns_width_counts_the_digit_of_the_normal_font() {
     let column = &grid["sheets"][0]["columns"][0];
     assert_eq!(column["stored_width"], 10.5546875);
     assert_eq!(column["width"], 10.0);
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn rows_autofit_gives_a_wrapped_row_its_height() {
+        let dir =
+            std::env::temp_dir().join(format!("oxoffice-cli-xlsx-rowfit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+        let (start, set, fitted) = (path("a.xlsx"), path("b.xlsx"), path("c.xlsx"));
+        run(&["new", "-o", &start]);
+        run(&["set", &start, "A1", "a\nb\nc", "-o", &set]);
+        let map = path("map.json");
+        fs::write(&map, r#"[{"range": "A1", "style": {"wrap_text": true}}]"#).unwrap();
+        run(&["edit", &set, "--map", &map, "-o", &start, "--force"]);
+        let output = run(&["rows", &start, "1:2", "autofit", "-o", &fitted]);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("1 47.25"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // The same fit as an entry of `edit`, which was built and never applied.
+        fs::write(&map, r#"[{"rows": "1:2", "autofit": true}]"#).unwrap();
+        let output = run(&["edit", &start, "--map", &map, "-o", &fitted, "--force"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let grid: Value =
+            serde_json::from_slice(&run(&["grid", "--json", &fitted]).stdout).unwrap();
+        assert_eq!(grid["sheets"][0]["rows"][0]["height"], 47.25);
+    }
 }

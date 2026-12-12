@@ -35,7 +35,9 @@ read the section.
    [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-agent-guide).
 4. **Tests come with the change.** Name a test after the behaviour, never
    after a ticket. Run what you touched locally; CI runs the unit,
-   integration and Python tests.
+   integration and Python tests. A test that reaches the operating system
+   goes in a `mod system` block (Rust) or a file of the `SYSTEM` list
+   (Python); every CI job stays under five minutes ([docs/CI.md](docs/CI.md)).
 5. **Exclude the Python crates from workspace `cargo test`**, they cannot link
    a test binary.
 6. **Never open documents in Word, PowerPoint or another GUI app** and leave

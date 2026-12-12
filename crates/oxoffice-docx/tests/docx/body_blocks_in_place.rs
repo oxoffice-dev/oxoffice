@@ -87,30 +87,6 @@ fn blocks_the_staged_route_reconciles_are_not_removed_in_place() {
 }
 
 #[test]
-fn a_comment_range_keeps_the_staged_route() {
-    let mut doc = Document::new();
-    doc.add_paragraph("plain");
-    doc.add_paragraph("commented");
-    let range = oxoffice_docx::RunRange {
-        start: oxoffice_docx::RunPosition {
-            body_index: 1,
-            run_index: 0,
-        },
-        end: oxoffice_docx::RunPosition {
-            body_index: 1,
-            run_index: 0,
-        },
-    };
-    doc.add_comment(range, "Reviewer", Some("RV"), "a comment")
-        .unwrap();
-    let mut doc = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
-    let before = doc.to_bytes().unwrap();
-    assert!(doc.remove_body_blocks_in_place(1, 2).unwrap().is_none());
-    assert!(doc.pop_body_block_in_place(1).unwrap().is_none());
-    assert_eq!(doc.to_bytes().unwrap(), before);
-}
-
-#[test]
 fn a_block_popped_in_place_is_the_fragment_the_staged_route_takes() {
     for slot in 0..5 {
         let mut staged = body();
@@ -124,5 +100,33 @@ fn a_block_popped_in_place_is_the_fragment_the_staged_route_takes() {
             "slot {slot}:\n{fragment:?}\n{expected:?}"
         );
         assert_eq!(local.to_bytes().unwrap(), staged.to_bytes().unwrap());
+    }
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn a_comment_range_keeps_the_staged_route() {
+        let mut doc = Document::new();
+        doc.add_paragraph("plain");
+        doc.add_paragraph("commented");
+        let range = oxoffice_docx::RunRange {
+            start: oxoffice_docx::RunPosition {
+                body_index: 1,
+                run_index: 0,
+            },
+            end: oxoffice_docx::RunPosition {
+                body_index: 1,
+                run_index: 0,
+            },
+        };
+        doc.add_comment(range, "Reviewer", Some("RV"), "a comment")
+            .unwrap();
+        let mut doc = Document::from_bytes(&doc.to_bytes().unwrap()).unwrap();
+        let before = doc.to_bytes().unwrap();
+        assert!(doc.remove_body_blocks_in_place(1, 2).unwrap().is_none());
+        assert!(doc.pop_body_block_in_place(1).unwrap().is_none());
+        assert_eq!(doc.to_bytes().unwrap(), before);
     }
 }

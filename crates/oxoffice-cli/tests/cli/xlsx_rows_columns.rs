@@ -97,38 +97,6 @@ fn rows_and_columns_are_inserted_and_deleted_with_their_references_and_a_refusal
 }
 
 #[test]
-fn an_edit_map_inserts_and_deletes_rows_and_columns() {
-    let dir = scratch("edit");
-    let input = dir.join("in.xlsx");
-    let new = oxoffice(&["new", "-o", input.to_str().unwrap()]);
-    assert!(new.status.success(), "{}", stderr(&new));
-    let map = dir.join("map.json");
-    fs::write(
-        &map,
-        json!([
-            {"cell": "A1", "formula": "B2+C3"},
-            {"insert_rows": "2"},
-            {"insert_columns": "C:C"},
-            {"delete_rows": "1"},
-        ])
-        .to_string(),
-    )
-    .unwrap();
-    let out = dir.join("out.xlsx");
-    let edited = oxoffice(&[
-        "edit",
-        input.to_str().unwrap(),
-        "--map",
-        map.to_str().unwrap(),
-        "-o",
-        out.to_str().unwrap(),
-    ]);
-    assert!(edited.status.success(), "{}", stderr(&edited));
-    // The cell with the formula went with the first row.
-    assert!(formulas(&out).is_empty());
-}
-
-#[test]
 fn rows_are_copied_by_the_command_and_by_an_edit_map_entry_and_a_refusal_writes_nothing() {
     let dir = scratch("copy");
     let path = |name: &str| dir.join(name);
@@ -247,4 +215,40 @@ fn diff_aligns_the_rows_inserted_between_two_versions_unless_told_not_to() {
         !plain.contains("rows_inserted") && plain.contains("A4"),
         "{plain}"
     );
+}
+
+mod system {
+    use super::*;
+
+    #[test]
+    fn an_edit_map_inserts_and_deletes_rows_and_columns() {
+        let dir = scratch("edit");
+        let input = dir.join("in.xlsx");
+        let new = oxoffice(&["new", "-o", input.to_str().unwrap()]);
+        assert!(new.status.success(), "{}", stderr(&new));
+        let map = dir.join("map.json");
+        fs::write(
+            &map,
+            json!([
+                {"cell": "A1", "formula": "B2+C3"},
+                {"insert_rows": "2"},
+                {"insert_columns": "C:C"},
+                {"delete_rows": "1"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let out = dir.join("out.xlsx");
+        let edited = oxoffice(&[
+            "edit",
+            input.to_str().unwrap(),
+            "--map",
+            map.to_str().unwrap(),
+            "-o",
+            out.to_str().unwrap(),
+        ]);
+        assert!(edited.status.success(), "{}", stderr(&edited));
+        // The cell with the formula went with the first row.
+        assert!(formulas(&out).is_empty());
+    }
 }

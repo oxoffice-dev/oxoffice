@@ -342,63 +342,6 @@ fn a_signed_deck_with_a_slide_inserted_in_place_and_kept_marks_its_signature_inv
         .unwrap()));
 }
 
-#[cfg(unix)]
-#[test]
-fn the_replaced_source_keeps_its_mode() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let scratch = Scratch::new("mode");
-    let path = scratch.deck("deck.pptx");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-    let prs = Presentation::open(&path).unwrap();
-    prs.save_with_options(
-        &path,
-        SaveOptions {
-            overwrite_source: true,
-        },
-    )
-    .unwrap();
-    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o640);
-}
-
-#[cfg(feature = "agile-encryption")]
-#[test]
-fn save_encrypted_refuses_the_file_the_presentation_was_opened_from_unless_asked() {
-    let scratch = Scratch::new("encrypted-source");
-    let path = scratch.deck("deck.pptx");
-    let before = fs::read(&path).unwrap();
-    let prs = Presentation::open(&path).unwrap();
-    assert!(matches!(
-        prs.save_encrypted(&path, "secret"),
-        Err(Error::OverwritesSource { .. })
-    ));
-    assert_eq!(fs::read(&path).unwrap(), before);
-    prs.save_encrypted_with_options(
-        &path,
-        "secret",
-        oxoffice_pptx::SaveOptions {
-            overwrite_source: true,
-        },
-    )
-    .unwrap();
-    // The digest of an encrypted source is of the encrypted file.
-    let opened = Presentation::open_encrypted(&path, "secret").unwrap();
-    let options = SaveOptions {
-        overwrite_source: true,
-    };
-    for _ in 0..2 {
-        opened
-            .save_encrypted_with_options(&path, "secret", options)
-            .unwrap();
-    }
-    fs::write(&path, b"another writer").unwrap();
-    assert!(matches!(
-        opened.save_encrypted_with_options(&path, "secret", options),
-        Err(Error::SourceChanged { .. })
-    ));
-}
-
 /// What someone else does to the source between the open and the save.
 enum Elsewhere {
     Nothing,
@@ -406,54 +349,6 @@ enum Elsewhere {
     TouchesOnly,
     ReplacesByRename,
     Deletes,
-}
-
-#[test]
-fn a_save_over_the_source_needs_the_file_to_hold_what_was_opened() {
-    use Elsewhere::*;
-    let theirs = fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/corpus/files/powerpoint/pitch.pptx"),
-    )
-    .unwrap();
-    let options = SaveOptions {
-        overwrite_source: true,
-    };
-    for (name, change, refused) in [
-        ("unchanged", Nothing, false),
-        ("rewritten with other content", Rewrites, true),
-        ("rewritten with the same bytes", TouchesOnly, false),
-        ("replaced by a rename", ReplacesByRename, true),
-        ("deleted", Deletes, false),
-    ] {
-        let scratch = Scratch::new("changed-source");
-        let path = scratch.deck("deck.pptx");
-        let original = fs::read(&path).unwrap();
-        let mut prs = Presentation::open(&path).unwrap();
-        prs.add_slide(0).unwrap();
-        match change {
-            Nothing => {}
-            Rewrites => fs::write(&path, &theirs).unwrap(),
-            TouchesOnly => fs::write(&path, &original).unwrap(),
-            ReplacesByRename => {
-                let staged = scratch.0.join("theirs.tmp");
-                fs::write(&staged, &theirs).unwrap();
-                fs::rename(&staged, &path).unwrap();
-            }
-            Deletes => fs::remove_file(&path).unwrap(),
-        }
-        let saved = prs.save_with_options(&path, options);
-        if refused {
-            assert!(matches!(saved, Err(Error::SourceChanged { .. })), "{name}");
-            assert_eq!(fs::read(&path).unwrap(), theirs, "{name}");
-            continue;
-        }
-        saved.expect(name);
-        assert_eq!(fs::read(&path).unwrap(), prs.to_bytes().unwrap(), "{name}");
-        // The save is the new source: a second one passes.
-        prs.add_slide(0).unwrap();
-        prs.save_with_options(&path, options).expect(name);
-    }
 }
 
 #[test]
@@ -548,5 +443,114 @@ fn a_new_presentation_and_one_from_plain_bytes_keep_the_password_of_save_encrypt
         let plain = path.with_file_name(format!("{name}-plain.pptx"));
         prs.save(&plain).unwrap();
         assert!(Presentation::open(&plain).is_ok(), "{name}");
+    }
+}
+
+mod system {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_replaced_source_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let scratch = Scratch::new("mode");
+        let path = scratch.deck("deck.pptx");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        let prs = Presentation::open(&path).unwrap();
+        prs.save_with_options(
+            &path,
+            SaveOptions {
+                overwrite_source: true,
+            },
+        )
+        .unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+    }
+
+    #[cfg(feature = "agile-encryption")]
+    #[test]
+    fn save_encrypted_refuses_the_file_the_presentation_was_opened_from_unless_asked() {
+        let scratch = Scratch::new("encrypted-source");
+        let path = scratch.deck("deck.pptx");
+        let before = fs::read(&path).unwrap();
+        let prs = Presentation::open(&path).unwrap();
+        assert!(matches!(
+            prs.save_encrypted(&path, "secret"),
+            Err(Error::OverwritesSource { .. })
+        ));
+        assert_eq!(fs::read(&path).unwrap(), before);
+        prs.save_encrypted_with_options(
+            &path,
+            "secret",
+            oxoffice_pptx::SaveOptions {
+                overwrite_source: true,
+            },
+        )
+        .unwrap();
+        // The digest of an encrypted source is of the encrypted file.
+        let opened = Presentation::open_encrypted(&path, "secret").unwrap();
+        let options = SaveOptions {
+            overwrite_source: true,
+        };
+        for _ in 0..2 {
+            opened
+                .save_encrypted_with_options(&path, "secret", options)
+                .unwrap();
+        }
+        fs::write(&path, b"another writer").unwrap();
+        assert!(matches!(
+            opened.save_encrypted_with_options(&path, "secret", options),
+            Err(Error::SourceChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn a_save_over_the_source_needs_the_file_to_hold_what_was_opened() {
+        use Elsewhere::*;
+        let theirs = fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/corpus/files/powerpoint/pitch.pptx"),
+        )
+        .unwrap();
+        let options = SaveOptions {
+            overwrite_source: true,
+        };
+        for (name, change, refused) in [
+            ("unchanged", Nothing, false),
+            ("rewritten with other content", Rewrites, true),
+            ("rewritten with the same bytes", TouchesOnly, false),
+            ("replaced by a rename", ReplacesByRename, true),
+            ("deleted", Deletes, false),
+        ] {
+            let scratch = Scratch::new("changed-source");
+            let path = scratch.deck("deck.pptx");
+            let original = fs::read(&path).unwrap();
+            let mut prs = Presentation::open(&path).unwrap();
+            prs.add_slide(0).unwrap();
+            match change {
+                Nothing => {}
+                Rewrites => fs::write(&path, &theirs).unwrap(),
+                TouchesOnly => fs::write(&path, &original).unwrap(),
+                ReplacesByRename => {
+                    let staged = scratch.0.join("theirs.tmp");
+                    fs::write(&staged, &theirs).unwrap();
+                    fs::rename(&staged, &path).unwrap();
+                }
+                Deletes => fs::remove_file(&path).unwrap(),
+            }
+            let saved = prs.save_with_options(&path, options);
+            if refused {
+                assert!(matches!(saved, Err(Error::SourceChanged { .. })), "{name}");
+                assert_eq!(fs::read(&path).unwrap(), theirs, "{name}");
+                continue;
+            }
+            saved.expect(name);
+            assert_eq!(fs::read(&path).unwrap(), prs.to_bytes().unwrap(), "{name}");
+            // The save is the new source: a second one passes.
+            prs.add_slide(0).unwrap();
+            prs.save_with_options(&path, options).expect(name);
+        }
     }
 }
