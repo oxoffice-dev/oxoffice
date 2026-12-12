@@ -183,11 +183,16 @@ function body. Running `cargo test -p oxoffice-docx --no-run` takes 10.4-12.4 s 
 - **Do not split `oxoffice-docx` into crates.** The gain for a typical pull request is 3.6 % without B
   and 3 % on top of B, under the 20 % stop rule. Look at it again only if comparison-only pull
   requests become most of the docx work.
-- **Do B, on its own, without the split:**
-  - docx first: −17.6 U on every pull request that rebuilds docx, −29 %;
-  - then docx-oxml: −9.5 U on half of all pull requests.
-- xlsx, xlsx-layout and xlsx-oxml get the same mechanism in one later pull request. It is low
-  priority: 8.6 s of copies together, and xlsx churns less.
+- **B is deferred** until the compile cache of #1000 is merged. The copy builds beside the lib, not
+  after it, so on a 4-vCPU job B saves about 5 s of wall time and little of the local loop. Against
+  that it brings a lasting, unusual test pattern (a `pub fn` plus a wrapper for every new internal
+  test) and the risk below that the lib under test differs from the shipped one.
+- Measure B again once the cache is in, on a warm-cache Rust job that touches docx. Do it only if
+  the docx test copy sits on that job's critical path, or if the wall gain is at least 15 s. If it
+  goes ahead, the order is docx (−17.6 U per rebuilding pull request), then docx-oxml (−9.5 U on
+  half of them).
+- xlsx, xlsx-layout and xlsx-oxml would follow the same rule, at low priority: 8.6 s of copies
+  together, and xlsx churns less.
 - pptx follows #1000 (`test = false`, no tests to move).
 
 **Risks of B, and their guards:**
@@ -204,12 +209,24 @@ function body. Running `cargo test -p oxoffice-docx --no-run` takes 10.4-12.4 s 
     stays cached.
   - Wheels, releases and the CLI build never see it.
   - The module is `#[doc(hidden)]` and absent from `api-index.json`.
+- **The lib under test is not the lib users get.** Today the integration tests run against the plain
+  lib. Under B, `cargo test --workspace` switches the feature on, so they would run against the lib
+  as the feature changes it. Audit at `a3d84b89`:
+  - `oxoffice-docx/src` has 32 `#[cfg(test)]` gates;
+  - 31 gate a `mod tests`;
+  - one gates a helper outside a test module (`bibliography/update.rs:392`,
+    `source_entry_for_test`).
+  The audit B would need before its first pull request, run again in the guard: every
+  `internal-tests` gate in `src/` sits on a test module or on a test-only helper that no non-test
+  code calls. No `cfg(feature = "internal-tests")` may change a code path the product runs. The
+  `cfg(debug_assertions)` checks are separate: they follow the profile, not the feature.
 - **Test names change** (for example `internal::edit_in_place::...`). Entries in
   `.config/nextest.toml` that name slow or system tests are updated in the same pull request.
 
 ## Plan
 
-Run this only after the docx pull requests in flight merge, since they edit the same `src/` files.
+Deferred, by the rule in the Decision. If the measurement on a warm cache clears that rule, run
+this only after the docx pull requests in flight merge, since they edit the same `src/` files.
 Each step is a pull request whose only product change is the manifest:
 
 1. `test(docx): run the unit tests from the integration binary`
