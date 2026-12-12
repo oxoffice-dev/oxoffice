@@ -635,14 +635,30 @@ def deck_16n(tmp_path_factory):
 # costs more than the first, and a one-time cost on one call does not count.
 GROWING_BANDS = {
     # Inherent: the call changes the slide list, so it writes the presentation part and its relationships again, one
-    # entry a slide each (824 to 3115 bytes a slide; SlideCollection.remove also walks every relationship for jumps
-    # to the slide it removes).
-    "slide list": (4700, {
+    # entry a slide each (778 to 826 bytes a slide).
+    "slide list": (1300, {
         "SlideCollection.add_slide",
         "SlideCollection.add_slide_at",
         "SlideCollection.duplicate",
-        "SlideCollection.move",
+    }),
+    # Inherent, as above; it also walks every relationship for the jumps to the slide it removes (3101 bytes a slide).
+    "slide removal": (4700, {
         "SlideCollection.remove",
+    }),
+    # A slide added, duplicated or moved in place leaves the presentation part and its relationships unwritten until
+    # a commit writes them (the probe slide of each deck measured is one): a call that compares what two saves give
+    # (saves_as) or rereads the package writes the slide list again, and settles the presentation relationships on a
+    # copy, at each call (262 to 2053 bytes a slide). Committing those slide-list edits instead makes a loop that
+    # builds a deck quadratic (the review of #1038), so this stays.
+    "unwritten slide list": (3100, {
+        "Shape.begin_connect",
+        "Shape.end_connect",
+        "Shape.flip_h",
+        "Shape.flip_v",
+        "ShapeCollection.align",
+        "ShapeCollection.distribute",
+        "Slide.follow_master_background",
+        "Slide.notes_text",
     }),
     # Inherent: the call edits the presentation part (its fonts, its first slide number, its embedding flags), whose
     # slide list it writes again with it (1143 to 2155 bytes a slide).
@@ -655,7 +671,7 @@ GROWING_BANDS = {
         "Presentation.slide_number_start",
     }),
     # The media store, one entry a media part, is copied whole when a picture or a movie goes in, and built again
-    # after a commit that added or removed one (MediaStore::rescan): 294 to 937 bytes a slide, as each slide of the
+    # after a commit that added or removed one (MediaStore::rescan): 294 to 980 bytes a slide, as each slide of the
     # deck measured holds a picture.
     "media store": (1400, {
         "FillFormat.picture",
@@ -667,7 +683,7 @@ GROWING_BANDS = {
         "Slide.replace_media",
     }),
     # An import adds slides, and reconciles the presentation relationships by writing and reading them whole
-    # (reconcile_imported_main_relationships): 10300 bytes a slide.
+    # (reconcile_imported_main_relationships): 10267 bytes a slide.
     "import": (15500, {
         "SlideCollection.import_slide",
         "SlideCollection.import_slide_with_diagnostics",

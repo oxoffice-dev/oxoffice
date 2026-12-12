@@ -116,7 +116,7 @@ A call known to grow (`GROWING` in the docx test, `GROWING_BANDS` in the pptx
 one) sits in a route (docx) or a band (pptx) of calls of nearly the same slope,
 each with a ceiling, about 1.5 times its largest slope. A pptx band also names
 its reason (the slide list or the presentation part a call writes again is
-inherent). The pptx slope pairs the calls of the same rank at both sizes and
+inherent; the others are recorded costs). The pptx slope pairs the calls of the same rank at both sizes and
 takes their median (`paired_slope`): the k-th target of a probe slide costs
 more than the first, and a one-time cost that lands on one call is not a
 slope. Its test ends in one of

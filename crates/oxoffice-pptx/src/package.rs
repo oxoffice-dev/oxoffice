@@ -1021,12 +1021,10 @@ impl Presentation {
             || self.media_store.has_new_media()
     }
 
-    /// Whether the package signature still holds is judged at the save, on
-    /// the net change from the package as signed: the commit keeps that
-    /// baseline, so a slide added and removed again leaves it valid.
     pub(super) fn commit_candidate(&mut self, staged: Self) -> Result<()> {
         *self = staged.checked_commit(|staged| {
-            let package_signatures_invalidated = staged.package_signatures_invalidated;
+            let package_signatures_invalidated = staged.package_signatures_invalidated
+                || staged.retained_package_signature_would_be_invalidated()?;
             let mut package = staged.staged_package(true)?;
             embedded::persist_invalidated_package_signature(
                 &mut package,
@@ -1036,7 +1034,6 @@ impl Presentation {
             reopened.embedded_invalidated_signatures =
                 staged.embedded_invalidated_signatures.clone();
             reopened.package_signatures_invalidated = package_signatures_invalidated;
-            reopened.signature_baseline = staged.signature_baseline.clone();
             Ok(reopened)
         })?;
         Ok(())

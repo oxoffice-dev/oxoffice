@@ -64,21 +64,22 @@ The PowerPoint calls still over the bound after this (33, listed in
 - an edit that adds a slide or a relationship to the presentation copies that
   owner's relationships, which list every slide.
 
-## Follow-up: slide-list edits commit once
+## Follow-up: what the three costs come from
 
-Traced after this landed: the three costs above had one cause. `add_slide`,
-`add_slide_at`, `duplicate_slide` and `move_slide` changed the slide list in
-place and published without a commit, so the package kept the presentation
-part and relationships of before, and every later call wrote the slide list
-again and settled the relationships on a copy. They now end in one commit, as
-`remove_slide` did: the call that changes the slide list writes the
-presentation part and its relationships (inherent, one entry a slide), and the
-calls after it find them as read. Adding a notes slide no longer serializes
-the presentation twice to learn whether its notes master is listed
-(`CT_Presentation::notes_master_listed`), and removing a layout skips the
-relationships whose last segment names another file (`shared_parts::may_name`).
+Traced after this landed: the three costs above have one cause. `add_slide`,
+`add_slide_at`, `duplicate_slide` and `move_slide` change the slide list in
+place and publish without a commit, so the package keeps the presentation part
+and relationships of before, and a later call that stages or rereads writes
+the slide list again and settles the relationships on a copy. Committing
+those four calls removes it, but makes a loop that builds a deck quadratic
+(1000 `add_slide` calls 5.8 times slower, review of #1038), so they stay in
+place and the calls it costs form the "unwritten slide list" band.
 
-Bands left in `GROWING_BANDS`, each with its reason: slide list and
-presentation part (inherent), media store (`MediaStore` copied whole on an
-insert, built again after a commit that adds or removes media) and import
-(the presentation relationships written and read whole).
+Done here: adding a notes slide no longer serializes the presentation twice to
+learn whether its notes master is listed (`CT_Presentation::notes_master_listed`),
+and removing a layout skips the relationships whose last segment names another
+file (`shared_parts::may_name`). Bands left in `GROWING_BANDS`, each with its
+reason: slide list and slide removal, presentation part (inherent), unwritten
+slide list, media store (`MediaStore` copied whole on an insert, built again
+after a commit that adds or removes media) and import (the presentation
+relationships written and read whole).
