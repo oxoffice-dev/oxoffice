@@ -676,14 +676,6 @@ impl Engine {
                                 style_resolver::level_paragraph_properties(id, level, numbering)
                         {
                             merge_direct_ppr(&mut effective, properties);
-                            if direct.is_none_or(|direct| direct.num_id.is_none())
-                                && let Some(over) = style_resolver::style_indent_over_level(
-                                    direct.and_then(|p| p.style_id.as_deref()),
-                                    styles,
-                                )
-                            {
-                                merge_direct_ppr(&mut effective, &over);
-                            }
                         }
                         if let Some(direct) = direct {
                             merge_direct_ppr(&mut effective, direct);

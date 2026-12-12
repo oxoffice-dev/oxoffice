@@ -645,3 +645,34 @@ fn header_text_with_no_channel_left_beside_an_object_starts_below_it() {
         );
     }
 }
+
+#[test]
+fn header_text_stays_beside_an_object_unless_its_channel_is_under_a_point() {
+    // The text is 468 pt wide and the object keeps 9 pt of space on its right,
+    // so a width of 459 pt less the channel leaves exactly that channel.
+    let first_line = |channel_pt: f64| {
+        let width = ((468.0 - 9.0 - channel_pt) * 12_700.0).round() as u32;
+        let header = format!(
+            r#"<w:p>{}<w:r><w:t>Alpha bravo</w:t></w:r></w:p>"#,
+            floating_object(
+                1,
+                width,
+                762_000,
+                0,
+                0,
+                r#"wp:wrapSquare wrapText="bothSides""#
+            ),
+        );
+        baselines(&document_with(Story::Header, &header), &["A"])[0]
+    };
+    let beside = first_line(300.0);
+    // (channel in points, the line starts below the object)
+    for (channel, below) in [(0.5, true), (0.9, true), (1.1, false), (1.5, false)] {
+        let line = first_line(channel);
+        assert_eq!(
+            line > beside + 40.0,
+            below,
+            "a channel of {channel} pt: the line is at {line}, beside the object at {beside}"
+        );
+    }
+}
