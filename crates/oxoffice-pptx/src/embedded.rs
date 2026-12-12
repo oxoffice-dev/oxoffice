@@ -285,6 +285,10 @@ impl EmbeddedHost for Presentation {
         staged.package_signatures_invalidated = self.package_signatures_invalidated;
         staged.signature_baseline = self.signature_baseline.clone();
         staged.source = self.source.clone();
+        #[cfg(debug_assertions)]
+        {
+            staged.read_package = self.read_package.clone();
+        }
         Ok(staged)
     }
 
@@ -315,6 +319,10 @@ impl EmbeddedHost for Presentation {
         reopened.signature_baseline = self.signature_baseline.clone();
         package_embedded::inventory(&reopened)?;
         reopened.source = self.source.take();
+        #[cfg(debug_assertions)]
+        {
+            reopened.read_package = self.read_package.take();
+        }
         *self = reopened;
         Ok(())
     }

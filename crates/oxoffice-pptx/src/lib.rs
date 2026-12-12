@@ -556,6 +556,11 @@ pub struct Presentation {
     // the live package with, to tell whether any part was edited in place.
     // None for a package built in memory.
     baseline: Option<Arc<OpcPackage>>,
+    // Debug builds: the package as it was read from bytes, which the save
+    // check reads to tell an issue the file came with (kept verbatim) from
+    // one an edit made. Clones and reopened candidates carry it.
+    #[cfg(debug_assertions)]
+    read_package: Option<Arc<OpcPackage>>,
 }
 
 #[derive(Clone, Debug)]

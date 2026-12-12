@@ -88,6 +88,10 @@ impl Presentation {
         let mut presentation = Self::from_package(package)?;
         presentation.parsed = Some(Arc::new(Parsed::of(&presentation, None)));
         presentation.baseline = Some(Arc::new(presentation.package.clone()));
+        #[cfg(debug_assertions)]
+        {
+            presentation.read_package = presentation.baseline.clone();
+        }
         Ok(presentation)
     }
 
@@ -282,6 +286,8 @@ impl Presentation {
             slides,
             parsed: None,
             baseline: None,
+            #[cfg(debug_assertions)]
+            read_package: None,
         })
     }
 }
