@@ -740,9 +740,24 @@ impl Document {
                 )
             };
             let diagnostics = match pass(self, &mut again, true, &mut marked) {
-                Err(_) if marked => {
+                Err(first) if marked => {
                     again = None;
-                    pass(self, &mut again, false, &mut marked)?
+                    // Both fail: the first refusal is the cause, and the
+                    // second is what the paragraphs tracked whole add to it
+                    // (a comment range mark between blocks, say, which no
+                    // revision can hold), so it is said second.
+                    pass(self, &mut again, false, &mut marked).map_err(|second| {
+                        // Only a message can take the second cause; any other
+                        // kind of refusal stays as it was, kind and text.
+                        match first {
+                            Error::Other(first) if first != second.to_string() => {
+                                Error::Other(format!(
+                                    "{first} (comparing again with the comments' paragraphs tracked whole fails too: {second})"
+                                ))
+                            }
+                            first => first,
+                        }
+                    })?
                 }
                 result => result?,
             };

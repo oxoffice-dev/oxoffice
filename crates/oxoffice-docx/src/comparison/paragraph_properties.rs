@@ -95,8 +95,8 @@ fn paragraph_properties_xml_impl(
         original_numbering_xml,
         original_numbering_positions,
         original_numbering_position,
-        original_revision_xml,
-        original_revision_positions,
+        mut original_revision_xml,
+        mut original_revision_positions,
     ) = original
         .properties
         .as_ref()
@@ -129,6 +129,36 @@ fn paragraph_properties_xml_impl(
     current.numbering_revision_xml = original_numbering_xml;
     current.numbering_revision_xml_positions = original_numbering_positions;
     current.numbering_revision_position = original_numbering_position;
+    if changed && !same_base {
+        // The modelled values are the edited paragraph's, so are the retained
+        // elements that carry their other attributes (a `w:pBdr` kept with its
+        // content): the original's would be written again beside a value the
+        // edited paragraph does not have, as an empty element.
+        let (mut revision_xml, mut revision_positions) = (Vec::new(), Vec::new());
+        for (index, (xml, position)) in original_revision_xml
+            .iter()
+            .zip(&original_revision_positions)
+            .enumerate()
+        {
+            if !is_carrier(&original_revision_positions, index) {
+                revision_xml.push(xml.clone());
+                revision_positions.push(*position);
+            }
+        }
+        for (index, (xml, position)) in edited_properties
+            .revision_xml
+            .iter()
+            .zip(&edited_properties.revision_xml_positions)
+            .enumerate()
+        {
+            if is_carrier(&edited_properties.revision_xml_positions, index) {
+                revision_xml.push(xml.clone());
+                revision_positions.push(*position);
+            }
+        }
+        original_revision_xml = revision_xml;
+        original_revision_positions = revision_positions;
+    }
     current.revision_xml = original_revision_xml;
     current.revision_xml_positions = original_revision_positions;
     let needs_owner = changed || !tracked_section.is_empty() || original.properties.is_some();

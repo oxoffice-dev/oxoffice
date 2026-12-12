@@ -388,6 +388,48 @@ fn a_removed_final_mark_stays_and_a_paragraph_removed_whole_takes_its_emptied_co
             Ok("Before.\nCell.\t\nAfter.\n--- comment (/word/comments.xml) ---\nNote\nNote\n".into()),
         ),
         (
+            "a paragraph removed whole, its bookmark start beside the deletion that holds the end",
+            "body",
+            format!(
+                r#"{before}{}{after}"#,
+                removed(&format!(
+                    r#"<w:bookmarkStart w:id="9" w:name="heading"/>{}"#,
+                    deleted(
+                        r#"<w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id="9"/>"#
+                    )
+                ))
+            ),
+            None,
+            Ok("Before.\nAfter.\n".into()),
+        ),
+        (
+            "a merged paragraph that keeps text, its bookmark end inside the deletion",
+            "body",
+            format!(
+                "{before}{}{after}",
+                removed(&format!(
+                    r#"<w:bookmarkStart w:id="9" w:name="span"/><w:r><w:t>Kept.</w:t></w:r>{}"#,
+                    deleted(r#"<w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id="9"/>"#)
+                ))
+            ),
+            None,
+            Ok("Before.\nKept.After.\nbookmarks: span\n".into()),
+        ),
+        (
+            "a paragraph removed whole before a table, its bookmark start beside the deletion that holds the end",
+            "body",
+            format!(
+                "{before}{}{}{after}",
+                removed(&format!(
+                    r#"<w:bookmarkStart w:id="9" w:name="heading"/>{}"#,
+                    deleted(r#"<w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id="9"/>"#)
+                )),
+                one_cell_table(&plain("Cell.")),
+            ),
+            None,
+            Ok("Before.\nCell.\t\nAfter.\n".into()),
+        ),
+        (
             "a bookmark end and a table removed whole after a control's last paragraph",
             "body",
             format!(

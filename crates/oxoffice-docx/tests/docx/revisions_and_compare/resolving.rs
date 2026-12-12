@@ -321,3 +321,33 @@ fn an_empty_deleted_text_written_with_an_end_tag_is_rejected_as_text() {
     let xml = main_xml(&mut doc);
     assert!(xml.contains("<w:r><w:t></w:t></w:r>"), "{xml}");
 }
+
+/// A bookmark whose start and end sit in two deletions of one paragraph,
+/// with kept text between them.
+#[test]
+fn a_bookmark_between_two_deletions_keeps_the_text_between_them_when_accepted() {
+    let attributes = r#"w:author="Ada" w:date="2026-01-01T00:00:00Z""#;
+    let body = format!(
+        concat!(
+            r#"<w:p><w:del w:id="1" {0}><w:r><w:delText>One </w:delText></w:r><w:bookmarkStart w:id="7" w:name="span"/></w:del>"#,
+            r#"<w:r><w:t>kept text</w:t></w:r>"#,
+            r#"<w:del w:id="2" {0}><w:bookmarkEnd w:id="7"/><w:r><w:delText> two</w:delText></w:r></w:del></w:p>"#,
+        ),
+        attributes
+    );
+    let mut doc = doc_with_body(&body);
+    doc.accept_all().unwrap();
+    let doc = reopen(&mut doc);
+    assert_eq!(doc.text(), "kept text\n");
+    let bookmarks = doc
+        .bookmarks()
+        .iter()
+        .map(|bookmark| {
+            (
+                bookmark.name().unwrap_or_default().to_owned(),
+                bookmark.text().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bookmarks, [("span".to_owned(), "kept text".to_owned())]);
+}

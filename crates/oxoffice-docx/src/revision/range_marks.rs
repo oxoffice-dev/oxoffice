@@ -220,6 +220,112 @@ impl<'a> XmlTree<'a> {
         self.render_left_markers(markers, state)
     }
 
+    /// Whether `marker`, a bookmark start or end that is a child of the
+    /// paragraph `owner`, has its other end inside content of that paragraph
+    /// which the resolution removes (a `w:del` holding the `w:bookmarkEnd` of
+    /// a heading's bookmark). The bookmark's whole range goes, so the marker
+    /// goes with it, not left alone with no other end.
+    pub(super) fn bookmark_partner_removed(
+        &self,
+        owner: usize,
+        marker: usize,
+        state: &RenderState<'_>,
+    ) -> bool {
+        let element = &self.elements[marker];
+        let partner = match element.local.as_str() {
+            "bookmarkStart" => "bookmarkEnd",
+            "bookmarkEnd" => "bookmarkStart",
+            _ => return false,
+        };
+        let Some(id) = self.element_id(marker) else {
+            return false;
+        };
+        let holds = |wrapper: usize| {
+            let mut pending = self.elements[wrapper].children.clone();
+            while let Some(node) = pending.pop() {
+                let node_element = &self.elements[node];
+                if node_element.word
+                    && node_element.local == partner
+                    && self.element_id(node).as_deref() == Some(id.as_str())
+                {
+                    return true;
+                }
+                pending.extend(node_element.children.iter().copied());
+            }
+            false
+        };
+        self.elements[owner].children.iter().any(|&child| {
+            let inner = &self.elements[child];
+            self.semantic_element(child)
+                && inner.revision.as_ref().is_some_and(|metadata| {
+                    state.chosen(child, metadata)
+                        && removes_content(state.resolution, metadata.kind)
+                })
+                && holds(child)
+        })
+    }
+
+    /// The bookmark markers that the revision `index`, whose content the
+    /// resolution removes, leaves in a paragraph that keeps other content:
+    /// those whose other end is elsewhere in that paragraph, outside the
+    /// revision. The range then ends where the removed text collapses to,
+    /// not nowhere; one whose two ends are both inside the revision goes
+    /// with it, and so does every one in a paragraph that goes whole.
+    pub(super) fn surviving_bookmark_marks(
+        &self,
+        index: usize,
+        state: &RenderState<'_>,
+    ) -> Vec<usize> {
+        let Some(owner) = self.elements[index].parent else {
+            return Vec::new();
+        };
+        if !(self.elements[owner].word && self.elements[owner].local == "p")
+            || self.paragraph_content_all_removed(owner, state)
+        {
+            return Vec::new();
+        }
+        // A bookmark marker as (is a start, id).
+        let key = |node: usize| {
+            let element = &self.elements[node];
+            if !element.word || !matches!(element.local.as_str(), "bookmarkStart" | "bookmarkEnd") {
+                return None;
+            }
+            self.element_id(node)
+                .map(|id| (element.local == "bookmarkStart", id))
+        };
+        let mut inside = Vec::new();
+        let mut pending = self.elements[index].children.clone();
+        while let Some(node) = pending.pop() {
+            if let Some(found) = key(node) {
+                inside.push((node, found));
+            }
+            pending.extend(self.elements[node].children.iter().copied());
+        }
+        inside.sort_unstable_by_key(|(node, _)| *node);
+        // The markers of the paragraph outside this revision: a partner in
+        // another revision the resolution removes leaves its own marker, so
+        // the range still spans what stays between them.
+        let mut outside = Vec::new();
+        let mut pending = self.elements[owner].children.clone();
+        while let Some(node) = pending.pop() {
+            if node == index {
+                continue;
+            }
+            if let Some(found) = key(node) {
+                outside.push(found);
+            }
+            pending.extend(self.elements[node].children.iter().copied());
+        }
+        inside
+            .iter()
+            .filter(|(_, (start, id))| {
+                let other = |(s, i): &(bool, String)| s != start && i == id;
+                !inside.iter().any(|(_, found)| other(found)) && outside.iter().any(other)
+            })
+            .map(|(node, _)| *node)
+            .collect()
+    }
+
     /// Whether the element at `index` is a comment range marker whose
     /// comment goes whole with `group` (see `comment_goes_whole`).
     fn comment_marker_goes(
@@ -372,7 +478,9 @@ impl<'a> XmlTree<'a> {
             {
                 self.validate_selected_descendants(child, state)?;
             } else if inner.word && range_marker(&inner.local) {
-                if !self.comment_marker_goes(child, state, group) {
+                if !self.comment_marker_goes(child, state, group)
+                    && !self.bookmark_partner_removed(index, child, state)
+                {
                     markers.push(child);
                 }
             } else if removed_revision {

@@ -440,6 +440,39 @@ fn a_changed_field_holding_a_nested_field_is_deleted_as_deleted_text() {
 }
 
 #[test]
+fn text_added_to_the_result_of_a_field_is_compared_by_words() {
+    let field = |shown: &str| {
+        format!(
+            concat!(
+                r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r#"<w:r><w:instrText>PAGE</w:instrText></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            ),
+            shown
+        )
+    };
+    let word = ComparisonOptions {
+        granularity: ComparisonGranularity::Word,
+        ..Default::default()
+    };
+    let (original, edited) = (
+        doc_with_body(&field("1")),
+        doc_with_body(&field("1       ")),
+    );
+    let mut doc = original;
+    doc.compare_with_options(&edited, AUTHOR, DATE, &word)
+        .unwrap();
+    assert_eq!(texts(&accepted(&mut doc)), texts(&edited));
+    assert_eq!(
+        texts(&rejected(&mut doc)),
+        texts(&doc_with_body(&field("1")))
+    );
+}
+
+#[test]
 fn a_field_whose_result_changes_beside_a_nested_field_is_compared() {
     // The result of the outer field starts after its own separate, not
     // after the one of a field nested in its instruction, and ends at its

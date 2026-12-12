@@ -364,6 +364,36 @@ fn a_comment_mark_in_a_deletion_inside_a_rejected_insertion_goes_with_it() {
     assert_eq!(comment_after(&mut doc, Document::reject_all), None);
 }
 
+/// The same document with the range end of comment 0 written between the
+/// table and the paragraph after it, and its reference run at the start of
+/// that paragraph, as Word writes a range that ends past a table.
+fn past_table(doc: Document) -> Document {
+    ending_between(doc, "</w:tbl><w:p>")
+}
+
+/// The same, for a range end between two paragraphs of a table cell or of a
+/// block content control: `joint` is the end of one block and the start of
+/// the next, and the range end goes between them.
+fn ending_between(mut doc: Document, joint: &str) -> Document {
+    let xml = doc.part_xml("/word/document.xml").unwrap();
+    let end = r#"<w:commentRangeEnd w:id="0"/>"#;
+    let reference = r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#;
+    assert!(xml.contains(end) && xml.contains(reference), "{xml}");
+    let xml = xml.replacen(end, "", 1).replacen(reference, "", 1);
+    let (closing, rest) = joint.split_at(joint.find("<w:p>").unwrap());
+    let xml = xml.replacen(
+        joint,
+        &format!("{closing}{end}<w:p>{reference}{}", &rest["<w:p>".len()..]),
+        1,
+    );
+    assert!(xml.contains(&format!("{closing}{end}")), "{xml}");
+    Document::from_bytes(&crate::support::with_main_part(
+        doc.to_bytes().unwrap(),
+        &xml,
+    ))
+    .unwrap()
+}
+
 /// A comment one version adds or removes whole is compared as Word tracks
 /// it (Q6, W9): its reference run alone inserted or deleted, its range marks
 /// where the version that holds it has them, outside the revision, and no
@@ -373,6 +403,7 @@ fn a_comment_mark_in_a_deletion_inside_a_rejected_insertion_goes_with_it() {
 fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
     const TEXT: &str = "The quick brown fox jumps over the lazy dog near the old river bank";
     const RECORD: &str = "/customXml/rdocxComparisonComments.xml";
+    const BETWEEN_BLOCKS: [&str; 2] = ["</w:tbl><w:commentRangeEnd", "</w:p><w:commentRangeEnd"];
     let word = ComparisonOptions {
         granularity: ComparisonGranularity::Word,
         ..Default::default()
@@ -394,7 +425,11 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         reopen(doc)
             .comments()
             .iter()
-            .map(|comment| comment.anchor_text().unwrap().unwrap_or_default())
+            .map(|comment| match comment.anchor_text() {
+                Ok(text) => text.unwrap_or_default(),
+                // A range that ends past a table has no anchor text to read.
+                Err(_) => "(past a table)".to_owned(),
+            })
             .collect::<Vec<_>>()
     };
     // The reference run of comment `id` alone in a revision, right after
@@ -452,6 +487,76 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         }
         reopen(&mut doc)
     };
+    // Two paragraphs inside a table cell or a block content control, the
+    // comment on the first, its range ending between them when `between`.
+    let in_container = |open: &str, close: &str, commented: bool, between: bool| {
+        let mut doc = doc_with_body(&format!(
+            concat!(
+                "{open}<w:p><w:r><w:t>A cell with a few words in it</w:t></w:r></w:p>",
+                "<w:p><w:r><w:t>Tail of it.</w:t></w:r></w:p>{close}",
+                "<w:p><w:r><w:t>After.</w:t></w:r></w:p>"
+            ),
+            open = open,
+            close = close,
+        ));
+        if commented {
+            doc.add_comment_on_text("few", "Ada", "Cell", Default::default())
+                .unwrap();
+        }
+        let doc = reopen(&mut doc);
+        match between {
+            true => ending_between(doc, "</w:p><w:p><w:r><w:t>Tail"),
+            false => doc,
+        }
+    };
+    let cell = |commented, between| {
+        in_container(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+            "</w:tc></w:tr></w:tbl>",
+            commented,
+            between,
+        )
+    };
+    let control = |commented, between| {
+        in_container(
+            "<w:sdt><w:sdtPr/><w:sdtContent>",
+            "</w:sdtContent></w:sdt>",
+            commented,
+            between,
+        )
+    };
+    // Two cells, the comment on the first, its range ending after the last
+    // paragraph of that cell when `trailing`.
+    let two_cells = |commented: bool, trailing: bool| {
+        let mut doc = doc_with_body(concat!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr>"#,
+            r#"<w:tc><w:p><w:r><w:t>A cell with a few words in it</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:p><w:r><w:t>The next cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:r><w:t>After.</w:t></w:r></w:p>"#,
+        ));
+        if commented {
+            doc.add_comment_on_text("few", "Ada", "Cell", Default::default())
+                .unwrap();
+        }
+        let mut doc = reopen(&mut doc);
+        if trailing {
+            let xml = doc.part_xml("/word/document.xml").unwrap();
+            let end = r#"<w:commentRangeEnd w:id="0"/>"#;
+            let reference = r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#;
+            let xml = xml.replacen(end, "", 1).replacen(reference, "", 1);
+            let xml = xml.replacen(
+                "</w:p></w:tc>",
+                &format!("{reference}</w:p>{end}</w:tc>"),
+                1,
+            );
+            doc = Document::from_bytes(&crate::support::with_main_part(
+                doc.to_bytes().unwrap(),
+                &xml,
+            ))
+            .unwrap();
+        }
+        doc
+    };
     let mut failed = Vec::new();
     for (row, original, edited, options, alone_ids, record) in [
         (
@@ -506,6 +611,70 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
             false,
         ),
         (
+            "added, its range ending between a table and a paragraph",
+            table(false),
+            past_table(table(true)),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending between a table and a paragraph",
+            past_table(table(true)),
+            table(false),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "added, its range ending between two paragraphs of a table cell",
+            cell(false, false),
+            cell(true, true),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending between two paragraphs of a table cell",
+            cell(true, true),
+            cell(false, false),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "added, its range ending between two paragraphs of a block content control",
+            control(false, false),
+            control(true, true),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending between two paragraphs of a block content control",
+            control(true, true),
+            control(false, false),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "added, its range ending after the last paragraph of a table cell",
+            two_cells(false, false),
+            two_cells(true, true),
+            &word,
+            &[],
+            false,
+        ),
+        (
+            "removed, its range ending after the last paragraph of a table cell",
+            two_cells(true, true),
+            two_cells(false, false),
+            &word,
+            &[],
+            false,
+        ),
+        (
             "added, whole runs compared",
             plain(TEXT),
             commented(TEXT, "Note"),
@@ -524,6 +693,11 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
     ] {
         let (mut original, mut edited) = (original, edited);
         let (accept, reject) = (comments(&mut edited), comments(&mut original));
+        let held = |doc: &mut Document| {
+            let xml = doc.part_xml("/word/document.xml").unwrap();
+            BETWEEN_BLOCKS.iter().any(|mark| xml.contains(mark))
+        };
+        let between_blocks = held(&mut original) || held(&mut edited);
         let mut redlined = original;
         match redlined.compare_with_options(&edited, AUTHOR, DATE, options) {
             Ok(diagnostics) if diagnostics.is_empty() => {}
@@ -540,6 +714,10 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         }
         if !alone_ids.iter().all(|&id| alone(&xml, id)) {
             problems.push("shape");
+        }
+        // A range end between blocks stays between blocks.
+        if between_blocks != BETWEEN_BLOCKS.iter().any(|mark| xml.contains(mark)) {
+            problems.push("range end between blocks");
         }
         // No paragraph replaced whole: its mark stays as it was.
         if xml.contains("<w:rPr><w:ins ") || xml.contains("<w:rPr><w:del ") {
@@ -559,6 +737,42 @@ fn a_comment_added_or_removed_whole_is_compared_as_word_tracks_it() {
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// When the comparison fails with the comment marks taken out and again
+/// without them, the refusal names the first cause: the second pass meets
+/// the range end between blocks, which no revision holds, before anything else.
+#[test]
+fn a_comparison_that_fails_twice_names_its_first_refusal() {
+    let table = concat!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>"#,
+        r#"<w:p><w:r><w:t>A cell with a few words in it</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let ins = format!(
+        r#"<w:ins w:id="90" w:author="Ann" w:date="{DATE}"><w:r><w:t>one</w:t></w:r></w:ins>"#
+    );
+    let mut original = doc_with_body(&format!(
+        "{table}<w:p><w:r><w:t>After </w:t></w:r>{ins}</w:p>"
+    ));
+    let mut edited = doc_with_body(&format!(
+        "{table}<w:p><w:r><w:t>After two</w:t></w:r></w:p>"
+    ));
+    edited
+        .add_comment_on_text("few", "Ada", "Cell", Default::default())
+        .unwrap();
+    let edited = past_table(reopen(&mut edited));
+    let error = original
+        .compare(&edited, AUTHOR, DATE)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with("comparison cannot replace")
+            && error.contains("existing tracked revision")
+            && error.contains(
+                "tracked whole fails too: comparison cannot insert an unmatched opaque body node"
+            ),
+        "{error}"
+    );
 }
 
 /// A comment the edited version holds comes with the relationship id that
