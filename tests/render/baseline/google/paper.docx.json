@@ -1,13 +1,13 @@
 {
   "file": "google/paper.docx",
-  "reason": "equation constructs take word's sizes, after #557",
-  "resources": "348bf4d5dcde5afc07ed737aa59bdf7bac150ecc7770f4c3d871f80adafaf51c",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
+  "resources": "00bf44b2926b58988429dd0785e1d0667347ad799f9de92de0edfe00dbe43379",
   "outline_and_tags": "45d60f5e62d956c154e10e8d94e9eb49082097dccfe0c1b9ffe742b7ce56af5d",
   "catalog": "b24b661eb0df4c8143ed04a9aab784925f349c408ed856fba525c3837bf26a56",
   "pages": [
     {"page": 1, "pixels": "cf8a1189191dd805764ea3aacda7e81dee923d1e71f95dc9e1a6b44caaec9c2d", "content": "0b583e52aabe118c95005e7db5107defc63828f2d3f362b96f8f4f1e449525a9", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
     {"page": 2, "pixels": "31f4eaa63694bc50bd70aaeff03ac42be469a324f2a928d3d2d875559dc1bc2d", "content": "18c58f2d8a3750bc549997bb62749ec69f1e0108415f2f82d288b8e3fc7fb8e2", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
-    {"page": 3, "pixels": "7924ee144ada2f6484fe32e8be62eaa73149b3c67c82c2e0bf08608a12cd7779", "content": "b23f789b3d5c119814ab2f10b9e4753add0bba7c9c615cc18852866c87bf968e", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"},
+    {"page": 3, "pixels": "0a1c8c97f28935a6a10d8448fed324fba9f21e605a0ba81a2a8e99057e9d1de9", "content": "312b9bdceda2eab238ba71e4bb3ea4ee06c42d6d94d5755a348899a89cdef411", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"},
     {"page": 4, "pixels": "69f9d6b989c6a0e1a3278e00a02cc73dd3d41252ba23fd134e91019633bf1eb3", "content": "5510cf2d4706e5cd065c45c8c178a96f9291b2828f9ae7c7905ecbeee37e7302", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "b2f0f1e0a4487da9bb8eb2b61f9ec7110a58558f2d8a73d3ba0ec5857b32e036"}
   ]
 }

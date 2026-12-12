@@ -322,6 +322,10 @@ pub struct TableCell {
     pub merged_height: f64,
     /// Whether the same grid span continues in the next row.
     pub merge_with_below: bool,
+    /// Whether the cell below has the same edge on the line the two share,
+    /// so that cell draws it and this one need not (see
+    /// `table_edges::resolve_shared_edges`).
+    pub shared_bottom: bool,
     /// Whether overflowing cell content must be clipped to its painted span.
     pub clip_content: bool,
     /// Column index in the grid.
@@ -821,6 +825,7 @@ fn layout_table_inner(
                 starts_vmerge,
                 merged_height: content_height,
                 merge_with_below: false,
+                shared_bottom: false,
                 clip_content: false,
                 col_index,
                 borders: cell_borders,
@@ -934,6 +939,9 @@ fn layout_table_inner(
     // Word gives a horizontal border its own height between two rows rather
     // than drawing it over their content. An exact height already includes
     // the band above its row, and the last row also carries the band below.
+    if !bidi_visual {
+        crate::table_edges::resolve_shared_edges(&mut rows, table_borders.as_ref());
+    }
     let bands = border_bands(&rows, table_borders.as_ref());
     let table_bottom_band = |last_row: usize| {
         if last_row + 1 == num_rows {

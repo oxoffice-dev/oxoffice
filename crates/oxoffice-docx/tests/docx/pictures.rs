@@ -3896,3 +3896,99 @@ fn a_vml_line_keeps_its_direction_and_the_pict_is_written_back_as_read() {
     let xml = saved_part(&mut doc, "/word/document.xml");
     assert!(xml.contains(&pict), "{xml}");
 }
+
+// A `w:pict` can hold several pictures: each floating one is drawn where its
+// own style puts it, and what the render cannot place is named in a note, as
+// is a shape whose style gives no size in a unit it reads (`em` and `%` are
+// no length it can convert).
+#[test]
+fn every_picture_of_a_pict_is_drawn_and_a_shape_that_cannot_be_sized_is_named() {
+    const PAGE: &str = "mso-position-horizontal-relative:page;mso-position-vertical-relative:page";
+    let picture = |style: &str| {
+        format!(
+            r##"<v:shape type="#_x0000_t75" style="{style}"><v:imagedata r:id="{{rid}}"/></v:shape>"##
+        )
+    };
+    let floating = |left: u32, top: u32, width: u32, height: u32| {
+        picture(&format!(
+            "position:absolute;margin-left:{left}pt;margin-top:{top}pt;width:{width}pt;height:{height}pt;{PAGE}"
+        ))
+    };
+    let pict = |inner: &str| paragraph_with(&format!("<w:pict>{inner}</w:pict>"));
+    // (name, body, the pictures drawn as [left, bottom, width, height], the
+    // note's words, or none)
+    let rows = [
+        (
+            "two floating pictures",
+            pict(&format!(
+                "{}{}",
+                floating(100, 100, 50, 50),
+                floating(300, 200, 60, 40)
+            )),
+            vec![[100, 642, 50, 50], [300, 552, 60, 40]],
+            None,
+        ),
+        (
+            "against another frame",
+            pict(&format!(
+                "{}{}",
+                floating(100, 100, 50, 50),
+                picture(
+                    "position:absolute;margin-left:300pt;margin-top:200pt;width:60pt;height:40pt"
+                )
+            )),
+            vec![[100, 642, 50, 50]],
+            Some("another frame"),
+        ),
+        (
+            "in line, then floating",
+            pict(&format!(
+                "{}{}",
+                picture("width:30pt;height:20pt"),
+                floating(300, 200, 60, 40)
+            )),
+            vec![[72, 700, 30, 20]],
+            Some("in line"),
+        ),
+        (
+            "a rectangle in em",
+            pict(&format!(
+                r##"<v:rect style="position:absolute;width:4em;height:2em;{PAGE}"/>"##
+            )),
+            vec![],
+            Some("VML rectangle"),
+        ),
+        (
+            "an oval with no size",
+            pict(&format!(r##"<v:oval style="position:absolute;{PAGE}"/>"##)),
+            vec![],
+            Some("VML oval"),
+        ),
+        (
+            "a rectangle in percent of the page",
+            pict(r##"<v:rect style="position:absolute;width:20%;height:30pt"/>"##),
+            vec![],
+            Some("VML rectangle"),
+        ),
+    ];
+    for (name, body, expected, note) in rows {
+        let doc = doc_with_picture_body(&body);
+        let mut rects = drawn(&doc);
+        rects.sort();
+        let mut expected = expected;
+        expected.sort();
+        assert_eq!(rects, expected, "{name}");
+        let (_, notes) = render_notes(&doc);
+        let notes: Vec<_> = notes
+            .iter()
+            .filter(|note| note.contains("left out of the render"))
+            .collect();
+        match note {
+            Some(text) => {
+                assert_eq!(notes.len(), 1, "{name}: {notes:?}");
+                assert!(notes[0].contains(text), "{name}: {notes:?}");
+            }
+            None => assert!(notes.is_empty(), "{name}: {notes:?}"),
+        }
+    }
+}

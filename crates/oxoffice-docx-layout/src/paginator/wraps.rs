@@ -177,13 +177,15 @@ const MIN_WRAP_CHANNEL: f64 = 1.0;
 /// Where a line at `line_top` starts once the floats that close its band are
 /// cleared: its own top when a channel is left, else the bottom of the
 /// floats that share the band. Floats on one side overlap, so the widest of
-/// a side counts.
+/// a side counts. A float whose bottom is below `limit`, the bottom of the
+/// text area, does not push: the line would leave the page.
 fn below_closed_channel(
     wraps: &[PlacedWrap],
     mut line_top: f64,
     line_height: f64,
     text_left: f64,
     text_right: f64,
+    limit: f64,
 ) -> f64 {
     // Each pass moves below at least one more float, so this many end it.
     for _ in 0..=wraps.len() {
@@ -205,7 +207,10 @@ fn below_closed_channel(
             }
             bottom = bottom.max(wrap.keep_out_bottom());
         }
-        if text_right - text_left - left - right >= MIN_WRAP_CHANNEL || bottom == line_top {
+        if text_right - text_left - left - right >= MIN_WRAP_CHANNEL
+            || bottom == line_top
+            || bottom + line_height > limit
+        {
             break;
         }
         line_top = bottom;
@@ -254,7 +259,7 @@ fn line_reservations(
                     Some(ForcedBreakKind::Line(clear)) if clear != LineClear::None => Some(clear),
                     _ => None,
                 });
-        if policy == WrapReflowPolicy::Furniture || clear.is_some() {
+        {
             let before = line_top;
             // Every sweep moves below at least one newly reached obstacle.
             // Reversed order and touching chains need at most this many sweeps.
@@ -286,13 +291,19 @@ fn line_reservations(
                     break;
                 }
             }
-            if policy == WrapReflowPolicy::Furniture {
-                line_top =
-                    below_closed_channel(wraps, line_top, line.height, text_left, text_right);
-            }
+            // A float that leaves no channel beside it keeps the text of the
+            // body off its band as it does that of a header.
+            line_top = below_closed_channel(
+                wraps,
+                line_top,
+                line.height,
+                text_left,
+                text_right,
+                geometry.page_height - geometry.margin_bottom,
+            );
             let gap = line_top - before;
             if index == 0 {
-                offset_top = gap;
+                offset_top += gap;
             } else if gap > 0.0 {
                 before_lines.resize(index + 1, 0.0);
                 before_lines[index] = gap;

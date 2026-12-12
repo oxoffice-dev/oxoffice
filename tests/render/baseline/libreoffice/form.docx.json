@@ -1,10 +1,10 @@
 {
   "file": "libreoffice/form.docx",
-  "reason": "a font that is not installed is drawn by the metric clone or the face of its font table class: Courier in Liberation Mono",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
   "resources": "0671b31985d67a2cf6ae9c0bae9ee317987d10a161521994dd12c3955da1f600",
   "outline_and_tags": "56e129c0150163f8aae63096c537a9734034f8380cd91daa1a141178d91c3d91",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "09c367fa8b5902797f10493422fd8bdc7a929dd6c5549d444b1aecfc447cbd7b", "content": "42f2ce2a9ad41150532913ccc236da2aeaaed8eb500e840648a1744e14c60d9e", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
+    {"page": 1, "pixels": "423d83cc16311e05a9fdcf9f31b28f95c71812712df55757e19b0e67ddb892db", "content": "f9565a3290f821319c1928587f59adf41560ad7d71a1645151a7d777595a6f21", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
   ]
 }

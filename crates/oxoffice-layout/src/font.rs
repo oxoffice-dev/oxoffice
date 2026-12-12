@@ -995,6 +995,8 @@ pub struct FontManager {
     fixed_family_coverage: HashMap<String, Arc<[(u32, u32)]>>,
     /// Built with the host's fonts first ([`FontManager::new`]).
     system_first: bool,
+    /// Whether the narrow face of Liberation Sans has been looked for.
+    narrow_faces_made: bool,
 }
 
 /// How a font manager reaches the host's fonts.
@@ -1169,6 +1171,7 @@ impl FontManager {
             system_family_reads: 0,
             fixed_family_coverage: HashMap::new(),
             system_first: false,
+            narrow_faces_made: false,
         }
     }
 
@@ -2818,6 +2821,51 @@ impl FontManager {
         Some(coverage)
     }
 
+    /// Add the narrow faces Arial Narrow falls back to, unless a face of
+    /// that family is there already: Liberation Sans scaled to 82 % of its
+    /// width, one face for each of the bundled ones.
+    fn make_narrow_faces(&mut self) {
+        if std::mem::replace(&mut self.narrow_faces_made, true) {
+            return;
+        }
+        if self
+            .db
+            .faces()
+            .any(|face| face.families.iter().any(|(name, _)| name == NARROW_FAMILY))
+        {
+            return;
+        }
+        let sources: Vec<fontdb::FaceInfo> = self
+            .db
+            .faces()
+            .filter(|face| {
+                matches!(face.source, fontdb::Source::Binary(_))
+                    && face
+                        .families
+                        .iter()
+                        .any(|(name, _)| name == "Liberation Sans")
+            })
+            .cloned()
+            .collect();
+        for mut info in sources {
+            let fontdb::Source::Binary(data) = &info.source else {
+                continue;
+            };
+            let Some(narrow) = narrow_face_data(&info, data.as_ref().as_ref()) else {
+                continue;
+            };
+            info.families = vec![(
+                NARROW_FAMILY.to_owned(),
+                fontdb::Language::English_UnitedStates,
+            )];
+            info.post_script_name = info
+                .post_script_name
+                .replace("LiberationSans", "LiberationSansNarrow");
+            info.source = fontdb::Source::Binary(narrow);
+            self.db.push_face_info(info);
+        }
+    }
+
     /// Index into `fonts` for a FontId.
     fn index_of(&self, id: FontId) -> Option<usize> {
         self.fonts.iter().position(|f| f.id == id)
@@ -2869,6 +2917,9 @@ impl FontManager {
         }
 
         let requested_key = family_name.to_lowercase();
+        if family_name == NARROW_FAMILY || map_font_name(family_name).contains(&NARROW_FAMILY) {
+            self.make_narrow_faces();
+        }
         let style = if italic {
             fontdb::Style::Italic
         } else {
@@ -4270,6 +4321,24 @@ fn glyph_clusters(infos: &[harfrust::GlyphInfo], text: &str) -> Vec<GlyphCluster
     clusters
 }
 
+/// The family of the narrow Liberation Sans, Arial Narrow's stand-in.
+const NARROW_FAMILY: &str = "Liberation Sans Narrow";
+
+/// How wide Arial Narrow is next to Arial: every advance, 82 %.
+const NARROW_FACTOR: f64 = 0.82;
+
+/// The narrow version of a Liberation Sans face's data, made once for the
+/// process.
+fn narrow_face_data(info: &fontdb::FaceInfo, data: &[u8]) -> Option<Arc<Vec<u8>>> {
+    type Made = HashMap<(u16, bool), Option<Arc<Vec<u8>>>>;
+    static MADE: Mutex<Option<Made>> = Mutex::new(None);
+    let mut made = MADE.lock().ok()?;
+    made.get_or_insert_with(HashMap::new)
+        .entry((info.weight.0, info.style != fontdb::Style::Normal))
+        .or_insert_with(|| crate::narrow::narrowed_font(data, NARROW_FACTOR).map(Arc::new))
+        .clone()
+}
+
 fn best_caller_face(
     db: &fontdb::Database,
     ids: &[fontdb::ID],
@@ -4494,11 +4563,11 @@ fn map_font_name(name: &str) -> &[&str] {
         "Courier New" => &["Courier New", "Liberation Mono", "Courier"],
         // The other families that measure as a bundled face: Helvetica and
         // Arial Unicode MS as Arial, Times as Times New Roman, and the 0.6 em
-        // fixed-pitch faces as Courier New. Arial Narrow only has its own
-        // Narrow clone: Liberation Sans is 22 % wider, Carlito 12 %, and the
-        // old fallback is the closer one.
+        // fixed-pitch faces as Courier New. Arial Narrow is Arial at 82 % of
+        // its width: Liberation Sans Narrow when installed, else the face
+        // `FontManager::make_narrow_faces` scales from Liberation Sans.
         "Helvetica" | "Arial Unicode MS" => &["Helvetica", "Liberation Sans"],
-        "Arial Narrow" | "Helvetica Narrow" => &["Arial Narrow", "Liberation Sans Narrow"],
+        "Arial Narrow" | "Helvetica Narrow" => &["Arial Narrow", NARROW_FAMILY],
         "Times" => &["Times", "Liberation Serif"],
         "Courier" | "Lucida Console" | "Andale Mono" | "Monaco" | "Menlo" => {
             &["Courier", "Liberation Mono"]
@@ -4527,12 +4596,13 @@ fn map_font_name(name: &str) -> &[&str] {
 /// so a fit found with it is the fit of that font. Other stand-ins, Carlito
 /// for Calibri Light or Aptos among them, only approximate.
 pub fn is_metric_compatible(requested: &str, stand_in: &str) -> bool {
-    const CLONES: [(&str, &str); 5] = [
+    const CLONES: [(&str, &str); 6] = [
         ("Calibri", "Carlito"),
         ("Cambria", "Caladea"),
         ("Arial", "Liberation Sans"),
         ("Times New Roman", "Liberation Serif"),
         ("Courier New", "Liberation Mono"),
+        ("Arial Narrow", NARROW_FAMILY),
     ];
     CLONES.iter().any(|(font, clone)| {
         font.eq_ignore_ascii_case(requested) && clone.eq_ignore_ascii_case(stand_in)

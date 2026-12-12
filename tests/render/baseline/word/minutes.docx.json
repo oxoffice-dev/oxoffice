@@ -1,12 +1,12 @@
 {
   "file": "word/minutes.docx",
-  "reason": "paragraph spacing: contextual spacing, html auto spacing, first page top (#965)",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
   "resources": "3c9831af5030a89e2283e0298c95354864b0a5207af751caa79d01d53af61c8c",
   "outline_and_tags": "57166368b6ceea9bb429a90e2ce46f5b4e8c8d6b6f389f9282a8afbec455824f",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
     {"page": 1, "pixels": "2c9ae3947f3bf6b0cf78a20406e80c941e0bd0b6f7e9bcbbfdcec53c3c205edb", "content": "d4b002ea2a01634af34cf736bcb3102c671970da12d9dc359d778cdda1cc9d65", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
-    {"page": 2, "pixels": "2f9d7eae564e47ac3b00df3557745d692a0f469abe1606c2ccaff9c092fd297c", "content": "e68231dcc8427267953d3ecd6a6067e0d97941fcc32d06db76990b89c857f06a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
+    {"page": 2, "pixels": "10ebda0d5274129036b1016ec2d809ae8064a403569a87ab1ef471f973fe8890", "content": "5a2ede6a20f30243a0e2dbf98bcf75641227db793aaa925c74127f28933d2635", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
     {"page": 3, "pixels": "d1c3d8a7237f3104419e1645f52e3779b311d5987ebcaee18fc7f73056b632a0", "content": "66d0719edb53482f69243b48797c91ff61469d261702b1aa2ca461828453033f", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"}
   ]
 }

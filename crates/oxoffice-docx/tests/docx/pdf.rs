@@ -3310,15 +3310,20 @@ fn a_long_run_of_spaces_lays_out_in_linear_time() {
 // A font that is not installed is drawn by the bundled face that has its
 // metrics when there is one (Helvetica, Courier), and else by the face of the
 // class the font table gives it: serif for `w:family` roman, sans for swiss,
-// fixed pitch for `w:pitch` fixed. Arial Narrow has no bundled clone and no
-// wider face is closer than the old fallback.
+// fixed pitch for `w:pitch` fixed. Arial Narrow is Liberation Sans scaled to
+// 82 % of its width.
 #[test]
 fn a_missing_font_falls_back_to_a_face_of_its_class() {
     use oxoffice_docx::FontDefinition;
     // (font, its font table record, the face that draws it, its name in the note)
     let cases = [
         ("Helvetica", None, "LiberationSans", "Liberation Sans"),
-        ("Arial Narrow", None, "Carlito", "Carlito"),
+        (
+            "Arial Narrow",
+            None,
+            "LiberationSansNarrow",
+            "Liberation Sans Narrow",
+        ),
         ("Courier", None, "LiberationMono", "Liberation Mono"),
         (
             "Bookman Old Style",
@@ -3433,4 +3438,61 @@ mod system {
         let _ = std::fs::remove_file(&path);
         assert!(saved == plain, "save_pdf wrote other bytes");
     }
+}
+
+/// A text box that keeps its sequence numbers is bound to the source it was
+/// read from, whether its paragraph is in the body or in a content control,
+/// so a document that needs the sequence inventory (a table of contents) says
+/// nothing about the box and the box draws its text.
+#[test]
+fn a_text_box_of_a_document_with_a_table_of_contents_is_bound_to_its_source() {
+    let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let anchored = |id: u32, text: &str| {
+        format!(
+            concat!(
+                r#"<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" "#,
+                r#"relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1" "#,
+                r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+                r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+                r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>2000000</wp:posOffset></wp:positionH>"#,
+                r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+                r#"<wp:extent cx="1828800" cy="914400"/><wp:wrapSquare wrapText="bothSides"/>"#,
+                r#"<wp:docPr id="{id}" name="Text Box {id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp>"#,
+                r#"<wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent>"#,
+                r#"<w:p>{text}</w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>"#,
+                r#"</wp:anchor></w:drawing></w:r>"#,
+            ),
+            id = id,
+            text = text
+        )
+    };
+    let field = |instruction: &str, result: &str| {
+        format!(
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> {instruction} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{}<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            run(result)
+        )
+    };
+    let toc = format!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{}</w:p><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        run("entry")
+    );
+    let boxed = anchored(1, &run("in the body box"));
+    let in_control = anchored(2, &(run("in the control box ") + &field("SEQ Figure", "1")));
+    let body = format!(
+        r#"{toc}<w:p>{}{boxed}</w:p><w:sdt><w:sdtPr><w:alias w:val="c"/></w:sdtPr><w:sdtContent><w:p>{}{in_control}</w:p></w:sdtContent></w:sdt>"#,
+        run("body "),
+        run("control "),
+    );
+    let (runs, diagnostics) = laid_out_runs(&doc_with_body(&body));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|message| message.contains("text-box")),
+        "{diagnostics:?}"
+    );
+    let text: String = runs.iter().map(|(text, ..)| text.as_str()).collect();
+    assert!(text.contains("in the body box"), "{text}");
+    assert!(text.contains("in the control box"), "{text}");
 }

@@ -816,6 +816,88 @@ fn a_compound_border_is_drawn_as_its_bands_wherever_borders_go() {
     assert!(close((lines[0].0.1 - lines[1].0.1).abs(), 6.0), "{lines:?}");
 }
 
+/// A line two cells share is drawn once, by the edge that wins on it (ECMA-376
+/// 17.4.66): the heavier by width times style number, then the darker.
+#[test]
+fn a_line_two_cells_share_is_drawn_once_by_the_winning_edge() {
+    let tc = |borders: &str, text: &str| {
+        format!(
+            r#"<w:tc><w:tcPr><w:tcBorders>{borders}</w:tcBorders></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"#
+        )
+    };
+    let edge = |tag: &str, val: &str, sz: u32, colour: &str| {
+        format!(r#"<w:{tag} w:val="{val}" w:sz="{sz}" w:color="{colour}"/>"#)
+    };
+    // A 2 x 2 table; A and B, then C, set the edges the case gives.
+    let table = |a: &str, b: &str, c: &str| {
+        doc_with_body(&format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblBorders>{}{}</w:tblBorders></w:tblPr>"#,
+                r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
+                r#"<w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl><w:p/>"#
+            ),
+            edge("insideV", "single", 4, "000000"),
+            edge("insideH", "single", 4, "000000"),
+            tc(a, "A"),
+            tc(b, "B"),
+            tc(c, "C"),
+            tc("", "D"),
+        ))
+    };
+    let counts = |doc: &Document, rgb: (f64, f64, f64)| {
+        let lines = lines_of_colour(doc, rgb);
+        let upright = lines.iter().filter(|l| l.0.0 == l.1.0).count();
+        let widest = lines.iter().map(|l| l.2).fold(0.0, f64::max);
+        (upright, lines.len() - upright, widest)
+    };
+    let (red, blue) = ((1.0, 0.0, 0.0), (0.0, 0.0, 170.0 / 255.0));
+    // (A's edge, B's edge, C's edge, the winner's colour and what it draws:
+    // vertical lines, horizontal lines, widest), the other draws nothing.
+    let cases = [
+        // The wider of two vertical edges.
+        (
+            edge("right", "single", 24, "FF0000"),
+            edge("left", "single", 8, "0000AA"),
+            String::new(),
+            (red, (1, 0, 3.0)),
+            blue,
+        ),
+        // The same width: the darker colour.
+        (
+            edge("right", "single", 8, "FF0000"),
+            edge("left", "single", 8, "0000AA"),
+            String::new(),
+            (blue, (1, 0, 1.0)),
+            red,
+        ),
+        // A double edge outweighs a single one of its size, below it.
+        (
+            edge("bottom", "double", 8, "FF0000"),
+            String::new(),
+            edge("top", "single", 8, "0000AA"),
+            (red, (0, 2, 1.0)),
+            blue,
+        ),
+    ];
+    for (a, b, c, (colour, expected), loser) in cases {
+        let doc = table(&a, &b, &c);
+        assert_eq!(counts(&doc, colour), expected, "{a} {b} {c}");
+        assert_eq!(
+            counts(&doc, loser).0 + counts(&doc, loser).1,
+            0,
+            "{a} {b} {c}"
+        );
+    }
+    // A cell's own edge beats the table's, though the table's is darker.
+    let doc = table(&edge("right", "single", 4, "FF0000"), "", "");
+    assert_eq!(counts(&doc, red), (1, 0, 0.5));
+    assert_eq!(counts(&doc, (0.0, 0.0, 0.0)).0, 1);
+    // Without a conflict the inside lines are drawn once each: one vertical
+    // line in each of the two rows, one horizontal line for each column.
+    let doc = table("", "", "");
+    assert_eq!(counts(&doc, (0.0, 0.0, 0.0)), (2, 2, 0.5));
+}
+
 #[test]
 fn the_paragraphs_of_a_note_are_spaced_like_those_of_the_body() {
     let distance = |after: u32, before: u32| {
@@ -939,6 +1021,72 @@ fn header_text_with_no_channel_left_beside_an_object_starts_below_it() {
             "{name}: a full width object puts the line below it ({below}), a narrow one beside ({beside})"
         );
     }
+}
+
+/// Word wraps the text of the body around the objects of a header that ask
+/// for it, and starts it below one as wide as the text.
+#[test]
+fn an_object_of_the_header_that_wraps_pushes_the_body_below_it() {
+    // A full width object 100 pt tall in the header, at its top.
+    let body_line = |wrap: &str| {
+        let header = format!(
+            r#"<w:p>{}<w:r><w:t>Head</w:t></w:r></w:p>"#,
+            floating_object(1, 7_000_000, 1_270_000, 0, 0, wrap),
+        );
+        baselines(&document_with(Story::Header, &header), &["Body"])[0]
+    };
+    let free = body_line("wp:wrapNone");
+    for wrap in [
+        r#"wp:wrapSquare wrapText="bothSides""#,
+        r#"wp:wrapThrough wrapText="bothSides""#,
+        "wp:wrapTopAndBottom",
+    ] {
+        let pushed = body_line(wrap);
+        // The header starts 36 pt down, the object is 100 pt tall.
+        assert!(pushed > 36.0 + 100.0, "{wrap}: the body is at {pushed}");
+        assert!(free < 100.0, "no wrap leaves the body at {free}");
+    }
+}
+
+/// An object in a band of its own across the text, 20 pt above its paragraph
+/// at the top of the page, is put at the top margin and not above it.
+#[test]
+fn a_top_and_bottom_object_is_not_placed_above_the_top_margin() {
+    let text_line = |y: i32| {
+        let body = format!(
+            r#"<w:p>{}<w:r><w:t>Below</w:t></w:r></w:p>"#,
+            floating_object(1, 914_400, 1_270_000, 0, y, "wp:wrapTopAndBottom"),
+        );
+        baselines(&doc_with_body(&body), &["Below"])[0]
+    };
+    let at_margin = text_line(0);
+    // Above the margin, 20 pt, it is brought down to it: the text is as low.
+    assert!(
+        (text_line(-254_000) - at_margin).abs() < 0.01,
+        "{} {at_margin}",
+        text_line(-254_000)
+    );
+    // Below the margin it keeps its place, 20 pt down: the line fits above it.
+    assert!(text_line(254_000) < at_margin - 20.0);
+}
+
+/// A float taller than the page leaves the text where it was: pushing the
+/// line below it would draw the line off the page.
+#[test]
+fn a_float_taller_than_the_page_does_not_push_the_body_text_off_it() {
+    let body = format!(
+        r#"<w:p>{}<w:r><w:t>Below</w:t></w:r></w:p>"#,
+        floating_object(
+            1,
+            7_000_000,
+            20_000_000,
+            0,
+            0,
+            r#"wp:wrapSquare wrapText="bothSides""#
+        ),
+    );
+    let line = baselines(&doc_with_body(&body), &["Below"])[0];
+    assert!(line < 792.0, "the text is drawn at {line}");
 }
 
 #[test]

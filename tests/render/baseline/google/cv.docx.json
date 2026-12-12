@@ -1,10 +1,10 @@
 {
   "file": "google/cv.docx",
-  "reason": "tagged links hold their text: the structure tree and the links' /Contents change",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
   "resources": "9933a9467a963870e579a2b47979c87971c3dc04a4d72d6eb53e107ca28ee055",
   "outline_and_tags": "afb0b7e8540088d9ff2bf55d3c5fccbdfb30e23ba00fe83a35b554ae61f5ad0e",
   "catalog": "b24b661eb0df4c8143ed04a9aab784925f349c408ed856fba525c3837bf26a56",
   "pages": [
-    {"page": 1, "pixels": "50abece3ddd62b7b360e2ac0cdfc4cd53c416d430349ff6d430859b63d6cae55", "content": "7e9c1012a5ef1368f9c57aaf8e5524431d970179b1ca342bdfa9d7660d3c8539", "annotations": "74c1cda297fc9fe3a1e520358298ae8d101f09686551b4e2e7de5abb35ac7e26", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"}
+    {"page": 1, "pixels": "274264fd895f12413660ecce5cdb47ba80b34edb20288cbe50cecd40df5bae9d", "content": "61dcc8a99cf6e672a19b89e97e9e6fc37247f27df71ce8be43921222cbeb404c", "annotations": "74c1cda297fc9fe3a1e520358298ae8d101f09686551b4e2e7de5abb35ac7e26", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"}
   ]
 }

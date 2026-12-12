@@ -1,10 +1,10 @@
 {
   "file": "google/form.docx",
-  "reason": "a face picked for its glyphs no longer measures the line",
+  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
   "resources": "203fa0ee50a2368298b9a8ae3a18cc7748281205582c212772c8f3c31061263c",
   "outline_and_tags": "3e0a87f402dabb07b3651134bfa17538a14cb04d2fd6b8c75ed32049e3187f55",
   "catalog": "b24b661eb0df4c8143ed04a9aab784925f349c408ed856fba525c3837bf26a56",
   "pages": [
-    {"page": 1, "pixels": "8728df21383ab304fff4750deb2a997da336b275c305ecec77ef677644eb0fed", "content": "27cb19ed346f1650b9c6479ff985848f9cdd8b04ccad632bd96261e630868bdc", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
+    {"page": 1, "pixels": "7e953d0b82fa12bde9575a1a12a6e35348b5eaa93aa8bab40ca993cca22895c1", "content": "0e718b31482277b75fc5148da8e6301ddb509d8a075ab36e07604358de443b75", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"}
   ]
 }

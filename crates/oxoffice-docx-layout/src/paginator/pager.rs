@@ -166,7 +166,8 @@ impl<'a> Pager<'a> {
     ///
     /// Word starts the body below a header that reaches past the top margin,
     /// and ends it above a footer that reaches past the bottom margin. Only
-    /// the stories' flow counts, so an anchored drawing pushes nothing. A
+    /// the stories' flow counts here: an anchored drawing does not move the
+    /// band, the body's lines wrap around it instead (see `furniture.rs`). A
     /// negative `w:top` or `w:bottom` asks for that margin exactly, and the
     /// header or footer may then overlap the body.
     fn clear_header_and_footer(&self, page: &mut PageGeometry) {

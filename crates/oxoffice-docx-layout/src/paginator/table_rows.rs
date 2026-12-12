@@ -180,13 +180,14 @@ pub(super) fn paint_flowed_table_row(
     body_index: Option<BodyKey>,
     draw_top_border: bool,
     draw_bottom_border: bool,
+    next_row_draws_shared: bool,
 ) {
     let table_x = pager.geometry.margin_left + table.table_indent;
     let row_y = pager.geometry.margin_top + pager.cursor_y;
     if let Some(body_index) = body_index {
         pager.record_body_fragment(body_index, table_x, row_y, table.table_width, row.height);
     }
-    pager.accept_layers(render_table_row(
+    pager.accept_layers(render_table_row_leaving_shared(
         row,
         semantics,
         &table.col_widths,
@@ -200,6 +201,7 @@ pub(super) fn paint_flowed_table_row(
         pager.media,
         draw_top_border,
         draw_bottom_border,
+        next_row_draws_shared,
     ));
     pager.cursor_y += row.height;
     // A row is ink like a line: notes beneath the text and endnotes that
@@ -250,6 +252,7 @@ pub(super) fn repeat_table_headers(
                 body_index,
                 true,
                 true,
+                false,
             );
         }
     }
@@ -358,6 +361,41 @@ pub(crate) fn story_table_rows(
 pub(super) fn render_table_row(
     row: &crate::table::TableRow,
     row_semantics: Option<&crate::block::RowSemantics>,
+    col_widths: &[f64],
+    table_x: f64,
+    row_y: f64,
+    geometry: &PageGeometry,
+    written_geometry: &PageGeometry,
+    page_number: usize,
+    table_borders: Option<&oxoffice_docx_oxml::table::CT_TblBorders>,
+    bidi: bool,
+    media: &HashMap<MediaId, ImageData>,
+    draw_top_border: bool,
+    draw_bottom_border: bool,
+) -> oxoffice_layout::Result<PaintLayers> {
+    render_table_row_leaving_shared(
+        row,
+        row_semantics,
+        col_widths,
+        table_x,
+        row_y,
+        geometry,
+        written_geometry,
+        page_number,
+        table_borders,
+        bidi,
+        media,
+        draw_top_border,
+        draw_bottom_border,
+        false,
+    )
+}
+
+/// Render a table row. With `next_row_draws_shared` the row leaves the lines
+/// it shares with the row below to that row, which draws them on its own top.
+pub(super) fn render_table_row_leaving_shared(
+    row: &crate::table::TableRow,
+    row_semantics: Option<&crate::block::RowSemantics>,
     _col_widths: &[f64],
     table_x: f64,
     row_y: f64,
@@ -369,6 +407,7 @@ pub(super) fn render_table_row(
     media: &HashMap<MediaId, ImageData>,
     draw_top_border: bool,
     draw_bottom_border: bool,
+    next_row_draws_shared: bool,
 ) -> oxoffice_layout::Result<PaintLayers> {
     if let Some(semantics) = row_semantics
         && (semantics.cells.len() != row.cells.len()
@@ -408,6 +447,7 @@ pub(super) fn render_table_row(
     let mut front_policies = PaintPolicies::default();
     let mut cell_x = table_x + row.offset_left;
     let num_cells = row.cells.len();
+    let mut border_lines: Vec<PositionedElement> = Vec::new();
 
     for visual_idx in 0..num_cells {
         // A bidirectional row places its logically last cell first. The row's
@@ -439,7 +479,9 @@ pub(super) fn render_table_row(
             });
         }
 
-        // Render cell borders
+        // Render cell borders. A line two cells share was resolved to the
+        // same edge on both, so the second cell leaves it to the first.
+        let borders_start = elements.len();
         render_cell_borders(
             cell_x,
             row_y,
@@ -452,9 +494,16 @@ pub(super) fn render_table_row(
             cell.is_first_row,
             cell.is_last_row,
             draw_top_border,
-            draw_bottom_border,
+            draw_bottom_border && !(next_row_draws_shared && cell.shared_bottom),
             &mut elements,
         );
+        let drawn = elements.split_off(borders_start);
+        for line in drawn {
+            if !border_lines.contains(&line) {
+                border_lines.push(line.clone());
+                elements.push(line);
+            }
+        }
 
         let content_element_start = elements.len();
         let behind_element_start = behind_elements.len();

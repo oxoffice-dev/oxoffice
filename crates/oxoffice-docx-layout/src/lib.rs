@@ -13,6 +13,7 @@ pub mod notes;
 pub mod paginator;
 pub mod style_resolver;
 pub mod table;
+mod table_edges;
 
 pub use input::{ImageData, LayoutInput, MediaRegistry, RevisionStyle, RevisionView};
 use oxoffice_docx_oxml::document::BodyContent;

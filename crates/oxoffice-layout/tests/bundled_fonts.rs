@@ -134,3 +134,27 @@ fn a_font_table_record_gives_the_class_of_a_font() {
         );
     }
 }
+
+// Arial Narrow is Arial at 82 % of its width. Nothing narrow is bundled, so
+// the stand-in is Liberation Sans scaled across, and it measures like it.
+#[test]
+fn arial_narrow_measures_as_arial_scaled_to_82_percent() {
+    let mut fonts = oxoffice_layout::font::FontManager::new_deterministic().unwrap();
+    let text = "Narrow text, measured in a line";
+    for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+        let arial = fonts.resolve_font(Some("Arial"), bold, italic).unwrap();
+        let narrow = fonts
+            .resolve_font(Some("Arial Narrow"), bold, italic)
+            .unwrap();
+        let wide = fonts.shape_text(arial, text, 11.0).unwrap().width;
+        let thin = fonts.shape_text(narrow, text, 11.0).unwrap().width;
+        assert!(
+            (thin - 0.82 * wide).abs() < 0.2,
+            "bold {bold} italic {italic}: {thin} against {wide}"
+        );
+        assert_eq!(
+            fonts.font_data(narrow).unwrap().family,
+            "Liberation Sans Narrow"
+        );
+    }
+}
