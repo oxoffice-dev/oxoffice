@@ -74,10 +74,24 @@ not change.
    as the balloon's text, and cuts the result into one block per comment.
 3. The layout crate wraps each page's elements in a scaled group, then draws
    the pane, the balloons and the dashed lines, and shades each comment's
-   range in its balloon colour.
+   range in its balloon colour. The PDF outline moves with the page.
+4. Threads follow the reply link (`w15:paraIdParent`), not the anchors: a
+   reply sits right under its thread, at the thread's anchor, with or
+   without an anchor of its own. A resolved comment is drawn greyed (half
+   opacity), as Word greys it.
+5. Balloons that run past the foot of the page move up as far as the page
+   allows. When they still do not fit, the tallest are cut to one height
+   (at least 36 pt) and end with three dots in the author's colour; when
+   even that is not enough, the last ones are left out. Each case is a
+   render note ("left out of the render", so a strict render fails).
+6. One render note counts the comments the margin does not print: those
+   of headers, footers, notes and text boxes, those with no anchor drawn,
+   and those holding a table or another block, which the balloon leaves
+   out.
 
-Not done: resolved-comment styling, comments
-outside the main body, Word's choice not to print the pane.
+Word decides per file whether to print the pane (38 of the 122 files have
+none); nothing in the file says why, so the option prints it whenever it
+is asked. This is not a defect to fix.
 
 ## Plan
 

@@ -53,6 +53,15 @@ const LEADER_TURN: f64 = 4.44;
 const LEADER_DROP: f64 = 6.12;
 const LEADER_WIDTH: f64 = 0.24;
 const LEADER_DASH: f64 = 0.72;
+/// Balloons keep this far from the top and bottom of the page.
+const PANE_PAD: f64 = 9.12;
+/// A balloon that must be cut to fit keeps at least this height.
+const MIN_CUT_HEIGHT: f64 = 36.0;
+/// The dots that mark a cut balloon: their side and the space between them.
+const CUT_DOT: f64 = 1.44;
+const CUT_DOT_GAP: f64 = 1.92;
+/// A resolved comment is drawn at this opacity: Word greys it.
+const RESOLVED_OPACITY: f64 = 0.5;
 
 /// Where a comment's range starts on the laid-out pages, in page points.
 #[derive(Debug, Clone, PartialEq)]
@@ -314,6 +323,17 @@ pub struct Balloon {
     pub content: Vec<PositionedElement>,
     /// The height of `content`, at its full size.
     pub content_height: f64,
+    /// A resolved comment, drawn greyed.
+    pub resolved: bool,
+}
+
+/// What the pane could not hold in full.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MarginReport {
+    /// Balloons that did not fit their page and were not drawn.
+    pub dropped: usize,
+    /// Balloons cut to fit, drawn with three dots at their foot.
+    pub cut: usize,
 }
 
 /// The scale Word gives a page whose text area ends at `text_right`.
@@ -327,9 +347,16 @@ pub fn margin_scale(page_width: f64, text_right: f64) -> f64 {
 /// pane at the height of its anchor, under the balloon above it.
 ///
 /// `text_right` gives the right edge of the text area of each page.
-pub fn apply_comment_margin(layout: &mut LayoutResult, text_right: &[f64], balloons: &[Balloon]) {
+pub fn apply_comment_margin(
+    layout: &mut LayoutResult,
+    text_right: &[f64],
+    balloons: &[Balloon],
+) -> MarginReport {
+    let mut report = MarginReport::default();
+    let mut frames = Vec::with_capacity(layout.pages.len());
     for (page_index, page) in layout.pages.iter_mut().enumerate() {
         let Some(&right) = text_right.get(page_index) else {
+            frames.push(None);
             continue;
         };
         let scale = margin_scale(page.width, right);
@@ -363,14 +390,24 @@ pub fn apply_comment_margin(layout: &mut LayoutResult, text_right: &[f64], ballo
             .filter(|balloon| balloon.anchor.page == page_index)
             .collect();
         on_page.sort_by(|a, b| a.anchor.line_top.total_cmp(&b.anchor.line_top));
-        let mut next_top = f64::NEG_INFINITY;
-        for balloon in on_page {
-            let top = balloon.anchor.line_top.max(next_top);
-            let height = balloon.content_height * BALLOON_TEXT_SCALE + 2.0 * TEXT_INSET_Y;
-            draw_balloon(&mut elements, balloon, right, top, height);
-            next_top = top + height + BOX_GAP;
+        let heights: Vec<f64> = on_page
+            .iter()
+            .map(|balloon| balloon.content_height * BALLOON_TEXT_SCALE + 2.0 * TEXT_INSET_Y)
+            .collect();
+        let lines: Vec<f64> = on_page
+            .iter()
+            .map(|balloon| balloon.anchor.line_top)
+            .collect();
+        let placed = place_balloons(&lines, &heights, frame.height);
+        report.dropped += on_page.len() - placed.len();
+        for (balloon, (top, height)) in on_page.iter().zip(placed) {
+            let natural = balloon.content_height * BALLOON_TEXT_SCALE + 2.0 * TEXT_INSET_Y;
+            let cut = height < natural - 1e-9;
+            report.cut += usize::from(cut);
+            draw_balloon(&mut elements, balloon, right, top, height, cut);
         }
         let offset_y = (frame.height - frame.height * scale) / 2.0;
+        frames.push(Some((scale, offset_y)));
         frame.elements = vec![PositionedElement::Group(GroupElement {
             transform: Transform {
                 a: scale,
@@ -386,6 +423,66 @@ pub fn apply_comment_margin(layout: &mut LayoutResult, text_right: &[f64], ballo
             children: elements,
         })];
     }
+    // The outline points into the pages: it moves with them.
+    for entry in &mut layout.outlines {
+        if let Some(Some((scale, offset_y))) = frames.get(entry.page_index) {
+            entry.y_position = offset_y + entry.y_position * scale;
+        }
+    }
+    report
+}
+
+/// Where the balloons of one page go, in the order of their anchors'
+/// lines: `(top, height)` of each balloon that fits, the first ones.
+///
+/// Each balloon starts level with its line, under the one above it. When
+/// they run past the foot of the page they move up as far as the page
+/// allows; when they still do not fit, the tallest are cut to an equal
+/// height (never under [`MIN_CUT_HEIGHT`]), and the last ones that still do
+/// not fit are left out.
+fn place_balloons(lines: &[f64], heights: &[f64], page_height: f64) -> Vec<(f64, f64)> {
+    let band_top = PANE_PAD;
+    let band_bottom = page_height - PANE_PAD;
+    let room = |count: usize| band_bottom - band_top - BOX_GAP * count.saturating_sub(1) as f64;
+    let mut count = heights.len();
+    let mut cap = f64::INFINITY;
+    let total = |count: usize, cap: f64| heights[..count].iter().map(|h| h.min(cap)).sum::<f64>();
+    if total(count, cap) > room(count) {
+        // The cap that makes the balloons fill the pane exactly.
+        let mut sorted = heights.to_vec();
+        sorted.sort_by(|a, b| b.total_cmp(a));
+        let mut rest: f64 = sorted.iter().sum();
+        for (index, height) in sorted.iter().enumerate() {
+            rest -= height;
+            let level = (room(count) - rest) / (index + 1) as f64;
+            if level >= sorted.get(index + 1).copied().unwrap_or(0.0) {
+                cap = level;
+                break;
+            }
+        }
+        if !cap.is_finite() || cap < MIN_CUT_HEIGHT {
+            cap = MIN_CUT_HEIGHT;
+            while count > 0 && total(count, cap) > room(count) {
+                count -= 1;
+            }
+        }
+    }
+    let heights: Vec<f64> = heights[..count].iter().map(|h| h.min(cap)).collect();
+    let mut tops = Vec::with_capacity(count);
+    let mut next_top = band_top;
+    for (line, height) in lines.iter().zip(&heights) {
+        let top = line.max(next_top);
+        tops.push(top);
+        next_top = top + height + BOX_GAP;
+    }
+    let mut limit = band_bottom;
+    for (top, height) in tops.iter_mut().zip(&heights).rev() {
+        if *top + height > limit {
+            *top = limit - height;
+        }
+        limit = *top - BOX_GAP;
+    }
+    tops.into_iter().zip(heights).collect()
 }
 
 fn draw_balloon(
@@ -394,6 +491,7 @@ fn draw_balloon(
     right: f64,
     top: f64,
     height: f64,
+    cut: bool,
 ) {
     let anchor = &balloon.anchor;
     let mut leader = Stroke::new(Paint::Solid(balloon.stroke), LEADER_WIDTH);
@@ -428,6 +526,12 @@ fn draw_balloon(
         fill: Some(Paint::Solid(balloon.fill)),
         stroke: Some(Stroke::new(Paint::Solid(balloon.stroke), BOX_STROKE)),
     }));
+    // A cut balloon shows its text down to the dots at its foot.
+    let text_bottom = if cut {
+        height - TEXT_INSET_Y - CUT_DOT - CUT_DOT_GAP
+    } else {
+        height
+    };
     elements.push(PositionedElement::Group(GroupElement {
         transform: Transform {
             a: BALLOON_TEXT_SCALE,
@@ -437,11 +541,37 @@ fn draw_balloon(
             e: rect.x + TEXT_INSET_X,
             f: top + TEXT_INSET_Y,
         },
-        clip: None,
-        opacity: 1.0,
+        clip: cut.then(|| {
+            Path::rect(Rect {
+                x: -TEXT_INSET_X,
+                y: 0.0,
+                width: (rect.width + TEXT_INSET_X) / BALLOON_TEXT_SCALE,
+                height: (text_bottom - TEXT_INSET_Y) / BALLOON_TEXT_SCALE,
+            })
+        }),
+        opacity: if balloon.resolved {
+            RESOLVED_OPACITY
+        } else {
+            1.0
+        },
         effects: Vec::new(),
         children: balloon.content.clone(),
     }));
+    if cut {
+        for index in 0..3 {
+            elements.push(PositionedElement::FilledRect {
+                rect: Rect {
+                    x: rect.x + rect.width
+                        - BOX_RADIUS
+                        - (3 - index) as f64 * (CUT_DOT + CUT_DOT_GAP),
+                    y: top + height - TEXT_INSET_Y - CUT_DOT,
+                    width: CUT_DOT,
+                    height: CUT_DOT,
+                },
+                color: balloon.stroke,
+            });
+        }
+    }
 }
 
 fn polyline(points: &[Point]) -> Path {
@@ -493,9 +623,27 @@ impl crate::WordLayoutResult {
     /// A copy of this result whose pages print the comment pane (see
     /// [`apply_comment_margin`]). The source map stays the one of the
     /// unscaled pages.
+    ///
+    /// Balloons the pane cannot hold in full get a render note.
     pub fn with_comment_margin(&self, text_right: &[f64], balloons: &[Balloon]) -> Self {
         let mut layout = self.layout.clone();
-        apply_comment_margin(&mut layout, text_right, balloons);
+        let report = apply_comment_margin(&mut layout, text_right, balloons);
+        if report.dropped > 0 {
+            layout
+                .diagnostics
+                .push(oxoffice_layout::Diagnostic::left_out(
+                    &plural(report.dropped, "comment balloon"),
+                    "no room in the margin of its page",
+                ));
+        }
+        if report.cut > 0 {
+            layout
+                .diagnostics
+                .push(oxoffice_layout::Diagnostic::left_out(
+                    &format!("the end of {}", plural(report.cut, "comment balloon")),
+                    "cut to fit the margin of its page, marked with three dots",
+                ));
+        }
         Self {
             layout,
             revision_view: self.revision_view,
@@ -515,6 +663,15 @@ impl crate::WordLayoutResult {
             text_box_owner_indices: self.text_box_owner_indices.clone(),
             picture_draw_owners: self.picture_draw_owners.clone(),
         }
+    }
+}
+
+/// `1 comment` or `3 comments`.
+pub fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
     }
 }
 

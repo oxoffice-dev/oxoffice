@@ -2535,3 +2535,225 @@ fn comments_print_in_a_margin_only_when_asked() {
             .contains("comments in a margin and fillable forms exclude each other")
     );
 }
+
+/// The grey pane and the balloon boxes of the first page of a margin
+/// render, in page points before the scale, and the render notes.
+fn margin_boxes(
+    doc: &Document,
+) -> (
+    oxoffice_layout::Rect,
+    Vec<oxoffice_layout::Rect>,
+    Vec<String>,
+) {
+    use oxoffice_layout::PositionedElement;
+    let margin = oxoffice_docx::RenderOptions::default()
+        .with_comments(oxoffice_docx::CommentsDisplay::Margin);
+    let layout = doc.layout_deterministic_with_options(margin).unwrap();
+    let layout = &layout.layout;
+    let [PositionedElement::Group(group)] = layout.pages[0].elements.as_slice() else {
+        panic!("one scaled group");
+    };
+    let Some(PositionedElement::FilledRect { rect: pane, .. }) = group.children.first() else {
+        panic!("the pane first");
+    };
+    let boxes = group
+        .children
+        .iter()
+        .filter_map(|child| match child {
+            PositionedElement::Path(path) if path.fill.is_some() && path.stroke.is_some() => {
+                path.path.bounds()
+            }
+            _ => None,
+        })
+        .collect();
+    let notes = layout
+        .diagnostics
+        .iter()
+        .map(|note| note.message.clone())
+        .collect();
+    (*pane, boxes, notes)
+}
+
+fn words(count: usize) -> String {
+    vec!["lorem"; count].join(" ")
+}
+
+#[test]
+fn comment_balloons_stack_inside_the_page_and_say_what_they_leave_out() {
+    // (paragraphs, comments as (anchor text, comment text), notes expected)
+    let lines: Vec<String> = (0..28).map(|line| format!("Line {line:02}")).collect();
+    let foot: Vec<(String, String)> = (14..28)
+        .map(|line| (format!("Line {line:02}"), words(60)))
+        .collect();
+    let long = vec![
+        ("Line 00".to_owned(), words(900)),
+        ("Line 01".to_owned(), "Short.".to_owned()),
+    ];
+    let same_line = vec![
+        ("Line 00".to_owned(), "First.".to_owned()),
+        ("Line 00".to_owned(), "Second.".to_owned()),
+    ];
+    for (name, comments, cut) in [
+        ("two on one line", &same_line, false),
+        ("fourteen at the foot", &foot, true),
+        ("a long one above a short one", &long, true),
+    ] {
+        let paragraphs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let mut doc = doc_with(&paragraphs);
+        for (anchor, text) in comments {
+            doc.add_comment_on_text(anchor, "Ada", text, TextCommentOptions::default())
+                .unwrap();
+        }
+        let (pane, boxes, notes) = margin_boxes(&doc);
+        // Letter with 1 inch margins: the text area ends at 540.
+        assert!(
+            (pane.x - 549.12).abs() < 1e-6 && (pane.width - 257.28).abs() < 1e-6,
+            "{name}: {pane:?}"
+        );
+        assert_eq!(boxes.len(), comments.len(), "{name}: every balloon drawn");
+        for pair in boxes.windows(2) {
+            assert!(
+                pair[1].y >= pair[0].y + pair[0].height + 0.96 - 1e-6,
+                "{name}: {pair:?}"
+            );
+        }
+        assert!(
+            boxes.iter().all(|b| b.y >= 0.0 && b.y + b.height <= 792.0),
+            "{name}: {boxes:?}"
+        );
+        assert!((boxes[0].x - 571.44).abs() < 1e-6, "{name}: {:?}", boxes[0]);
+        assert_eq!(
+            notes.iter().any(|note| note.contains("cut to fit")),
+            cut,
+            "{name}: {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn comments_the_margin_cannot_print_get_one_render_note() {
+    let mut doc = doc_with(&["Hello brave world"]);
+    let kept = doc
+        .add_comment_on_text("brave", "Ada", "Kept.", TextCommentOptions::default())
+        .unwrap();
+    let lost = doc
+        .add_comment_on_text("world", "Ada", "No anchor.", TextCommentOptions::default())
+        .unwrap();
+    let tabled = doc
+        .add_comment_on_text(
+            "Hello",
+            "Ada",
+            "Has a table.",
+            TextCommentOptions::default(),
+        )
+        .unwrap();
+    // Only the first and last comments keep an anchor in the body, and the
+    // last one holds a table.
+    let bytes = with_body(
+        doc.to_bytes().unwrap(),
+        &format!(
+            r#"<w:p><w:commentRangeStart w:id="{tabled}"/><w:r><w:t xml:space="preserve">Hello </w:t></w:r><w:commentRangeEnd w:id="{tabled}"/><w:r><w:commentReference w:id="{tabled}"/></w:r><w:commentRangeStart w:id="{kept}"/><w:r><w:t>brave</w:t></w:r><w:commentRangeEnd w:id="{kept}"/><w:r><w:commentReference w:id="{kept}"/></w:r></w:p>"#
+        ),
+    );
+    let mut package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+    let comments =
+        String::from_utf8(package.get_part("/word/comments.xml").unwrap().to_vec()).unwrap();
+    let at = comments.rfind("</w:comment>").unwrap();
+    let comments = format!(
+        "{}<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell a</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{}",
+        &comments[..at],
+        &comments[at..]
+    );
+    package.set_part("/word/comments.xml", comments.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    let doc = Document::from_bytes(&out.into_inner()).unwrap();
+    assert!(doc.comments().iter().any(|comment| comment.id() == lost));
+
+    let (_, boxes, notes) = margin_boxes(&doc);
+    assert_eq!(boxes.len(), 2);
+    let left_out: Vec<&String> = notes
+        .iter()
+        .filter(|note| note.contains("left out of the render"))
+        .collect();
+    assert_eq!(left_out.len(), 1, "{notes:?}");
+    assert!(
+        left_out[0].starts_with("2 comments left out of the render"),
+        "{left_out:?}"
+    );
+}
+
+#[test]
+fn comment_margin_keeps_threads_together_greys_resolved_ones_and_moves_the_outline() {
+    use oxoffice_docx::{CommentsDisplay, RenderOptions};
+    use oxoffice_layout::PositionedElement;
+
+    let mut doc = Document::new();
+    doc.add_paragraph("Scope").style("Heading1");
+    doc.add_paragraph("Hello brave world");
+    doc.insert_toc(0, 1).unwrap();
+    let first = doc
+        .add_comment_on_text("brave", "Ada", "First.", TextCommentOptions::default())
+        .unwrap();
+    let other = doc
+        .add_comment_on_text("world", "Ben", "Other.", TextCommentOptions::default())
+        .unwrap();
+    doc.reply_to(first, "Ben", "Reply.").unwrap();
+    doc.resolve_comment(other, true).unwrap();
+
+    // A document with a table of contents lays out its balloons too.
+    let plain = doc
+        .layout_deterministic_with_options(RenderOptions::default())
+        .unwrap();
+    let plain = &plain.layout;
+    let margin = doc
+        .layout_deterministic_with_options(
+            RenderOptions::default().with_comments(CommentsDisplay::Margin),
+        )
+        .unwrap();
+    let margin = &margin.layout;
+    let page = plain
+        .outlines
+        .last()
+        .expect("the heading's outline entry")
+        .page_index;
+    let [PositionedElement::Group(group)] = margin.pages[page].elements.as_slice() else {
+        panic!("one scaled group");
+    };
+    let (scale, offset) = (group.transform.d, group.transform.f);
+    let moved = margin.outlines.last().unwrap().y_position;
+    let expected = offset + plain.outlines.last().unwrap().y_position * scale;
+    assert!((moved - expected).abs() < 1e-6, "{moved} != {expected}");
+
+    // The reply follows its parent, before the comment anchored after it.
+    let mut texts = String::new();
+    let mut greyed = Vec::new();
+    oxoffice_layout::walk(&margin.pages[page].elements, &mut |element, _| {
+        if let PositionedElement::Text(run) = element {
+            texts.push_str(&run.text);
+        }
+    });
+    for child in &group.children {
+        if let PositionedElement::Group(balloon) = child {
+            greyed.push(balloon.opacity < 1.0);
+        }
+    }
+    let order: Vec<usize> = ["First.", "Reply.", "Other."]
+        .iter()
+        .map(|text| {
+            texts
+                .find(text)
+                .unwrap_or_else(|| panic!("{text} in {texts}"))
+        })
+        .collect();
+    assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{texts}");
+    assert!(
+        texts.contains("Commented [1]: First.") && texts.contains("[1R2]: Reply."),
+        "{texts}"
+    );
+    assert_eq!(
+        greyed.iter().filter(|grey| **grey).count(),
+        1,
+        "only the resolved one greyed"
+    );
+}

@@ -11,6 +11,7 @@ use oxoffice_docx_layout::comment_margin::{
     BALLOON_TEXT_WIDTH, Balloon, CommentAnchor, locate_comment_anchors, page_text_right_edges,
 };
 use oxoffice_docx_layout::{LayoutInput, WordLayoutResult};
+use oxoffice_docx_oxml::comments::CT_Comment;
 use oxoffice_docx_oxml::document::{BodyContent, CT_SectPr};
 use oxoffice_docx_oxml::properties::CT_RPr;
 use oxoffice_docx_oxml::text::{CT_P, CT_R};
@@ -76,16 +77,25 @@ impl Document {
         let marks = oxoffice_docx_layout::engine::main_body_comment_marks(input, layout)?;
         let anchors = locate_comment_anchors(&layout.layout, &marks);
         let comments = self.comments();
-        let by_id: HashMap<i32, &CommentRef<'_>> = comments
-            .iter()
-            .map(|comment| (comment.id(), comment))
-            .collect();
-        let shown = balloon_comments(&anchors, &by_id);
+        let shown = balloon_comments(&anchors, &comments);
+        let not_drawn = comments.len() - shown.len()
+            + shown
+                .iter()
+                .filter(|item| has_block_beyond_paragraphs(item.comment.model()))
+                .count();
         if shown.is_empty() {
-            return Ok(None);
+            if not_drawn == 0 {
+                return Ok(None);
+            }
+            // No text-area edges: a copy of the pages with no pane.
+            let mut result = layout.with_comment_margin(&[], &[]);
+            push_not_drawn_note(&mut result.layout, not_drawn);
+            return Ok(Some(result));
         }
 
         let mut balloon_input = input.clone();
+        // The snapshot belongs to the document's own body, not the balloons.
+        balloon_input.sequence_snapshot = None;
         let mut ranges = Vec::with_capacity(shown.len());
         let mut body = Vec::new();
         for item in &shown {
@@ -127,53 +137,126 @@ impl Document {
                 fill: color(fill),
                 content,
                 content_height,
+                resolved: item.comment.resolved() == Some(true),
             });
         }
         let text_right = page_text_right_edges(input, layout);
         let mut result = layout.with_comment_margin(&text_right, &balloons);
         result.layout.fonts.extend(fonts.added);
+        if not_drawn > 0 {
+            push_not_drawn_note(&mut result.layout, not_drawn);
+        }
         Ok(Some(result))
     }
 }
 
-/// The comments that get a balloon, in the order of their references, with
-/// Word's label: `Commented [<initials><n>]: ` for the `n`-th top-level
-/// comment, `[<initials><n>R<k>]` for the reply in place `k` of the thread
-/// of comment `n` (the parent is in place 1).
+/// The render note for comments the margin leaves out, or whose table or
+/// other block it leaves out.
+fn push_not_drawn_note(layout: &mut LayoutResult, count: usize) {
+    layout
+        .diagnostics
+        .push(oxoffice_layout::Diagnostic::left_out(
+            &oxoffice_docx_layout::comment_margin::plural(count, "comment"),
+            "the margin prints the comments of the main body that have an anchor on a page, \
+             with their paragraphs: not those of headers, footers, notes or text boxes, nor a \
+             table or other block inside a comment",
+        ));
+}
+
+/// Whether a comment holds a block the balloon does not draw: a table, a
+/// content control or another block between its paragraphs.
+fn has_block_beyond_paragraphs(comment: &CT_Comment) -> bool {
+    comment.extra_xml.iter().any(|(_, raw)| {
+        let mut reader = quick_xml::Reader::from_reader(raw.as_slice());
+        let mut buf = Vec::new();
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(
+                    quick_xml::events::Event::Start(element)
+                    | quick_xml::events::Event::Empty(element),
+                ) => {
+                    return matches!(
+                        element.local_name().as_ref(),
+                        b"tbl" | b"sdt" | b"altChunk" | b"customXml"
+                    );
+                }
+                Ok(quick_xml::events::Event::Eof) | Err(_) => return false,
+                Ok(_) => buf.clear(),
+            }
+        }
+    })
+}
+
+/// The comments that get a balloon with Word's label: `Commented
+/// [<initials><n>]: ` for the `n`-th thread, `[<initials><n>R<k>]` for the
+/// reply in place `k` of thread `n` (the first comment is in place 1).
+///
+/// A thread starts at a comment with an anchor whose parent has none; its
+/// replies follow it, in the order of the comments part, whether or not
+/// they have an anchor of their own, and sit at its anchor. Threads come in
+/// the order of their references, as Word numbers them.
 fn balloon_comments<'a>(
     anchors: &[CommentAnchor],
-    by_id: &HashMap<i32, &CommentRef<'a>>,
+    comments: &[CommentRef<'a>],
 ) -> Vec<BalloonComment<'a>> {
-    let anchored = |id: i32| anchors.iter().any(|anchor| anchor.id == id);
-    let mut numbers: HashMap<i32, usize> = HashMap::new();
-    let mut replies: HashMap<i32, usize> = HashMap::new();
+    let anchor_of = |id: i32| anchors.iter().find(|anchor| anchor.id == id);
+    let by_id: HashMap<i32, &CommentRef<'a>> = comments
+        .iter()
+        .map(|comment| (comment.id(), comment))
+        .collect();
+    // The thread of a comment: its highest ancestor that has an anchor.
+    let thread_of = |id: i32| -> Option<i32> {
+        let mut thread = anchor_of(id).map(|_| id);
+        let mut current = id;
+        let mut seen = vec![id];
+        while let Some(parent) = by_id.get(&current).and_then(|comment| comment.parent_id()) {
+            if seen.contains(&parent) || !by_id.contains_key(&parent) {
+                break;
+            }
+            seen.push(parent);
+            if anchor_of(parent).is_some() {
+                thread = Some(parent);
+            }
+            current = parent;
+        }
+        thread
+    };
+    let threads: Vec<Option<i32>> = comments.iter().map(|c| thread_of(c.id())).collect();
     let mut shown = Vec::new();
+    let mut number = 0;
     for anchor in anchors {
-        let Some(comment) = by_id.get(&anchor.id) else {
+        let Some(root) = by_id.get(&anchor.id) else {
             continue;
         };
-        let initials = comment.initials().unwrap_or_default();
-        let parent = comment
-            .parent_id()
-            .filter(|parent| *parent != anchor.id && anchored(*parent));
-        let label =
-            match parent.and_then(|parent| numbers.get(&parent).copied().map(|n| (parent, n))) {
-                Some((parent, number)) => {
-                    let place = replies.entry(parent).or_insert(1);
-                    *place += 1;
-                    format!("Commented [{initials}{number}R{place}]: ")
-                }
-                None => {
-                    let number = numbers.len() + 1;
-                    numbers.insert(anchor.id, number);
-                    format!("Commented [{initials}{number}]: ")
-                }
-            };
+        if thread_of(anchor.id) != Some(anchor.id) {
+            continue;
+        }
+        number += 1;
+        let initials = root.initials().unwrap_or_default();
         shown.push(BalloonComment {
             anchor: anchor.clone(),
-            comment: **comment,
-            label,
+            comment: **root,
+            label: format!("Commented [{initials}{number}]: "),
         });
+        let replies = comments
+            .iter()
+            .zip(&threads)
+            .filter(|(reply, thread)| **thread == Some(anchor.id) && reply.id() != anchor.id);
+        for (place, (reply, _)) in replies.enumerate() {
+            let initials = reply.initials().unwrap_or_default();
+            let place = place + 2;
+            shown.push(BalloonComment {
+                anchor: CommentAnchor {
+                    id: reply.id(),
+                    highlights: anchor_of(reply.id())
+                        .map(|own| own.highlights.clone())
+                        .unwrap_or_default(),
+                    ..anchor.clone()
+                },
+                comment: *reply,
+                label: format!("Commented [{initials}{number}R{place}]: "),
+            });
+        }
     }
     shown
 }
