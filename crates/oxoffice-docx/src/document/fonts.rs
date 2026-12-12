@@ -903,7 +903,7 @@ impl Document {
                 self.package
                     .part_rels
                     .iter()
-                    .map(|(source, relationships)| (source.as_str(), relationships)),
+                    .map(|(source, relationships)| (source.as_str(), &**relationships)),
             )
             .flat_map(|(source, relationships)| {
                 relationships

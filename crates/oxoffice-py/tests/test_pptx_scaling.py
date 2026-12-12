@@ -637,10 +637,8 @@ def deck_16n(tmp_path_factory):
 # package and opens it again (Presentation::reopen), which validates every part name and relationship, hashes the
 # media again and lists the field identities of every part.
 GROWING_BANDS = {
-    # 0.3 to 1.4 KB a slide (3 calls: 266 to 1419 bytes for each slide added from 5 to 20 slides).
+    # 0.3 to 1.4 KB a slide (1 call: 266 bytes for each slide added from 5 to 20 slides).
     "0.3 to 1.4 KB a slide": (2500, {
-        "Hyperlink.address",
-        "Hyperlink.target_slide",
         "SlideCollection.move",
     }),
     # 2 to 3.4 KB a slide (5 calls: 1988 to 3397 bytes for each slide added from 5 to 20 slides).

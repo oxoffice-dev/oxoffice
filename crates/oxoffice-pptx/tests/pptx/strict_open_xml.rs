@@ -40,7 +40,12 @@ fn a_strict_presentation_is_read() {
         let xml = String::from_utf8(package.get_part(&name).unwrap().to_vec()).unwrap();
         package.set_part(&name, strict_name(&xml).into_bytes());
     }
-    let all = std::iter::once(&mut package.package_rels).chain(package.part_rels.values_mut());
+    let all = std::iter::once(&mut package.package_rels).chain(
+        package
+            .part_rels
+            .values_mut()
+            .map(|relationships| &mut **relationships),
+    );
     for relationships in all {
         for item in &mut relationships.items {
             item.rel_type = strict_name(&item.rel_type);

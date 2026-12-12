@@ -738,7 +738,7 @@ impl Presentation {
             self.package.set_part(notes_part, xml);
             self.package
                 .part_rels
-                .insert(notes_part.clone(), relationships);
+                .insert(notes_part.clone(), relationships.into());
             self.package
                 .content_types
                 .add_override(notes_part, content_types::NOTES_SLIDE);
@@ -2007,7 +2007,7 @@ pub(super) fn duplicate_part_graph(
     if source_package.get_part_rels(source_part).is_some() {
         destination_package
             .part_rels
-            .insert(destination_part.clone(), destination_relationships);
+            .insert(destination_part.clone(), destination_relationships.into());
     }
     Ok(destination_part)
 }

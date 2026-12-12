@@ -1964,7 +1964,7 @@ impl DocumentIdentifiers {
                 package
                     .part_rels
                     .iter()
-                    .map(|(owner, relationships)| (owner.as_str(), relationships)),
+                    .map(|(owner, relationships)| (owner.as_str(), &**relationships)),
             )
             .collect::<Vec<_>>();
         owners.sort_by_key(|(owner, _)| *owner);

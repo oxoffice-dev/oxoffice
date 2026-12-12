@@ -97,7 +97,7 @@ pub(super) fn validate_fresh_word_compatible_package(
         package
             .part_rels
             .iter()
-            .map(|(source, rels)| (source.as_str(), rels)),
+            .map(|(source, rels)| (source.as_str(), &**rels)),
     ) {
         for relationship in &relationships.items {
             if !relationship_is_internal(relationship) {

@@ -119,4 +119,28 @@ mod tests {
         assert!(!first.ptr_eq(&second));
         assert_eq!((&*first, &*second), (&vec![1, 2, 3], &vec![1, 2]));
     }
+
+    #[test]
+    fn a_relationship_write_after_a_clone_copies_only_the_owner_it_writes() {
+        let mut package = crate::OpcPackage::new();
+        for owner in ["/written.xml", "/kept.xml"] {
+            package.set_part(owner, b"<a/>".to_vec());
+            package
+                .get_or_create_part_rels(owner)
+                .add("http://example.com/rel", "target.xml");
+        }
+        let clone = package.clone();
+        package
+            .get_part_rels_mut("/written.xml")
+            .unwrap()
+            .add("http://example.com/rel", "other.xml");
+        let shared = |owner: &str| package.part_rels[owner].ptr_eq(&clone.part_rels[owner]);
+        assert!(shared("/kept.xml"));
+        assert!(!shared("/written.xml"));
+        assert_eq!(clone.get_part_rels("/written.xml").unwrap().items.len(), 1);
+        assert_eq!(
+            package.get_part_rels("/written.xml").unwrap().items.len(),
+            2
+        );
+    }
 }

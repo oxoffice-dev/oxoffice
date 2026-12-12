@@ -20,7 +20,7 @@ pub(super) fn part_users(package: &OpcPackage, target: &str) -> usize {
             package
                 .part_rels
                 .iter()
-                .map(|(source, items)| (source.as_str(), items)),
+                .map(|(source, items)| (source.as_str(), &**items)),
         )
         .flat_map(|(source, items)| items.items.iter().map(move |item| (source, item)))
         .filter(|(source, item)| {
