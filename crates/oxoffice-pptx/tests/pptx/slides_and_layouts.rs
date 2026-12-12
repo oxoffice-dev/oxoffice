@@ -2358,3 +2358,140 @@ fn a_deck_read_with_a_relationship_to_a_missing_part_keeps_it_through_edits_and_
         Some("../media/missing.png")
     );
 }
+
+const MISSING_IMAGE: &str = "../media/missing.png";
+const IMAGE_RELATIONSHIP: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+
+/// A deck read from bytes whose first slide and its layout relate to an
+/// image part the package does not hold: on the layout nothing names it; on
+/// the slide, with `shown`, a picture (the last shape) shows it, else nothing
+/// names it either.
+fn deck_with_a_missing_image(shown: bool) -> Presentation {
+    let mut deck = deck_with_titles(&["First", "Second"]);
+    if shown {
+        let mut pixmap = tiny_skia::Pixmap::new(2, 2).unwrap();
+        pixmap.fill(tiny_skia::Color::from_rgba8(200, 20, 20, 255));
+        let image = pixmap.encode_png().unwrap();
+        deck.add_picture(0, &image, "image.png", Emu(0), Emu(0), None, None)
+            .unwrap();
+    }
+    let layout = deck
+        .layout_part_name(layout_named(&deck, "Title Only"))
+        .unwrap()
+        .to_owned();
+    let mut package = OpcPackage::from_reader(Cursor::new(deck.to_bytes().unwrap())).unwrap();
+    let slide = "/ppt/slides/slide1.xml";
+    if shown {
+        let relationships = package.get_part_rels_mut(slide).unwrap();
+        let image = relationships
+            .items
+            .iter_mut()
+            .find(|item| item.rel_type == IMAGE_RELATIONSHIP)
+            .expect("the picture relates to its image");
+        let part = OpcPackage::resolve_rel_target(slide, &image.target);
+        image.target = MISSING_IMAGE.to_owned();
+        package.remove_part(&part);
+    } else {
+        package.get_or_create_part_rels(slide).add_with_id(
+            "rId99",
+            IMAGE_RELATIONSHIP,
+            MISSING_IMAGE,
+        );
+    }
+    package.get_or_create_part_rels(&layout).add_with_id(
+        "rId99",
+        IMAGE_RELATIONSHIP,
+        MISSING_IMAGE,
+    );
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    Presentation::from_bytes(bytes.get_ref()).unwrap()
+}
+
+/// How many relationships of the saved deck point at the missing image.
+fn missing_image_relationships(prs: &Presentation) -> usize {
+    let package = OpcPackage::from_reader(Cursor::new(prs.to_bytes().unwrap())).unwrap();
+    package
+        .part_rels
+        .values()
+        .flat_map(|relationships| relationships.items.iter())
+        .filter(|item| item.target == MISSING_IMAGE)
+        .count()
+}
+
+/// A copy, inside `deck` or from `source` into a new deck.
+type SlideCopy = fn(&mut Presentation, &Presentation);
+
+#[test]
+fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
+    // Real files carry relationships to parts that are not there: a copy
+    // keeps them as they read, where it used to refuse the whole call.
+    // (path, inside the deck, relationships after it, unnamed and shown)
+    let rows: &[(&str, SlideCopy, bool, [usize; 2])] = &[
+        (
+            "duplicate_slide",
+            |deck, _| {
+                deck.duplicate_slide(0).unwrap();
+            },
+            true,
+            [3, 3],
+        ),
+        (
+            "duplicate_layout",
+            |deck, _| {
+                deck.duplicate_layout(layout_named(deck, "Title Only"))
+                    .unwrap();
+            },
+            true,
+            [3, 3],
+        ),
+        (
+            "duplicate_shape onto another slide",
+            |deck, _| {
+                let last = deck.slide(0).unwrap().shapes().len() - 1;
+                deck.duplicate_shape(0, last, 1, (Emu(0), Emu(0)), None)
+                    .unwrap();
+            },
+            true,
+            [2, 3],
+        ),
+        (
+            "import_slide",
+            |deck, source| {
+                deck.import_slide(source, 0, None, None).unwrap();
+            },
+            false,
+            [1, 1],
+        ),
+        (
+            "import_slides, keeping the source formatting",
+            |deck, source| {
+                let options = ImportSlideOptions {
+                    keep_source_formatting: true,
+                    ..ImportSlideOptions::default()
+                };
+                deck.import_slides(source, &[0, 1], &options, &[]).unwrap();
+            },
+            false,
+            [2, 2],
+        ),
+    ];
+    for (shown, column) in [(false, 0), (true, 1)] {
+        let source = deck_with_a_missing_image(shown);
+        for (path, copy, inside, expected) in rows {
+            let mut deck = if *inside { source.clone() } else { new_deck() };
+            copy(&mut deck, &source);
+            assert_eq!(
+                missing_image_relationships(&deck),
+                expected[column],
+                "{path}, shown: {shown}"
+            );
+            assert_eq!(
+                missing_image_relationships(&reopen(&deck)),
+                expected[column],
+                "{path} reopened, shown: {shown}"
+            );
+        }
+    }
+}

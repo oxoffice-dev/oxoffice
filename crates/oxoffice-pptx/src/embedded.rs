@@ -287,7 +287,7 @@ impl EmbeddedHost for Presentation {
         staged.source = self.source.clone();
         #[cfg(debug_assertions)]
         {
-            staged.read_package = self.read_package.clone();
+            staged.read_packages = self.read_packages.clone();
         }
         Ok(staged)
     }
@@ -321,7 +321,7 @@ impl EmbeddedHost for Presentation {
         reopened.source = self.source.take();
         #[cfg(debug_assertions)]
         {
-            reopened.read_package = self.read_package.take();
+            reopened.read_packages = std::mem::take(&mut self.read_packages);
         }
         *self = reopened;
         Ok(())

@@ -90,7 +90,7 @@ impl Presentation {
         presentation.baseline = Some(Arc::new(presentation.package.clone()));
         #[cfg(debug_assertions)]
         {
-            presentation.read_package = presentation.baseline.clone();
+            presentation.read_packages = presentation.baseline.iter().cloned().collect();
         }
         Ok(presentation)
     }
@@ -287,7 +287,7 @@ impl Presentation {
             parsed: None,
             baseline: None,
             #[cfg(debug_assertions)]
-            read_package: None,
+            read_packages: Vec::new(),
         })
     }
 }

@@ -149,7 +149,9 @@ impl Presentation {
             .cloned()
             .unwrap_or_default();
         for relationship in &source_relationships.items {
-            let target = if relationship_is_external(relationship) {
+            let target = if relationship_is_external(relationship)
+                || carried_without_part(source_package, source_part, relationship)
+            {
                 relationship.target.clone()
             } else {
                 let resolved = OpcPackage::resolve_rel_target(source_part, &relationship.target);

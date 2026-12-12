@@ -91,27 +91,38 @@ impl Presentation {
         })
     }
 
-    /// The issues of the package as it was read from bytes, located by part.
+    /// The issues of the package as it was read from bytes and of the decks
+    /// slides were imported from, located by part.
     fn issues_read_with(&self) -> Vec<(ValidationIssue, Option<String>)> {
         #[cfg(debug_assertions)]
-        let read = self.read_package.as_deref();
+        let read = self.read_packages.as_slice();
         // Release builds skip the save check that asks.
         #[cfg(not(debug_assertions))]
-        let read: Option<&OpcPackage> = None;
-        let Some(read) = read else {
-            return Vec::new();
-        };
-        let Ok(read) = Self::from_package(read.clone()) else {
-            return Vec::new();
-        };
-        read.validate()
-            .iter()
-            .map(|issue| read.located(issue))
+        let read: &[Arc<OpcPackage>] = &[];
+        read.iter()
+            .filter_map(|package| Self::from_package(OpcPackage::clone(package)).ok())
+            .flat_map(|read| {
+                read.validate()
+                    .iter()
+                    .map(|issue| read.located(issue))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 
+    /// Debug builds: notes that the slides of `source` may be copied here,
+    /// with the issues they were read with.
+    pub(super) fn note_copied_from(&mut self, source: &Presentation) {
+        #[cfg(debug_assertions)]
+        self.read_packages.push(Arc::new(source.package.clone()));
+        #[cfg(not(debug_assertions))]
+        let _ = source;
+    }
+
     /// An issue with the slide or master it names by position named by its
-    /// part instead, so that it compares across slides added or moved.
+    /// part instead, so that it compares across slides added or moved, and a
+    /// relationship to a missing part named by its target alone, which a copy
+    /// carries to a part and an identifier of its own.
     fn located(&self, issue: &ValidationIssue) -> (ValidationIssue, Option<String>) {
         let mut issue = issue.clone();
         let part = match &mut issue {
@@ -134,6 +145,15 @@ impl Presentation {
                     .map(|record| record.part_name.clone());
                 *master = 0;
                 part
+            }
+            ValidationIssue::DanglingRelationship { part, r_id, .. } => {
+                part.clear();
+                r_id.clear();
+                None
+            }
+            ValidationIssue::UnreachableRelationshipTarget { part, .. } => {
+                part.clear();
+                None
             }
             _ => None,
         };
@@ -895,7 +915,7 @@ impl Presentation {
             reopened.source = self.source.clone();
             #[cfg(debug_assertions)]
             {
-                reopened.read_package = self.read_package.clone();
+                reopened.read_packages = self.read_packages.clone();
             }
             return Ok(reopened);
         };
@@ -917,7 +937,7 @@ impl Presentation {
         reopened.source = self.source.clone();
         #[cfg(debug_assertions)]
         {
-            reopened.read_package = self.read_package.clone();
+            reopened.read_packages = self.read_packages.clone();
         }
         Ok(reopened)
     }
