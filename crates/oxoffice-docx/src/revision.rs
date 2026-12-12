@@ -706,7 +706,7 @@ impl Document {
                     crate::StoryKind::Footnote => b"footnoteReference",
                     _ => b"endnoteReference",
                 };
-                let referenced = source.windows(local.len()).any(|window| window == local);
+                let referenced = oxoffice_core::bytes::contains(&source, local);
                 if !referenced && note_part_resolved.get(&note) != Some(&true) {
                     continue;
                 }

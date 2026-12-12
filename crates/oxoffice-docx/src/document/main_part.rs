@@ -952,11 +952,8 @@ impl Clone for MainPartBlocks {
 }
 
 pub(super) fn holds_field_words(xml: &[u8]) -> bool {
-    xml.windows(b"fldChar".len())
-        .any(|window| window == b"fldChar")
-        || xml
-            .windows(b"fldSimple".len())
-            .any(|window| window == b"fldSimple")
+    oxoffice_core::bytes::contains(xml, b"fldChar")
+        || oxoffice_core::bytes::contains(xml, b"fldSimple")
 }
 
 impl MainPartBlocks {

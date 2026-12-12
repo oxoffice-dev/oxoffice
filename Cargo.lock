@@ -1154,6 +1154,7 @@ dependencies = [
 name = "oxoffice-core"
 version = "0.18.1"
 dependencies = [
+ "memchr",
  "quick-xml",
  "thiserror",
 ]

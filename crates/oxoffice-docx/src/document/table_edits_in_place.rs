@@ -47,7 +47,7 @@ impl EditedTable {
 }
 
 fn holds(xml: &[u8], word: &[u8]) -> bool {
-    xml.windows(word.len()).any(|window| window == word)
+    oxoffice_core::bytes::contains(xml, word)
 }
 
 /// The markers of a block that something outside it can name: the comment

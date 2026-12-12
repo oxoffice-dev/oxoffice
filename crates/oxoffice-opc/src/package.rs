@@ -1205,6 +1205,23 @@ fn is_xml_entry(content_types: &ContentTypes, name: &str) -> bool {
 /// The code point, line and column of the first character outside the XML
 /// 1.0 `Char` production in a UTF-8 or UTF-16 entry. The byte scan keeps
 /// producer XML available even when its decoder would reject that character.
+/// How many bytes at the start of `data` hold no control character other than tab, line feed and carriage return
+/// and no byte `0xEF`, the lead of U+FFFE and U+FFFF: blocks of 64 bytes are tested without a branch per byte, which
+/// is several times faster than a test per byte on a part of many megabytes.
+fn clean_prefix_len(data: &[u8]) -> usize {
+    let mut clean = 0;
+    for block in data.chunks(64) {
+        let suspect = block.iter().fold(false, |found, &byte| {
+            found | ((byte < 0x20) & !matches!(byte, b'\t' | b'\n' | b'\r')) | (byte == 0xEF)
+        });
+        if suspect {
+            break;
+        }
+        clean += block.len();
+    }
+    clean
+}
+
 fn first_invalid_xml_character(data: &[u8]) -> Option<(u32, usize, usize)> {
     if let Some(body) = data.strip_prefix(&[0xFF, 0xFE]) {
         return first_invalid_utf16_character(body, true);
@@ -1221,6 +1238,7 @@ fn first_invalid_xml_character(data: &[u8]) -> Option<(u32, usize, usize)> {
     let (offset, code_point) = data
         .iter()
         .enumerate()
+        .skip(clean_prefix_len(data))
         .find_map(|(index, byte)| match byte {
             0x00..=0x08 | 0x0B | 0x0C | 0x0E..=0x1F => Some((index, u32::from(*byte))),
             0xEF if data.get(index + 1) == Some(&0xBF) => match data.get(index + 2) {

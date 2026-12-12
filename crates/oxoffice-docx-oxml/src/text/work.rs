@@ -2545,10 +2545,16 @@ pub(super) fn escaped_source_piece(byte: u8) -> Option<&'static [u8]> {
 /// `value` escaped by [`escaped_source_piece`], as measured by
 /// [`escaped_source_len`].
 pub(crate) fn escaped_source(value: &str) -> std::borrow::Cow<'_, str> {
-    if value
-        .bytes()
-        .all(|byte| escaped_source_piece(byte).is_none())
-    {
+    // One test per byte without a branch, which the compiler runs a block at a
+    // time: the text of a run may be many megabytes.
+    let escapes = value.bytes().fold(false, |found, byte| {
+        found
+            | matches!(
+                byte,
+                b'&' | b'<' | b'>' | b'\'' | b'"' | b'\t' | b'\n' | b'\r'
+            )
+    });
+    if !escapes {
         return std::borrow::Cow::Borrowed(value);
     }
     let mut output = Vec::with_capacity(value.len());

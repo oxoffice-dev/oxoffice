@@ -34,3 +34,27 @@ fn a_part_read_with_a_forbidden_character_is_refused() {
     let error = OpcPackage::from_reader(Cursor::new(bytes)).err().unwrap();
     assert_eq!(error.to_string(), REFUSAL);
 }
+
+/// The scan skips the blocks that are clean: a forbidden character is found
+/// wherever it sits against a block edge, and a valid character that starts
+/// with the byte of U+FFFE and U+FFFF is accepted.
+#[test]
+fn a_forbidden_character_is_found_at_any_offset_and_a_valid_one_with_the_same_lead_byte_is_not() {
+    for padding in [0, 1, 63, 64, 65, 127, 128, 1000] {
+        for (character, code_point) in [("\u{1}", 1), ("\u{FFFE}", 0xFFFE), ("\u{FFFF}", 0xFFFF)] {
+            let xml = format!(
+                "{}{character}",
+                "a\t\r\n".repeat(padding / 4) + &" ".repeat(padding % 4)
+            );
+            let error = OpcPackage::reject_part_xml_characters("/data/part.xml", xml.as_bytes())
+                .expect_err("the character is refused");
+            assert!(
+                error.to_string().contains(&format!("U+{code_point:04X}")),
+                "{padding} {code_point}: {error}"
+            );
+        }
+        let valid = format!("{}\u{FF21}\u{20AC}", " ".repeat(padding));
+        OpcPackage::reject_part_xml_characters("/data/part.xml", valid.as_bytes())
+            .expect("a valid character is accepted");
+    }
+}
