@@ -541,3 +541,20 @@ fn a_copy_that_takes_the_place_of_its_original_looks_the_same() {
     }
     assert!(placeholders > 5, "{placeholders} placeholders compared");
 }
+
+#[test]
+fn the_slides_an_edit_left_alone_are_found_where_they_went() {
+    let mut prs = blank_deck(3);
+    let earlier = prs.clone();
+    prs.slide_mut(1).unwrap().set_hidden(true);
+    assert_eq!(
+        prs.unchanged_slides_since(&earlier),
+        [Some(0), None, Some(2)]
+    );
+    let earlier = prs.clone();
+    prs.move_slide(2, 0).unwrap();
+    assert_eq!(
+        prs.unchanged_slides_since(&earlier),
+        [Some(2), Some(0), Some(1)]
+    );
+}
