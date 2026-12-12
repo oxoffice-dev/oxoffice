@@ -1,16 +1,15 @@
 {
   "file": "word/manual.docx",
-  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
-  "resources": "3bad1e4ac0bc9752e8c6e8d6cb56ddbe6a2ea962e2bb0981247b44f7a997dbe3",
-  "outline_and_tags": "add2e58747c6dbe2f42144e38079677d9d1c8887b352cf59fa47252bd4097079",
+  "reason": "continuous section breaks that change the columns keep the page and balance the columns",
+  "resources": "0f0d9bbcef4cffcbfddf3403ef7ddb93ebd6982cc6915373962ced678d17b812",
+  "outline_and_tags": "c4fb9bc2c127288a89d553b27523ba8146db00c61fec1ee1120c38642b0c3466",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "0f02148bc87dac64bf9698c04994ecd3be80d62f1f1c66dc5d46f9cfdc62e879", "content": "b2eed5f2050a8339a8ac814d238404dfd8efa2c927b08b6df3181e8d3cd9d8ce", "annotations": "74f2bcfd9ee12806b971f5f42cf1a19d1d2ccbef65a35e3cc1bc32ce8ad294b2", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"},
+    {"page": 1, "pixels": "0f02148bc87dac64bf9698c04994ecd3be80d62f1f1c66dc5d46f9cfdc62e879", "content": "b2eed5f2050a8339a8ac814d238404dfd8efa2c927b08b6df3181e8d3cd9d8ce", "annotations": "012e722ba72aef8035c2d9d8cea79fc9c4fb078fb32c91b70137f7492b5af0fb", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"},
     {"page": 2, "pixels": "a4a459ea97939507bbdd27358c6c93932ef5c2e27c990b9a6d2e4330b4d75ec8", "content": "e6f84923576829be791fedf53625b94d445c10b35e9981e53dfe9c3cef72de44", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
     {"page": 3, "pixels": "f513e735707b989196bd8f4deff4c8892dbc8125d17021d428e96c581f474391", "content": "bdb55ddc45d0ff2abe0513f3cb7f8e80ed2b8d2bd380198728c162b17680fcbe", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"},
     {"page": 4, "pixels": "3d2d5bef773130714d36c662742f20bac0206213f0efb40f2ec91dad20c0c7be", "content": "86d95b50d5356f8f87ce6fb50307e435b556f959a5a5297dd7ba7ba62964fc4b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "b2f0f1e0a4487da9bb8eb2b61f9ec7110a58558f2d8a73d3ba0ec5857b32e036"},
-    {"page": 5, "pixels": "7b69cfd414cf7ad9c19a4835d1609bfab94b8ed55a97a687c3b9b9cf5e52e0d5", "content": "0c5a6ad2c01928606172644b92a2dd0e18874f6da1360fad5ca6288be0a31727", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3ebe3ed4d6a2c11738cd5032b9a644ed0bb168af6bc96501cb0dbf78f3615783"},
-    {"page": 6, "pixels": "8712fd346e38aed85c90b2c63930051c96e965034c0c448c1c8eadf939340300", "content": "5710b300cd3426ccc8730e92e08af22c0b5871c5e3cfd2757db3ba84e01af07d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "d3f81dcf0d8e54cca31cf48bc72ea048625b9743e56b3dbd51ef5b2ffda43e20"},
-    {"page": 7, "pixels": "b11dfafde812ab63cadf44703f52471a05dd74f5c738576c784b64319d782615", "content": "5c535feb4721401f790edb49d712425fed6b4b2abb2590a944d6c1ffaa35fdac", "annotations": "849a4bd31ba48796386d900e53d646a81e7e6b71440bc227fd61c6f0c86b9e62", "dictionary": "6d6d4ae849f7d4df2c92db48fade56b459e095cc521e4d3800decc86cfc53da3"}
+    {"page": 5, "pixels": "6656f1e05eff68e1d37cc023963bd6364237ea1f5469badb5f9db0ebedd9037b", "content": "a43dc501010a5231e217e4421efc44aa5ae02541dad938d368724f5207eaf021", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3ebe3ed4d6a2c11738cd5032b9a644ed0bb168af6bc96501cb0dbf78f3615783"},
+    {"page": 6, "pixels": "c5cb606324aedd8f67f4ebc7aa3f9f5e55727a376ff63ecd152cdfedbf61f6d5", "content": "2d1b72b52c745b125608737ba019b8484b351f6893549d90f3640659273605c2", "annotations": "83111dd0ddb8ce7ed21e0fbb31e75e0ce7cbd07117da81557f8b529c5c8ffb38", "dictionary": "6f1dcff10646c1e87915e2e318316014d0c1e72bc6c0b060e3aeea279a7f9fc9"}
   ]
 }

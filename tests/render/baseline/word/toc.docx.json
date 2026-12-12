@@ -1,16 +1,15 @@
 {
   "file": "word/toc.docx",
-  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
-  "resources": "df094f44038fb6936366fb658c4a97872c90e87dad15c8e8b5c0b4dba7919c91",
-  "outline_and_tags": "be7542ab43a890e4490c1d964529f33adc612a69debfab50d9d68e823a9012b7",
+  "reason": "continuous section breaks that change the columns keep the page and balance the columns",
+  "resources": "0b76e365f5758f2efe4e9c1bd755fa9878b9493dc187ea1a844b04e5c12f165b",
+  "outline_and_tags": "9b6adaf5b3b9b796dcef9281c984878f7073ac4388d1f1999c0277746163ec35",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "c2cad8ab47f73b30e9937280c6b9fc22210c0c1c1265523fbcc2dae03735a8dc", "content": "1498b8e1b8e976141392087695a16d5b57fe40f87ca9a86b60379fbc90d49296", "annotations": "fe3151726d58e37cf99eb4b8077b8b3fe73e1aafbf910cd92feeafb576bb187e", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"},
-    {"page": 2, "pixels": "2d517a86cc45ab970436e502678a41014c7b0890879cd5393128556fe04614f2", "content": "b89db75867712fc34c473573641892c6acb6fdd7e428a24cefa7c38feeb083fc", "annotations": "be896beaa10b802f10f8630ecfa7ed0f0293210e8722f95a68f00e3f790a209e", "dictionary": "c87e157562f1a8f22019bc821d1174bd18027ffac354ad9bdbb0254d6e3a1a05"},
+    {"page": 1, "pixels": "2367c17202181ad51668bd4de34497ca4cc642af4becb9ba9bec758d72b81389", "content": "a3c1c68d126601a218f0d197f044491b37f3ce18288e00daa824bdcb708fa305", "annotations": "8eb3bb1ddaced3e54f00be2d435b14118c4b42424fa1d2529e270efd01f651c5", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"},
+    {"page": 2, "pixels": "2d517a86cc45ab970436e502678a41014c7b0890879cd5393128556fe04614f2", "content": "b89db75867712fc34c473573641892c6acb6fdd7e428a24cefa7c38feeb083fc", "annotations": "d1e5ebe3a8ce17a8e07367bb7d7a81216ef985ed147fcaf1eefc56b1f1c24027", "dictionary": "c87e157562f1a8f22019bc821d1174bd18027ffac354ad9bdbb0254d6e3a1a05"},
     {"page": 3, "pixels": "c7bb1b2c23522c68fd2ea8a796fa59cd21ee195f7bf1e751e67bfdbcd0158715", "content": "2c89c38a4373c3677d75fd6d495ad9bdaeeccdf94913bd3cd3bc3597b7bf1988", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"},
     {"page": 4, "pixels": "7a5fcadf1fd48f6693759b084c2c184b03498c9330041ac2f397a3b10f0d58ba", "content": "0ffffa460bae148bd95b739f98b3e09dec3f870b310a5df56606090b2e4eb944", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "b2f0f1e0a4487da9bb8eb2b61f9ec7110a58558f2d8a73d3ba0ec5857b32e036"},
-    {"page": 5, "pixels": "68261950dc7bd9c3a43ac61890bffa908f15e60bc5d59f08ec60420d1c9ae0df", "content": "908134ff71a311277c1898d6ff795f076ccaf2e0c4255567e1b0371dff17db7a", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3ebe3ed4d6a2c11738cd5032b9a644ed0bb168af6bc96501cb0dbf78f3615783"},
-    {"page": 6, "pixels": "8712fd346e38aed85c90b2c63930051c96e965034c0c448c1c8eadf939340300", "content": "01a316f9b2732fc979ef1fb5a41e21800b1dde3b91cd035f246e62c3ca64c826", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "d3f81dcf0d8e54cca31cf48bc72ea048625b9743e56b3dbd51ef5b2ffda43e20"},
-    {"page": 7, "pixels": "b11dfafde812ab63cadf44703f52471a05dd74f5c738576c784b64319d782615", "content": "27fead061297b5f9bdf51839e1a2c0df9aac1d9d3ce9344c1b27a34e24a866fe", "annotations": "5c1ded0f7a0259209768d9a902a034e8ad48acc4e78e8af67f9e7aed33c96ce1", "dictionary": "6d6d4ae849f7d4df2c92db48fade56b459e095cc521e4d3800decc86cfc53da3"}
+    {"page": 5, "pixels": "2f308c1d24df20a3a5182a2162bdcffe09c6839953b12153ec43cecc2cdb5c05", "content": "83f870e9d3f99d002d0f41f7be9e6033a099c5a1a19a9b4d2acad1f2de7fabd9", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3ebe3ed4d6a2c11738cd5032b9a644ed0bb168af6bc96501cb0dbf78f3615783"},
+    {"page": 6, "pixels": "eada374f7eec00de12f5e1508d49f16c89e5dde565b3f1f65ceeb6334ff1bcff", "content": "823b97528fa0e96e1b9aa8e66900dafae6d0fd7cbbf1841c1b8aa0c0e55c93ad", "annotations": "562a11353516747277c6e09754527077566ad3a81527de7658163d3eaee62b40", "dictionary": "6f1dcff10646c1e87915e2e318316014d0c1e72bc6c0b060e3aeea279a7f9fc9"}
   ]
 }
