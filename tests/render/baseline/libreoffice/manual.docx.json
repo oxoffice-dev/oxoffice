@@ -1,16 +1,15 @@
 {
   "file": "libreoffice/manual.docx",
-  "reason": "a line two table cells share is drawn once, by the edge that wins on it (#965)",
-  "resources": "973dddd982a892fdaf6864e1002f166240ccb51934132ca9b4d469a0115728b0",
-  "outline_and_tags": "bb30f968adf3346a751d4a3427c2419bb1903571de46096afab77b16a45948bd",
+  "reason": "continuous section breaks that change the columns keep the page and balance the columns",
+  "resources": "3ce821a0937e7cee3a06192f72e7937bace89e9d46ca7c085f77782d016e4542",
+  "outline_and_tags": "8f6d3bd34304b9577d6f4dbe6cb22232693799bcaa437bbb4e48578bc9d5a05b",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "d62ba8e4942a5c36c933cd0c39a1fcc9b905d148ac84fd58f77ddd6dba0bfde9", "content": "76b9c3a93e86a89fe6934d94a7ed2bd47aec1142e1e98bc26580ed2f37f3a1fc", "annotations": "55dc53cccbf47c15d753b4e72427611eff9ed8f3fcd7a6df0d528c2168ca0349", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"},
+    {"page": 1, "pixels": "d62ba8e4942a5c36c933cd0c39a1fcc9b905d148ac84fd58f77ddd6dba0bfde9", "content": "76b9c3a93e86a89fe6934d94a7ed2bd47aec1142e1e98bc26580ed2f37f3a1fc", "annotations": "ec6b49473d86b04798125c7b0fd00ccc94b5803c0200a6b0ff9b0ca6e5a0695f", "dictionary": "60c14b5891b0f912cb440bacd4e6ecd47bb243c8ff155afa8949fdbad0481ba8"},
     {"page": 2, "pixels": "3cdc95f847caff67637c16d6107dccfa9335327197bdbb95487aac366fbe1a3a", "content": "fbca6fe1b7a21ee4da1b05f583aa2f3d1ca2794a2e65a50605dea852f518d92c", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
     {"page": 3, "pixels": "0b76d7b2d31d6fb2cda556a957c6b970a3d18d67701a36d156c527ae4a7a3a9f", "content": "14265eacce09a651f88b32ac4d685e7f573935825ddbbe78700c833941578f2b", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"},
     {"page": 4, "pixels": "a0b4178410105caf3d800b1e40b8f29ef73f3bb5cb73a26438cee9026f1d3414", "content": "34dce6fef21e428228b9847e8dfd5586270ca425197c368b9ff0f1e490016660", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "b2f0f1e0a4487da9bb8eb2b61f9ec7110a58558f2d8a73d3ba0ec5857b32e036"},
-    {"page": 5, "pixels": "0a9ca1a5172754ffd36ff883a3a4a5c40430dc220f3cc6bada39fbf27f84313d", "content": "848abb7a0dd03670bed50e7d0a58aa82ff79dfa1b2bd9c5fe87318217150e1a2", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3ebe3ed4d6a2c11738cd5032b9a644ed0bb168af6bc96501cb0dbf78f3615783"},
-    {"page": 6, "pixels": "98396e2a364c9e0ae7ec6e2d26459c40378f7e970640c6b0323bb7320b8e9024", "content": "445544fd83f2524c03a13f72baff047483413d3473e00d6d0bc390a3b9580367", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "d3f81dcf0d8e54cca31cf48bc72ea048625b9743e56b3dbd51ef5b2ffda43e20"},
-    {"page": 7, "pixels": "22aeb9600e11bee3ffaba49f7539632098b3bbdfbb3ecd6814c795301e0d7de7", "content": "4c80f53b89e87649cecdf23ddeee97ced1887e5e66b857b4a8afd9fd9afaf487", "annotations": "a6ad32fa16c4d4f878e0fe275d36e2c1772bb4d952b1f2d6f905b51077e826c9", "dictionary": "6d6d4ae849f7d4df2c92db48fade56b459e095cc521e4d3800decc86cfc53da3"}
+    {"page": 5, "pixels": "f271fdcfe3704bfe9911c6f3474297d8c2aba23fa6d5c087cba007dbe7314943", "content": "39215ab0948c305d151730b63a86d5c7ce3dfcc019b28cc9004925d1cb7defcb", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "3ebe3ed4d6a2c11738cd5032b9a644ed0bb168af6bc96501cb0dbf78f3615783"},
+    {"page": 6, "pixels": "ea6981b7c4e33d1e09ccf8da05eb75a0c3afdaf5126f8e2dc9945bd802afff40", "content": "6c69a894a8eca386cbbd77ca449c47d2dd89e89a0a6199bad409234a59bc1f8a", "annotations": "03de6a8df83b91c3fa73f2886f1300ff4a9d0110627abce7fe277c6aa23ad324", "dictionary": "6f1dcff10646c1e87915e2e318316014d0c1e72bc6c0b060e3aeea279a7f9fc9"}
   ]
 }

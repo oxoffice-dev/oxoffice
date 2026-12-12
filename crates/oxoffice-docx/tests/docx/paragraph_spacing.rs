@@ -669,6 +669,251 @@ fn a_continuous_section_that_changes_the_margins_continues_on_the_page() {
     assert_eq!((taller[0].0, taller[1].0), (0, 0), "{taller:?}");
 }
 
+/// The page, left edge and baseline of the first glyph run of each text.
+fn placements(doc: &Document, texts: &[&str]) -> Vec<(usize, f64, f64)> {
+    let result = doc.layout_deterministic().expect("the document lays out");
+    let mut found = vec![None; texts.len()];
+    for (index, page) in result.layout.pages.iter().enumerate() {
+        oxoffice_layout::walk(&page.elements, &mut |element, transform| {
+            if let oxoffice_layout::PositionedElement::Text(run) = element {
+                for (slot, text) in found.iter_mut().zip(texts) {
+                    if slot.is_none() && run.text == *text {
+                        let origin = transform.apply(run.origin);
+                        *slot = Some((index, origin.x, origin.y));
+                    }
+                }
+            }
+        });
+    }
+    found
+        .into_iter()
+        .zip(texts)
+        .map(|(place, text)| place.unwrap_or_else(|| panic!("{text} is drawn")))
+        .collect()
+}
+
+/// A case of the column balancing table: columns, left margin in twips of
+/// the column section, items, whether Word balances, and the column each
+/// item lands in.
+type ColumnCase = (u32, u32, usize, bool, &'static [usize]);
+
+#[test]
+fn a_continuous_section_that_changes_the_columns_balances_them_on_the_page() {
+    // A section of one column, then a continuous one of `columns`, ended by
+    // its break in an empty paragraph, then a continuous one-column section
+    // ("After"). Word keeps one page and balances the columns before the
+    // second break, the first column the longer; the empty paragraph of the
+    // break takes no room. `noColumnBalance` keeps them unbalanced.
+    let section = |columns: u32, left: u32, kind: &str| {
+        format!(
+            concat!(
+                r#"<w:sectPr>{}<w:pgSz w:w="12240" w:h="15840"/>"#,
+                r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="{}" "#,
+                r#"w:header="720" w:footer="720" w:gutter="0"/>"#,
+                r#"<w:cols w:num="{}" w:space="720"/></w:sectPr>"#
+            ),
+            kind, left, columns
+        )
+    };
+    let continuous = r#"<w:type w:val="continuous"/>"#;
+    let table: [ColumnCase; 5] = [
+        (2, 1440, 6, true, &[0, 0, 0, 1, 1, 1]),
+        (2, 1440, 5, true, &[0, 0, 0, 1, 1]),
+        (2, 1440, 6, false, &[0; 6]),
+        (3, 1440, 6, true, &[0, 0, 1, 1, 2, 2]),
+        // New margins with the columns: the columns start at the new left
+        // margin.
+        (2, 720, 4, true, &[0, 0, 1, 1]),
+    ];
+    for (columns, left, items, balance, expected) in table {
+        let case = (columns, left, items, balance);
+        let names = (1..=items).map(|n| format!("Item{n}")).collect::<Vec<_>>();
+        let mut body = format!(
+            r#"<w:p><w:pPr>{}</w:pPr><w:r><w:t>Title</w:t></w:r></w:p>"#,
+            section(1, 1440, "")
+        );
+        for name in &names {
+            body.push_str(&format!(r#"<w:p><w:r><w:t>{name}</w:t></w:r></w:p>"#));
+        }
+        body.push_str(&format!(
+            r#"<w:p><w:pPr>{}</w:pPr></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>{}"#,
+            section(columns, left, continuous),
+            section(1, 1440, continuous)
+        ));
+        let mut doc = doc_with_body(&body);
+        if !balance {
+            doc.set_compatibility_option(CompatibilityOption::NoColumnBalance, true)
+                .expect("the setting is written");
+        }
+        let mut texts = names.iter().map(String::as_str).collect::<Vec<_>>();
+        texts.extend(["Title", "After"]);
+        let placed = placements(&doc, &texts);
+        assert!(
+            placed.iter().all(|place| place.0 == 0),
+            "{case:?} {placed:?}"
+        );
+        // The column of an item is the rank of its left edge among them.
+        let mut lefts = placed[..items]
+            .iter()
+            .map(|place| place.1)
+            .collect::<Vec<_>>();
+        lefts.sort_by(f64::total_cmp);
+        lefts.dedup_by(|a, b| close(*a, *b));
+        let got = placed[..items]
+            .iter()
+            .map(|place| lefts.iter().position(|x| close(*x, place.1)).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(got, expected, "{case:?} {placed:?}");
+        assert!(
+            close(lefts[0], f64::from(left) / 20.0),
+            "{case:?} {lefts:?}"
+        );
+        // Every column starts below the title, at the same height.
+        let title = placed[items];
+        for column in 0..lefts.len() {
+            let first = expected.iter().position(|&other| other == column).unwrap();
+            assert!(
+                placed[first].2 > title.2 && close(placed[first].2, placed[0].2),
+                "{case:?} {placed:?}"
+            );
+        }
+        // "After" starts one line below the longest column.
+        let after = placed[items + 1];
+        let line = placed[1].2 - placed[0].2;
+        let lowest = placed[..items]
+            .iter()
+            .map(|place| place.2)
+            .fold(0.0, f64::max);
+        assert!(close(after.2 - lowest, line), "{case:?} {placed:?}");
+    }
+}
+
+#[test]
+fn a_band_of_columns_that_runs_past_its_page_balances_on_the_last() {
+    // Two columns of 120 items fill two pages, then balance on the third,
+    // above "After".
+    let section = |columns: u32, kind: &str| {
+        format!(
+            concat!(
+                r#"<w:sectPr>{}<w:pgSz w:w="12240" w:h="15840"/>"#,
+                r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" "#,
+                r#"w:header="720" w:footer="720" w:gutter="0"/>"#,
+                r#"<w:cols w:num="{}" w:space="720"/></w:sectPr>"#
+            ),
+            kind, columns
+        )
+    };
+    let names = (1..=120).map(|n| format!("Item{n}")).collect::<Vec<_>>();
+    let mut body = format!(
+        r#"<w:p><w:pPr>{}</w:pPr><w:r><w:t>Title</w:t></w:r></w:p>"#,
+        section(1, "")
+    );
+    for name in &names {
+        body.push_str(&format!(r#"<w:p><w:r><w:t>{name}</w:t></w:r></w:p>"#));
+    }
+    let continuous = r#"<w:type w:val="continuous"/>"#;
+    body.push_str(&format!(
+        r#"<w:p><w:pPr>{}</w:pPr></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>{}"#,
+        section(2, continuous),
+        section(1, continuous)
+    ));
+    let mut texts = names.iter().map(String::as_str).collect::<Vec<_>>();
+    texts.push("After");
+    let placed = placements(&doc_with_body(&body), &texts);
+    let last_page = placed[119].0;
+    let last = placed[..120]
+        .iter()
+        .filter(|place| place.0 == last_page)
+        .collect::<Vec<_>>();
+    assert!(last_page > 0 && last.len() < 60, "{placed:?}");
+    // The pages before hold full columns; the first column of the last page
+    // holds half of its items, or one more.
+    let left = last[0].1;
+    let first_column = last.iter().filter(|place| close(place.1, left)).count();
+    assert!(
+        first_column * 2 == last.len() || first_column * 2 == last.len() + 1,
+        "{first_column} of {}",
+        last.len()
+    );
+    assert_eq!(placed[120].0, last_page, "{placed:?}");
+}
+
+#[test]
+fn a_paragraph_that_breaks_across_the_columns_of_a_band_goes_on_at_its_top() {
+    // One long paragraph in two columns below a title, then "After". On the
+    // page of "After", the columns start at the same height (the band's top
+    // on the first page, the page's on the next), hold as many lines, or the
+    // first one more, and end above "After".
+    let section = |columns: u32, kind: &str| {
+        format!(
+            concat!(
+                r#"<w:sectPr>{}<w:pgSz w:w="12240" w:h="15840"/>"#,
+                r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" "#,
+                r#"w:header="720" w:footer="720" w:gutter="0"/>"#,
+                r#"<w:cols w:num="{}" w:space="720"/></w:sectPr>"#
+            ),
+            kind, columns
+        )
+    };
+    let continuous = r#"<w:type w:val="continuous"/>"#;
+    // (words, page of "After")
+    for (count, last_page) in [(150, 0), (500, 0), (1150, 1), (1500, 2)] {
+        let words = (1..=count)
+            .map(|n| format!("w{n}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let body = format!(
+            concat!(
+                r#"<w:p><w:pPr>{}</w:pPr><w:r><w:t>Title</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:t>{}</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{}</w:pPr></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>{}"#
+            ),
+            section(1, ""),
+            words,
+            section(2, continuous),
+            section(1, continuous)
+        );
+        let result = doc_with_body(&body)
+            .layout_deterministic()
+            .expect("the document lays out");
+        assert_eq!(result.layout.pages.len(), last_page + 1, "{count}");
+        // The baselines of the lines of each column, and of "Title" and
+        // "After", on the page of "After".
+        let (mut title, mut after, mut columns) = (None, None, [Vec::new(), Vec::new()]);
+        oxoffice_layout::walk(
+            &result.layout.pages[last_page].elements,
+            &mut |element, transform| {
+                if let oxoffice_layout::PositionedElement::Text(run) = element {
+                    let origin = transform.apply(run.origin);
+                    if run.text == "Title" {
+                        title = Some(origin.y);
+                    } else if run.text == "After" {
+                        after = Some(origin.y);
+                    } else if run.text.starts_with('w') {
+                        let column = &mut columns[usize::from(origin.x > 306.0)];
+                        if !column.iter().any(|y| close(*y, origin.y)) {
+                            column.push(origin.y);
+                        }
+                    }
+                }
+            },
+        );
+        let after = after.expect("After is drawn");
+        let tops = columns
+            .each_ref()
+            .map(|lines| lines.iter().copied().fold(f64::MAX, f64::min));
+        let bottoms = columns
+            .each_ref()
+            .map(|lines| lines.iter().copied().fold(0.0, f64::max));
+        let lines = columns.each_ref().map(Vec::len);
+        let case = (count, tops, bottoms, lines, after);
+        assert!(close(tops[0], tops[1]), "{case:?}");
+        assert!(title.is_none_or(|title| tops[0] > title), "{case:?}");
+        assert!(lines[0] == lines[1] || lines[0] == lines[1] + 1, "{case:?}");
+        assert!(after > bottoms[0] && after > bottoms[1], "{case:?}");
+    }
+}
+
 /// A drawn line: from, to, width.
 type DrawnLine = ((f64, f64), (f64, f64), f64);
 

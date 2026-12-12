@@ -391,6 +391,22 @@ fn absorb_page_break_before_section_break(blocks: &mut [SharedLayoutBlock]) {
     }
 }
 
+/// The empty paragraph that holds a continuous section break which changes
+/// the columns takes no room, as Word prints it: the columns of the section
+/// before end with their last text, and the new section starts below it.
+fn absorb_empty_continuous_break(blocks: &mut [SharedLayoutBlock]) {
+    let Some(last) = blocks.last_mut() else {
+        return;
+    };
+    if !shared_paragraph(last).is_some_and(paragraph_draws_nothing) {
+        return;
+    }
+    let paragraph = shared_paragraph_mut(last);
+    paragraph.space_before = 0.0;
+    paragraph.space_after = 0.0;
+    absorb_into_section_break(paragraph);
+}
+
 /// Drop the last page break of a paragraph a following section break absorbs,
 /// and make the lines after it take no room; an empty paragraph after it has
 /// no break, so all its lines take no room. A re-break around a floating
@@ -585,10 +601,25 @@ pub(crate) fn paginate_shared_sections(
         {
             group_end += 1;
         }
-        let mut blocks = sections[section_index..group_end]
-            .iter()
-            .flat_map(|member| blocks_at_group_margins(member, &section.geometry))
-            .collect::<Vec<_>>();
+        // A section that changes the columns opens a band of its own, at its
+        // own margins. One that does not continues the band before, moved to
+        // the margins of the section that opened it.
+        let members = &sections[section_index..group_end];
+        let mut blocks = Vec::new();
+        let mut band = &section.geometry;
+        for (offset, member) in members.iter().enumerate() {
+            if offset > 0 && opens_band(&members[offset - 1].geometry, &member.geometry) {
+                band = &member.geometry;
+            }
+            let mut member_blocks = blocks_at_group_margins(member, band);
+            if members
+                .get(offset + 1)
+                .is_some_and(|next| opens_band(&member.geometry, &next.geometry))
+            {
+                absorb_empty_continuous_break(&mut member_blocks);
+            }
+            blocks.append(&mut member_blocks);
+        }
         let boundary = &sections[group_end - 1];
         let section_endnotes = if boundary.endnotes_at_section_end {
             section_end_endnotes(boundary, notes)
@@ -779,27 +810,24 @@ pub(crate) fn paginate_shared_sections(
 
 /// Whether a continuous section continues on the page of the one before.
 ///
-/// Word continues on the same page when only the margins change. The text
-/// after the break takes the new left and right margins from the line where it
-/// starts, in single-column sections; the top and bottom margins are those of
-/// the page, which the section that starts it sets. Anything else that
-/// differs, the page size and its direction first, starts a page.
+/// Word continues on the same page unless the page itself changes: its size
+/// or its direction (ECMA-376 Part 1, 17.6.22). Text after a break that
+/// changes only the margins, in single-column sections, takes the new left
+/// and right margins from the line where it starts; the top and bottom
+/// margins are those of the page, which the section that starts it sets. A
+/// break that changes the columns opens a band below the section before (see
+/// [`opens_band`]).
 fn continuous_geometry_matches(left: &PageGeometry, right: &PageGeometry) -> bool {
-    let same_margins =
-        left.margin_left == right.margin_left && left.margin_right == right.margin_right;
-    let single_columns = left.columns.len() <= 1 && right.columns.len() <= 1;
     left.page_width == right.page_width
         && left.page_height == right.page_height
         && left.body_rotation == right.body_rotation
-        && left.columns.len() == right.columns.len()
-        && if same_margins {
-            left.columns
-                .iter()
-                .zip(&right.columns)
-                .all(|(left, right)| left.width == right.width && left.x == right.x)
-        } else {
-            single_columns
-        }
+}
+
+/// Whether a continuous break from `left` to `right` opens a band of columns
+/// below the text before it: when either side has columns. The pager balances
+/// the columns of `left` there (see `columns.rs`).
+pub(super) fn opens_band(left: &PageGeometry, right: &PageGeometry) -> bool {
+    left.columns.len() >= 2 || right.columns.len() >= 2
 }
 
 /// The blocks of a section that continues on the page of an earlier one with

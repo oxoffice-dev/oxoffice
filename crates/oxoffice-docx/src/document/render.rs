@@ -1804,6 +1804,13 @@ impl Document {
                     settings.compatibility_option(CompatibilityOption::SplitPgBreakAndParaMark)
                 })
                 .unwrap_or(false),
+            no_column_balance: self
+                .settings
+                .as_ref()
+                .and_then(|settings| {
+                    settings.compatibility_option(CompatibilityOption::NoColumnBalance)
+                })
+                .unwrap_or(false),
             math_properties: self
                 .settings
                 .as_ref()

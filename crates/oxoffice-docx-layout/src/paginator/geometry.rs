@@ -86,6 +86,9 @@ pub struct PageGeometry {
     /// Whether the mark of a paragraph that ends in a page break moves to the
     /// next page (see `LayoutInput::split_page_break_and_paragraph_mark`).
     pub split_page_break_and_paragraph_mark: bool,
+    /// Whether the columns of a section that a continuous section break ends
+    /// stay unbalanced (see `LayoutInput::no_column_balance`).
+    pub no_column_balance: bool,
     /// Degrees the section's body band rotates for `w:sectPr/w:textDirection`.
     ///
     /// `None` is the horizontal section, which keeps the band and the
@@ -158,6 +161,7 @@ impl Default for PageGeometry {
             mirror_margins: false,
             do_not_use_html_paragraph_auto_spacing: false,
             split_page_break_and_paragraph_mark: false,
+            no_column_balance: false,
             body_rotation: None,
         }
     }

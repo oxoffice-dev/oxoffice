@@ -1,12 +1,11 @@
 {
   "file": "libreoffice/newsletter.docx",
-  "reason": "a fixed-size text box hides the lines that do not fit, and its text keeps its insets and paragraph spacing (newsletter)",
-  "resources": "a055065f9fd16a0bf255cc06b1ed805a6e4937976a367e25925e20e693b76a57",
-  "outline_and_tags": "f85e11c523e2faa5353a9f4d6704ab87dd269d5051df4d0a20ae11c2da1c5c24",
+  "reason": "continuous section breaks that change the columns keep the page and balance the columns",
+  "resources": "739be089b6344ea3b5f189787ec160836668c2ba89c70de969ddb005a47b80e6",
+  "outline_and_tags": "37ab813a6c61ee669844b93315326477d5a9cf0ecd6b427d4bc8b8eb3ecf33d0",
   "catalog": "a9e4b2cc7df4be3a7a8121c2aa3ddad285221844c3002308b4185c7112186773",
   "pages": [
-    {"page": 1, "pixels": "6d0f6055d431df5a28e4d2b2110f38b36758e0b8173b8a584bcbc9ff6cf32db9", "content": "7f73154fd249626a85ee889675b18ecab0cb55ebb1346ce8b3a2d29df86b61c8", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
-    {"page": 2, "pixels": "7019c3bbc062962e511671cdfc01c7dac36222a9b71a78e6c9401382ffd52dfb", "content": "fde9d2cf3031be38a6e4a8c5445bae16edf7d05a0105615f7d8971ba673ea69d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"},
-    {"page": 3, "pixels": "45d4f6bede1ecf9b3d2569596f94089f72629f6a9c8615f8eb1467d58b0bad8f", "content": "2c5c1dea8e3b79f9a7dc3f4982875cac5b8eb6c8eb787d1b2744f90f73fc2cd6", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "bf6a64518cfa5fc29a3450ea2789ead19fda9abcbf19d9f4c3b0b80b65f448a2"}
+    {"page": 1, "pixels": "5fb1ec11b67d1c9b373c36eaddd948ca2ee38ddb2a71c269113637771ffef149", "content": "d4b4f078dd05cf3039c2b13bc9f952e22ae93ef123aba540b24488ce6419e690", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "7379f4af563c865cabc097d531ecca56378b6ea786523a7ded5c3500692cb76c"},
+    {"page": 2, "pixels": "d6a83d2c995c1000d5482666491e46352c9d294f30079eea3fb2f8f97fe51bc9", "content": "b0936a4447912a84207cb2e94535c714adf0c6b61cd2dd4bdea7fa9d2cb2781d", "annotations": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "dictionary": "8f650a30b6ad3ec72efd22606cf894543537aa58384089512d5faf7766065eb4"}
   ]
 }

@@ -120,6 +120,7 @@ pub(crate) fn sect_pr_to_geometry(sect_pr: &CT_SectPr) -> PageGeometry {
         mirror_margins: false,
         do_not_use_html_paragraph_auto_spacing: false,
         split_page_break_and_paragraph_mark: false,
+        no_column_balance: false,
         // `w:sectPr/w:textDirection` is authored and preserved. This is the
         // render projection over it, and it writes nothing back.
         body_rotation: sect_pr
@@ -316,6 +317,7 @@ pub(super) fn section_page_geometry(
     }
     geometry.do_not_use_html_paragraph_auto_spacing = input.do_not_use_html_paragraph_auto_spacing;
     geometry.split_page_break_and_paragraph_mark = input.split_page_break_and_paragraph_mark;
+    geometry.no_column_balance = input.no_column_balance;
     if let Some(line_numbers) = geometry.line_numbers.as_mut() {
         line_numbers.font_id = line_number_style.and_then(|style| style.font_id);
     }

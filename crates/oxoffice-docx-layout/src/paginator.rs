@@ -38,6 +38,7 @@ use crate::notes::{
 
 mod anchors;
 mod borders;
+mod columns;
 mod endnotes;
 mod frames;
 mod furniture;
@@ -62,6 +63,7 @@ pub(crate) use anchors::{inline_shape_elements, shape_text_extent};
 use borders::{
     BorderReference, render_border_edges, render_cell_borders, render_paragraph_border_edges,
 };
+use columns::ColumnBalancer;
 pub use endnotes::append_endnote_pages;
 pub(crate) use endnotes::{
     EndnoteFurniture, append_endnote_pages_at_document_end, append_endnote_pages_for_references,
@@ -80,7 +82,7 @@ use paragraph_lines::{
     ReflowTextProvenanceKind, render_change_bar, render_change_bar_at, render_paragraph_lines,
 };
 use paragraphs::{paginate_paragraph, paragraph_line_baseline};
-use pass::{paginate_pass_from, paginate_with_media, paginate_with_media_recorded};
+use pass::{paginate_pass_from, paginate_with_media, paginate_with_media_recorded, place_block};
 use reflow_sources::{
     bookmark_target_name, conditional_hyphen_visual_items, logical_reflow_elements,
     word_field_owner,
@@ -91,7 +93,7 @@ pub(crate) use sections::{
     paginate_shared_single_section_recorded,
 };
 pub use sections::{Section, paginate, paginate_sections};
-use sections::{absorb_into_section_break, takes_no_room};
+use sections::{absorb_into_section_break, opens_band, takes_no_room};
 pub(crate) use table_rows::story_table_rows;
 use table_rows::{
     paint_flowed_table_row, place_cell_anchored, render_table_row, repeat_table_headers,
@@ -176,6 +178,7 @@ struct PassContext<'a> {
 }
 
 /// Helper struct to track page state during pagination.
+#[derive(Clone)]
 struct Pager<'a> {
     next_repetition_scope: u64,
     element_policies: PaintPolicies,
@@ -285,6 +288,19 @@ struct Pager<'a> {
     /// The next block may share the page transition made by a run-level page
     /// break at the end of the preceding paragraph.
     trailing_run_page_break_before: Option<usize>,
+    /// Top of the band of column tracks being filled, measured like
+    /// `cursor_y`: zero, unless a continuous section break opened a new set of
+    /// columns lower on this page.
+    band_top: f64,
+    /// How far the page's mirrored margins move the section's column tracks.
+    track_shift: f64,
+    /// The height each finished track of the band filled, from `band_top`.
+    band_fills: Vec<f64>,
+    /// The rules between the columns of the bands this page has closed.
+    band_separators: Vec<PositionedElement>,
+    /// While a band is balanced: the page it is on and the height its
+    /// columns may take.
+    balance_cap: Option<(usize, f64)>,
 }
 
 struct WrapReflow {
