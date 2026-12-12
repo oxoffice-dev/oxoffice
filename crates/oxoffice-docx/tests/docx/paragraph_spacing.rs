@@ -888,6 +888,10 @@ fn a_line_two_cells_share_is_drawn_once_by_the_winning_edge() {
             "{a} {b} {c}"
         );
     }
+    // A cell's own edge beats the table's, though the table's is darker.
+    let doc = table(&edge("right", "single", 4, "FF0000"), "", "");
+    assert_eq!(counts(&doc, red), (1, 0, 0.5));
+    assert_eq!(counts(&doc, (0.0, 0.0, 0.0)).0, 1);
     // Without a conflict the inside lines are drawn once each: one vertical
     // line in each of the two rows, one horizontal line for each column.
     let doc = table("", "", "");
@@ -1064,6 +1068,25 @@ fn a_top_and_bottom_object_is_not_placed_above_the_top_margin() {
     );
     // Below the margin it keeps its place, 20 pt down: the line fits above it.
     assert!(text_line(254_000) < at_margin - 20.0);
+}
+
+/// A float taller than the page leaves the text where it was: pushing the
+/// line below it would draw the line off the page.
+#[test]
+fn a_float_taller_than_the_page_does_not_push_the_body_text_off_it() {
+    let body = format!(
+        r#"<w:p>{}<w:r><w:t>Below</w:t></w:r></w:p>"#,
+        floating_object(
+            1,
+            7_000_000,
+            20_000_000,
+            0,
+            0,
+            r#"wp:wrapSquare wrapText="bothSides""#
+        ),
+    );
+    let line = baselines(&doc_with_body(&body), &["Below"])[0];
+    assert!(line < 792.0, "the text is drawn at {line}");
 }
 
 #[test]
