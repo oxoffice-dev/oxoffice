@@ -525,6 +525,62 @@ pub(super) fn coalesced_paragraphs_equal(
             == coalesced_paragraph_signature(edited, options)
 }
 
+/// The last paragraph of a story on each side, whose boundaries differ: its
+/// mark is the terminator of the story, which neither a deletion nor an
+/// insertion can take, so the one paragraph holds the original's content
+/// deleted and the edited one's inserted, with the changes of its properties.
+fn replaced_final_paragraph(
+    original: &CT_P,
+    edited: &CT_P,
+    original_source: Option<&str>,
+    location: &str,
+    metadata: &mut Metadata<'_>,
+    diagnostics: &mut Vec<ComparisonDiagnostic>,
+) -> Result<String> {
+    let (mut output, closing) = paragraph_shell(original_source)?;
+    output.push_str(&paragraph_properties_xml(
+        original,
+        edited,
+        location,
+        metadata,
+        diagnostics,
+    )?);
+    let mut content = |paragraph: &CT_P, deleted: bool| -> Result<String> {
+        let (mut children, mut published) =
+            paragraph_children_xml(paragraph, deleted, true, metadata)?;
+        place_shared_bookmarks(&mut children, &mut published, deleted, metadata)?;
+        let kind = if deleted { "del" } else { "ins" };
+        crate::revision::tracked_paragraph_children(
+            &children,
+            deleted,
+            false,
+            &published,
+            &mut |content| {
+                metadata
+                    .ids
+                    .revision(kind, metadata.author, metadata.timestamp, content)
+            },
+        )
+    };
+    let (deleted, inserted) = (content(original, true)?, content(edited, false)?);
+    // A bookmark both inputs hold is written once, its start in the insertion
+    // and its end in the deletion, so the insertion comes first.
+    let shared = original.bookmark_markers.iter().any(|marker| {
+        marker
+            .id()
+            .is_some_and(|id| metadata.shared_bookmarks.contains(&id))
+    });
+    if shared {
+        output.push_str(&inserted);
+        output.push_str(&deleted);
+    } else {
+        output.push_str(&deleted);
+        output.push_str(&inserted);
+    }
+    output.push_str(&closing);
+    metadata.ids.generated(output)
+}
+
 pub(super) fn compare_paragraph(
     original: &CT_P,
     edited: &CT_P,
@@ -540,6 +596,8 @@ pub(super) fn compare_paragraph(
     {
         return Ok(source.to_owned());
     }
+    // Only this pair is the last of its story: whatever it holds is not.
+    let final_pair = std::mem::take(&mut metadata.final_pair);
     refuse_changed_alternate_content(
         raw_children(&original.extra_xml),
         raw_children(&edited.extra_xml),
@@ -549,6 +607,16 @@ pub(super) fn compare_paragraph(
         if original.bookmark_markers == edited.bookmark_markers
             && paragraph_boundaries_differ(original, edited, metadata.options)
         {
+            if final_pair {
+                return replaced_final_paragraph(
+                    original,
+                    edited,
+                    original_source,
+                    location,
+                    metadata,
+                    diagnostics,
+                );
+            }
             let deleted = deleted_paragraph(original, false, metadata)?;
             let inserted = inserted_paragraph(edited, false, metadata)?;
             // A bookmark both inputs hold is written once, its start in the

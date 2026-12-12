@@ -1963,6 +1963,28 @@ fn text_box_of_lines(height: u32, lines: usize, after: u32, body_pr: &str) -> St
     text_box_of(height, &content, body_pr)
 }
 
+// A paragraph in a text box has no source to map its runs to. One that holds a
+// hyphen of its own between runs, and a run of digits, once stopped the render
+// ("Auto was resolved"): digits give no direction, and the paragraph gave none.
+#[test]
+fn a_text_box_paragraph_whose_runs_split_at_a_hyphen_and_digits_is_drawn() {
+    let runs = ["3", "-", "a"]
+        .map(|text| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#))
+        .concat();
+    // A STYLEREF field earlier in the body leaves a text with no letter
+    // that says its direction in a paragraph that does not say its own.
+    let field = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> STYLEREF "Heading 1" </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>x</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+    );
+    let content = format!("<w:p>{runs}</w:p>");
+    let body = format!("{field}{}", text_box_of(914400, &content, "<wps:bodyPr/>"));
+    let lines = lines(&pdf_of(&doc_with_body(&body)).drawn(0));
+    assert!(lines.iter().any(|line| line.text.contains("3-a")));
+}
+
 /// The lines a text box draws, by their text.
 fn box_lines(body: &str) -> Vec<String> {
     let pdf = pdf_of(&doc_with_body(body));

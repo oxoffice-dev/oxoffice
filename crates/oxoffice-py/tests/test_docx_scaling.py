@@ -18,6 +18,7 @@ that leaves a document that does not save fails here and not at a user's save (t
 calls too, in its session when Word records a revision for them)."""
 import ast
 import datetime
+import functools
 import io
 import itertools
 import re
@@ -994,13 +995,15 @@ def test_whole_document_read_grows_no_faster_than_the_document(large_documents, 
     assert_time(name, small, large, TIME_LINEAR, FLOOR_MS, SLOW)
 
 
-# Opening and reading a heavy redline, as Word writes one: every paragraph holds a tracked insertion, a deletion, a
-# bookmark and a complex field, so a read that costs each field its whole story grows with the square of the body.
+# Opening, reading and drawing a heavy redline, as Word writes one: every paragraph holds a tracked insertion, a
+# deletion, a bookmark and a complex field, so a read or a layout that costs each field its whole story grows with the
+# square of the body (the PDF of such a file took 90 s at 1 600 paragraphs, 2.5 s once a bookmark is a lookup).
 # REDLINE paragraphs and LARGE times as many, the least of CALLS reads counting.
 REDLINE = 40
 REDLINE_READS = {
     "Document.open": lambda path: lambda: oxdocx.Document.open(path),
     "Document.text_report": lambda path: oxdocx.Document.open(path).text_report,
+    "Document.to_pdf": lambda path: functools.partial(oxdocx.Document.open(path).to_pdf, revision_view="tracked"),
 }
 
 

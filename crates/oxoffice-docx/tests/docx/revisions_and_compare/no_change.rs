@@ -151,6 +151,60 @@ fn a_header_relationship_no_section_refers_to_is_ignored() {
     );
 }
 
+#[test]
+fn a_notes_part_holding_only_separators_is_no_note() {
+    // Word writes the part of the notes with its two separators in one save
+    // and leaves it out in another: neither holds a note.
+    let separators_only = |body: &str| {
+        let mut doc = doc_with_notes(&[(body, Some("A note."))]);
+        let mut doc = with_part_edited(&mut doc, "word/footnotes.xml", |xml| {
+            let start = xml.find(r#"<w:footnote w:id="#).expect("the note");
+            let end = start + xml[start..].find("</w:footnote>").unwrap() + "</w:footnote>".len();
+            format!("{}{}", &xml[..start], &xml[end..])
+        });
+        with_part_edited(&mut doc, "word/document.xml", |xml| {
+            let reference = xml.find("<w:footnoteReference").expect("the reference");
+            let start = xml[..reference].rfind("<w:r>").expect("its run");
+            let end = reference + xml[reference..].find("</w:r>").unwrap() + "</w:r>".len();
+            format!("{}{}", &xml[..start], &xml[end..])
+        })
+    };
+    // A note of a type no one writes is a note, and refused, not dropped.
+    let odd_note = |body: &str| {
+        let mut doc = separators_only(body);
+        with_part_edited(&mut doc, "word/footnotes.xml", |xml| {
+            xml.replacen(
+                "</w:footnotes>",
+                r#"<w:footnote w:type="odd" w:id="7"><w:p><w:r><w:t>Odd.</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+                1,
+            )
+        })
+    };
+    let absent = |body: &str| doc_with(&[body]);
+    for (original, edited) in [
+        (
+            &odd_note as &dyn Fn(&str) -> Document,
+            &absent as &dyn Fn(&str) -> Document,
+        ),
+        (&absent, &odd_note),
+    ] {
+        let refused = original("Body text.")
+            .compare(&edited("Body changed."), AUTHOR, DATE)
+            .unwrap_err();
+        assert!(refused.to_string().contains("footnote"), "{refused}");
+    }
+    for (original, edited, case) in [
+        (
+            &separators_only as &dyn Fn(&str) -> Document,
+            &absent as &dyn Fn(&str) -> Document,
+            "part then none",
+        ),
+        (&absent, &separators_only, "none then part"),
+    ] {
+        resolves_both_ways(|| original("Body text."), || edited("Body changed."), case);
+    }
+}
+
 // ---- Comparing editors' files ----
 // A comparison of the corpus report costs seconds in a debug build, so these
 // tests compare once and read the redline back through its resolved copy.
@@ -472,7 +526,11 @@ fn a_held_revision_written_with_other_markup_spacing_compares_unchanged() {
 
 /// `original` compared with `edited` by run and by word: the redline
 /// resolves to either version.
-fn resolves_both_ways(original: impl Fn() -> Document, edited: impl Fn() -> Document, case: &str) {
+pub(super) fn resolves_both_ways(
+    original: impl Fn() -> Document,
+    edited: impl Fn() -> Document,
+    case: &str,
+) {
     for granularity in [ComparisonGranularity::Run, ComparisonGranularity::Word] {
         let options = ComparisonOptions {
             granularity,
@@ -604,6 +662,18 @@ fn note_separators_written_again_by_word_are_no_change() {
             "the separators are written again"
         );
         resolves_both_ways(original, edited, case);
+    }
+    // Nothing against a mark that holds only a hint, and the other way.
+    const HINT_ONLY: &str = r#"<w:pPr><w:rPr><w:rFonts w:hint="eastAsia"/></w:rPr></w:pPr>"#;
+    for (case, from, to) in [
+        ("hint-only properties against none", "", HINT_ONLY),
+        ("none against hint-only properties", HINT_ONLY, ""),
+    ] {
+        resolves_both_ways(
+            || separators("Body text.", false, from, ""),
+            || separators("Body changed.", true, to, ""),
+            case,
+        );
     }
     // A separator that holds text is not the same separator.
     let text = || separators("Body changed.", true, SPACING, r#"<w:t>Note:</w:t>"#);
