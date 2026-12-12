@@ -312,88 +312,92 @@ fn run(family: &str, args: &[&dyn AsRef<std::ffi::OsStr>]) -> Output {
     output
 }
 
-// A character outside the BMP that only a colour bitmap face maps (the memo
-// emoji, which the test face has as Noto Color Emoji does) stops no PDF: the
-// face has no outline to embed, so the character is a missing glyph that one
-// diagnostic names, in a sheet, a document and a deck alike. The fonts are
-// the bundled ones and the test face, the same on every machine.
-#[test]
-fn an_emoji_only_a_colour_bitmap_face_has_never_stops_a_pdf() {
-    let fonts = scratch("colour-emoji-fonts");
-    fs::create_dir_all(&fonts).unwrap();
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../oxoffice-layout/tests/fixtures/OxofficeColourEmojiTest.ttf"),
-        fonts.join("OxofficeColourEmojiTest.ttf"),
-    )
-    .unwrap();
-    let memo = "\u{1F4DD} memo";
+mod system {
+    use super::*;
 
-    let sheet = scratch("emoji.xlsx");
-    let blank = scratch("blank.xlsx");
-    run("xlsx", &[&"new", &"--force", &"-o", &blank]);
-    run(
-        "xlsx",
-        &[&"set", &blank, &"A1", &memo, &"--force", &"-o", &sheet],
-    );
-    let document = scratch("emoji.docx");
-    run(
-        "docx",
-        &[
-            &"replace",
-            &corpus("word/minutes.docx"),
-            &"-p",
-            &"Attendees",
-            &"-v",
-            &memo,
-            &"-o",
-            &document,
-        ],
-    );
-    let deck = scratch("emoji.pptx");
-    run(
-        "pptx",
-        &[
-            &"replace",
-            &corpus("powerpoint/deck.pptx"),
-            &"-p",
-            &"Highlights",
-            &"-v",
-            &memo,
-            &"-o",
-            &deck,
-        ],
-    );
+    // A character outside the BMP that only a colour bitmap face maps (the memo
+    // emoji, which the test face has as Noto Color Emoji does) stops no PDF: the
+    // face has no outline to embed, so the character is a missing glyph that one
+    // diagnostic names, in a sheet, a document and a deck alike. The fonts are
+    // the bundled ones and the test face, the same on every machine.
+    #[test]
+    fn an_emoji_only_a_colour_bitmap_face_has_never_stops_a_pdf() {
+        let fonts = scratch("colour-emoji-fonts");
+        fs::create_dir_all(&fonts).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../oxoffice-layout/tests/fixtures/OxofficeColourEmojiTest.ttf"),
+            fonts.join("OxofficeColourEmojiTest.ttf"),
+        )
+        .unwrap();
+        let memo = "\u{1F4DD} memo";
 
-    for (family, input) in [("xlsx", sheet), ("docx", document), ("pptx", deck)] {
-        let path = scratch(&format!("emoji-{family}.pdf"));
-        let output = run(
-            family,
+        let sheet = scratch("emoji.xlsx");
+        let blank = scratch("blank.xlsx");
+        run("xlsx", &[&"new", &"--force", &"-o", &blank]);
+        run(
+            "xlsx",
+            &[&"set", &blank, &"A1", &memo, &"--force", &"-o", &sheet],
+        );
+        let document = scratch("emoji.docx");
+        run(
+            "docx",
             &[
-                &"convert",
-                &input,
-                &"--to",
-                &"pdf",
-                &"--force",
-                &"--bundled-fonts-only",
-                &"--font-dir",
-                &fonts,
+                &"replace",
+                &corpus("word/minutes.docx"),
+                &"-p",
+                &"Attendees",
+                &"-v",
+                &memo,
                 &"-o",
-                &path,
+                &document,
             ],
         );
-        assert!(fs::read(&path).unwrap().starts_with(b"%PDF"), "{family}");
-        let stderr = stderr(&output);
-        let lines: Vec<&str> = stderr
-            .lines()
-            .filter(|line| line.contains("\u{1F4DD}"))
-            .collect();
-        assert_eq!(lines.len(), 1, "{family}: {stderr}");
-        assert!(
-            lines[0].starts_with("Symbol and other text has no glyph in the fonts used")
-                && lines[0].contains("drawn as empty boxes (1 distinct character"),
-            "{family}: {}",
-            lines[0]
+        let deck = scratch("emoji.pptx");
+        run(
+            "pptx",
+            &[
+                &"replace",
+                &corpus("powerpoint/deck.pptx"),
+                &"-p",
+                &"Highlights",
+                &"-v",
+                &memo,
+                &"-o",
+                &deck,
+            ],
         );
+
+        for (family, input) in [("xlsx", sheet), ("docx", document), ("pptx", deck)] {
+            let path = scratch(&format!("emoji-{family}.pdf"));
+            let output = run(
+                family,
+                &[
+                    &"convert",
+                    &input,
+                    &"--to",
+                    &"pdf",
+                    &"--force",
+                    &"--bundled-fonts-only",
+                    &"--font-dir",
+                    &fonts,
+                    &"-o",
+                    &path,
+                ],
+            );
+            assert!(fs::read(&path).unwrap().starts_with(b"%PDF"), "{family}");
+            let stderr = stderr(&output);
+            let lines: Vec<&str> = stderr
+                .lines()
+                .filter(|line| line.contains("\u{1F4DD}"))
+                .collect();
+            assert_eq!(lines.len(), 1, "{family}: {stderr}");
+            assert!(
+                lines[0].starts_with("Symbol and other text has no glyph in the fonts used")
+                    && lines[0].contains("drawn as empty boxes (1 distinct character"),
+                "{family}: {}",
+                lines[0]
+            );
+        }
     }
 }

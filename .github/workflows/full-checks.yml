@@ -1,33 +1,27 @@
 name: Full checks
 
-# On demand, the full sets that the CI of pull requests and main leaves out
-# (ci.yml): the Rust tests under debug assertions (the writings walk apart),
-# with the whole render corpus and every producer's copy in the
+# The tests a commit does not run (ci.yml), run by the release as a gate
+# (release.yml calls this workflow and publishes nothing unless it is green)
+# and on demand: the Rust tests under debug assertions (the writings walk
+# apart), with the whole render corpus and every producer's copy in the
 # workflow walks, on Linux only (the render is the same bytes on every
-# platform and the walks are platform-free; ci.yml runs the tests on the
-# three, Python included); the Python tests of the Word edits made in place
-# under debug assertions, which nothing else runs; the scaling tests timed, sequentially (the CI counts
-# their bytes); the stack a release-profile wheel needs on the whole corpus. Budget: about 23 minutes a job. The full
-# checks do not grow: a set added here takes the
-# place of another, or runs a sample (docs/CI.md). No
-# schedule: run it on a commit before releasing it (docs/RELEASE.md), and
-# on a pull request whose
-# change the CI of pull requests does not cover (the
-# whole corpus). `workflow_dispatch` runs it on any branch or tag; on main,
-# with `report`, a failure opens or updates one issue, labelled
-# `ci-full-checks`, which the next green reporting run closes.
-# `workflow_call` lets another workflow run it, which must grant
-# `issues: write`: the report job asks for it even when it is skipped.
-# See specs/2026-11-22-one-ci-for-pull-requests-and-main.md and
+# platform and the walks are platform-free); the Python tests of the Word
+# edits made in place under debug assertions, which nothing else runs; the
+# scaling tests timed, sequentially (the CI counts their bytes); the stack a
+# release-profile wheel needs on the whole corpus; the whole Rust and Python
+# suites on macOS and Windows, of which a commit runs the system tests
+# (ci.yml, called with `whole`). Budget: about 23 minutes a job, less than
+# the builds of the release they run beside. The full checks do not grow: a
+# set added here takes the place of another, or runs a sample (docs/CI.md).
+# No schedule. `workflow_dispatch` runs it on any branch or tag: on a pull
+# request whose change the CI of a commit does not cover (the whole corpus,
+# platform code), or on main between two releases.
+# See specs/2026-12-11-one-suite-under-five-minutes.md,
+# specs/2026-11-22-one-ci-for-pull-requests-and-main.md and
 # specs/2026-11-25-full-checks-on-demand.md.
 
 on:
   workflow_dispatch:
-    inputs:
-      report:
-        description: "On main: open, update or close the ci-full-checks issue"
-        type: boolean
-        default: false
   workflow_call:
 
 permissions:
@@ -189,39 +183,10 @@ jobs:
       - name: Open, edit, save and render the corpus, measure the stack
         run: python -I scripts/wheel_smoke.py tests/corpus/files --measure
 
-  # One issue for a red run of main, so that a failure shows without anyone
-  # looking at the runs: opened (or commented) on a failure, closed on the
-  # next green one. Only a dispatch on main that asks for it; never a run
-  # called by another workflow.
-  report:
-    name: Report
-    needs: [rust, scaling, python, stack]
-    if: ${{ !cancelled() && github.workflow == 'Full checks' && github.ref == 'refs/heads/main' && inputs.report }}
-    runs-on: ubuntu-latest
-    permissions:
-      issues: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      NEEDS: ${{ toJSON(needs) }}
-      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-    steps:
-      - name: Open, update or close the ci-full-checks issue
-        run: |
-          failed="$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<< "$NEEDS")"
-          issue="$(gh issue list --label ci-full-checks --state open --json number --jq '.[0].number // empty')"
-          sha="$(cut -c1-8 <<< "$GITHUB_SHA")"
-          if [ -n "$failed" ]; then
-            body="$(printf 'Run %s on %s (%s) failed:\n\n%s\n' "$RUN" "$sha" "$GITHUB_REF_NAME" "$(sed 's/^/- /' <<< "$failed")")"
-            if [ -n "$issue" ]; then
-              gh issue comment "$issue" --body "$body"
-            else
-              gh label create ci-full-checks --color B60205 --description "The full checks failed on main" --force
-              gh issue create --title "Full checks failing" --label ci-full-checks --label "area: ci" \
-                --label "S2 wrong result" \
-                --body "$(printf '%s\n\nSeen with: the %s run of full-checks.yml on main. Closed by the next green run on main with report=true.\n' "$body" "$GITHUB_EVENT_NAME")"
-            fi
-            echo "::error::full checks failed: $(tr '\n' ' ' <<< "$failed")"
-          elif [ -n "$issue" ]; then
-            gh issue close "$issue" --comment "Green again: $RUN on $sha."
-          fi
+  # The whole Rust and Python suites on macOS and Windows, in shards: ci.yml,
+  # which runs their system tests on every commit, called with `whole`.
+  platforms:
+    name: macOS and Windows
+    uses: ./.github/workflows/ci.yml
+    with:
+      whole: true

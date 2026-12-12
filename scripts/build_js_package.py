@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -134,8 +135,7 @@ def main():
         shutil.rmtree(package)
     package.mkdir(parents=True)
 
-    sizes = {}
-    for fmt in FORMATS:
+    def module_sizes(fmt):
         folder = package / fmt
         built = ROOT / "target" / "wasm32-unknown-unknown" / "wasm" / f"oxoffice_{fmt}_wasm.wasm"
         run(["wasm-bindgen", "--target", "web", "--out-dir", folder, "--out-name", "glue", built])
@@ -144,8 +144,11 @@ def main():
             run(["wasm-opt", *WASM_OPT_FLAGS, module, "-o", module])
         for name in ("index.js", "index.d.ts", "node.js", "node.d.ts"):
             shutil.copy(JS / "format" / name, folder / name)
-        raw = module.stat().st_size
-        sizes[fmt] = (raw, len(gzip.compress(module.read_bytes(), 9)))
+        return module.stat().st_size, len(gzip.compress(module.read_bytes(), 9))
+
+    # The three modules side by side: wasm-opt is most of this step, and no module waits for another.
+    with ThreadPoolExecutor() as pool:
+        sizes = dict(zip(FORMATS, pool.map(module_sizes, FORMATS)))
 
     # The fonts the three formats share: the files, their licences, and the manifest, in the order the layout crate
     # builds its font database in.

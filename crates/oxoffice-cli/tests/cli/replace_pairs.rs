@@ -78,52 +78,56 @@ fn a_pair_that_matches_nothing_is_refused_unless_zero_is_expected() {
     }
 }
 
-#[test]
-fn the_pairs_of_a_map_error_count_from_one() {
-    let dir = scratch("number");
-    for (family, input) in inputs(&dir) {
-        let map = dir.join(format!("{family}.json"));
-        // The first pair expects zero (always met), the second matches nothing.
-        fs::write(
-            &map,
-            r#"[{"placeholder": "Nowhere-one", "value": "x", "expect": 0},
+mod system {
+    use super::*;
+
+    #[test]
+    fn the_pairs_of_a_map_error_count_from_one() {
+        let dir = scratch("number");
+        for (family, input) in inputs(&dir) {
+            let map = dir.join(format!("{family}.json"));
+            // The first pair expects zero (always met), the second matches nothing.
+            fs::write(
+                &map,
+                r#"[{"placeholder": "Nowhere-one", "value": "x", "expect": 0},
                 {"placeholder": "Nowhere-two", "value": "y"}]"#,
-        )
-        .unwrap();
-        let output = dir.join(format!("out-{family}"));
-        let refused = replace(family, &input, &["--map", map.to_str().unwrap()], &output);
-        let message = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            message.contains("pair 2: no replacements found for \"Nowhere-two\""),
-            "{family}: {message}"
-        );
-        // The hint is the one a map takes: --expect conflicts with --map.
-        if family == "docx" {
+            )
+            .unwrap();
+            let output = dir.join(format!("out-{family}"));
+            let refused = replace(family, &input, &["--map", map.to_str().unwrap()], &output);
+            let message = String::from_utf8_lossy(&refused.stderr);
             assert!(
-                message.contains("\"expect\": 0 in the map") && !message.contains("--expect"),
-                "{message}"
+                message.contains("pair 2: no replacements found for \"Nowhere-two\""),
+                "{family}: {message}"
+            );
+            // The hint is the one a map takes: --expect conflicts with --map.
+            if family == "docx" {
+                assert!(
+                    message.contains("\"expect\": 0 in the map") && !message.contains("--expect"),
+                    "{message}"
+                );
+            }
+
+            fs::write(
+                &map,
+                r#"[{"placeholder": "Nowhere-one", "value": "x", "expect": 0},
+                {"placeholder": "Nowhere-two", "value": "y", "expect": 3}]"#,
+            )
+            .unwrap();
+            let refused = replace(family, &input, &["--map", map.to_str().unwrap()], &output);
+            let message = String::from_utf8_lossy(&refused.stderr);
+            assert!(
+                message.contains("pair 2: expected 3 replacement(s) of \"Nowhere-two\""),
+                "{family}: {message}"
+            );
+
+            fs::write(&map, r#"[{"placeholder": "a", "value": "x"}, 5]"#).unwrap();
+            let refused = replace(family, &input, &["--map", map.to_str().unwrap()], &output);
+            let message = String::from_utf8_lossy(&refused.stderr);
+            assert!(
+                message.contains("pair 2 is not an object"),
+                "{family}: {message}"
             );
         }
-
-        fs::write(
-            &map,
-            r#"[{"placeholder": "Nowhere-one", "value": "x", "expect": 0},
-                {"placeholder": "Nowhere-two", "value": "y", "expect": 3}]"#,
-        )
-        .unwrap();
-        let refused = replace(family, &input, &["--map", map.to_str().unwrap()], &output);
-        let message = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            message.contains("pair 2: expected 3 replacement(s) of \"Nowhere-two\""),
-            "{family}: {message}"
-        );
-
-        fs::write(&map, r#"[{"placeholder": "a", "value": "x"}, 5]"#).unwrap();
-        let refused = replace(family, &input, &["--map", map.to_str().unwrap()], &output);
-        let message = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            message.contains("pair 2 is not an object"),
-            "{family}: {message}"
-        );
     }
 }
