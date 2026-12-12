@@ -3591,17 +3591,19 @@ impl PyPresentation {
         candidate: &oxoffice_pptx::Presentation,
         proofs: &OwnerProofs,
     ) -> CarriedParts {
-        let walk_all = CarriedParts::none(candidate);
+        let walk_all = || CarriedParts::none(candidate);
         // Shape ID counts stay local to a part while slide IDs are unique.
+        // Sorted, at 4 bytes a slide rather than a set's slot.
         let unique = |inner: &oxoffice_pptx::Presentation| {
-            let mut ids = HashSet::new();
-            inner.slides().all(|slide| ids.insert(slide.id()))
+            let mut ids = inner.slides().map(|slide| slide.id()).collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids.windows(2).all(|pair| pair[0] != pair[1])
         };
         if self.owners.parts.slides.len() != self.inner.len()
             || !unique(&self.inner)
             || !unique(candidate)
         {
-            return walk_all;
+            return walk_all();
         }
         let listed = proofs
             .parts
@@ -3641,7 +3643,7 @@ impl PyPresentation {
                     .locate(proof.generation)
                     .is_some_and(|(at, _)| at == *part);
                 if !own || carried.keeps(OwnerPart::of(&proof.destination)) {
-                    return walk_all;
+                    return walk_all();
                 }
             }
         }

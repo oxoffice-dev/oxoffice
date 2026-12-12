@@ -350,19 +350,7 @@ pub(super) fn font_model_error(error: OxmlError) -> Error {
 }
 
 fn font_incoming_relationship_count(package: &OpcPackage, target: &str) -> usize {
-    std::iter::once(("/", &package.package_rels))
-        .chain(
-            package
-                .part_rels
-                .iter()
-                .map(|(source, rels)| (source.as_str(), &**rels)),
-        )
-        .flat_map(|(source, rels)| rels.items.iter().map(move |rel| (source, rel)))
-        .filter(|(source, rel)| {
-            !relationship_is_external(rel)
-                && OpcPackage::resolve_rel_target(source, &rel.target).eq_ignore_ascii_case(target)
-        })
-        .count()
+    crate::shared_parts::part_users(package, target)
 }
 
 fn validate_font_embedding_license(

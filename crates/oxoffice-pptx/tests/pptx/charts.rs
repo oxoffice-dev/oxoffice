@@ -127,8 +127,8 @@ fn saved_package(prs: &Presentation) -> OpcPackage {
 fn chart_parts(prs: &Presentation) -> BTreeSet<String> {
     saved_package(prs)
         .parts
-        .into_inner()
-        .into_keys()
+        .into_iter()
+        .map(|(name, _)| name)
         .filter(|name| name.starts_with("/ppt/charts/") || name.starts_with("/ppt/embeddings/"))
         .collect()
 }
@@ -1056,7 +1056,11 @@ fn a_chart_exports_to_markdown_as_a_data_table() {
 fn a_chart_added_to_the_powerpoint_deck_reads_back_and_leaves_the_rest_as_it_was() {
     let mut prs = corpus_deck("powerpoint/deck.pptx");
     let texts = slide_texts(&prs);
-    let parts_before: BTreeSet<_> = saved_package(&prs).parts.into_inner().into_keys().collect();
+    let parts_before: BTreeSet<_> = saved_package(&prs)
+        .parts
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
     let slide = 3; // "Revenue by quarter": a title, a picture and a text box
     let types_before: Vec<_> = prs
         .slide(slide)
@@ -1084,8 +1088,8 @@ fn a_chart_added_to_the_powerpoint_deck_reads_back_and_leaves_the_rest_as_it_was
     assert_eq!(types_after.last(), Some(&Some(ShapeType::Chart)));
     let parts_after: BTreeSet<_> = saved_package(&saved)
         .parts
-        .into_inner()
-        .into_keys()
+        .into_iter()
+        .map(|(name, _)| name)
         .collect();
     // The thumbnail pictures the first slide and goes with a slide edit.
     let lost: Vec<_> = parts_before.difference(&parts_after).collect();

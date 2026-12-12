@@ -861,15 +861,33 @@ impl Presentation {
     /// touched without comparing their content.
     #[doc(hidden)]
     pub fn unchanged_slides_since(&self, earlier: &Presentation) -> Vec<Option<usize>> {
-        let origins = earlier
-            .slides
-            .iter()
-            .enumerate()
-            .map(|(index, record)| (Arc::as_ptr(record), index))
-            .collect::<HashMap<_, _>>();
+        // A slide most edits leave where it was is found at its own index;
+        // the others are looked up among every earlier slide, indexed only
+        // when there is one.
+        let mut origins = None;
         self.slides
             .iter()
-            .map(|record| origins.get(&Arc::as_ptr(record)).copied())
+            .enumerate()
+            .map(|(index, record)| {
+                if earlier
+                    .slides
+                    .get(index)
+                    .is_some_and(|then| Arc::ptr_eq(then, record))
+                {
+                    return Some(index);
+                }
+                origins
+                    .get_or_insert_with(|| {
+                        earlier
+                            .slides
+                            .iter()
+                            .enumerate()
+                            .map(|(index, record)| (Arc::as_ptr(record), index))
+                            .collect::<HashMap<_, _>>()
+                    })
+                    .get(&Arc::as_ptr(record))
+                    .copied()
+            })
             .collect()
     }
 
