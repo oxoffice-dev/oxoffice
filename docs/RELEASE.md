@@ -11,18 +11,21 @@ One manual workflow, no manual tags, no hand-edited changelog.
    dispatched again; when the failure is a flake, the failed jobs of the run
    are re-run. To know earlier, run them on `main` first:
    `gh workflow run full-checks.yml --ref main`.
-2. Check that the skills give what the release has: in a fresh, activated
-   virtual environment with `maturin` installed, build the Python package of
-   that commit (`maturin develop --release -m crates/oxoffice-py/Cargo.toml`),
-   then, in a checkout of
+2. Check that the skills still work with the release: they name the
+   commands and the `oxoffice <format> guide` pages, and the guide (whose
+   Python names and examples this repository's CI checks) carries the
+   rest. Build the command line of that commit (`cargo build -p
+   oxoffice-cli`), then, in a checkout of
    [oxoffice-skills](https://github.com/oxoffice-dev/oxoffice-skills), run
-   `python tests/check_names.py plugin/skills --coverage` with that
-   environment first on `PATH`. It lists what the skills cite that is gone,
-   a section they point to that is missing, and every public class,
-   property, method and CLI command no skill names. Each gap goes into the
-   skills in a pull request there, published per its `RELEASE.md` once this
-   release is on PyPI; raise the skills' `oxoffice>=` floor when they now
-   cite something new. Agents then do not guess at a new name. A habit.
+   `OX=/abs/path/to/target/debug/oxoffice python tests/check_skills.py
+   plugin/skills --commands` (an absolute path: it runs from the skills
+   checkout): every command a skill names runs, or answers `--help` with
+   each flag it cites. The `oxoffice python` lines fail and the run exits 1
+   on them alone, as the standalone binary carries no Python; any other
+   failure is a gap. A command removed or renamed is adapted in the skills
+   in a pull request there, published per its `RELEASE.md` once this
+   release is on PyPI, with their `oxoffice>=` floor raised when they cite
+   something new.
 3. Check the vendored third-party crates: `vendor/zune-jpeg` is the
    0.5.16-rc3 source of zune-jpeg (see the comment above `[patch.crates-io]`
    in `Cargo.toml`). Look on crates.io whether zune-jpeg 0.5.16 is published
