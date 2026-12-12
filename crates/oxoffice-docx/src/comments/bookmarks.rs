@@ -190,15 +190,18 @@ impl Document {
             return Err(Error::Other(format!("bookmark name {name} already exists")));
         }
         let savable_before = self.body_known_savable();
-        let mut identifiers = self.identifiers.clone();
-        let id = identifiers.reserve_bookmark_id()?;
-        anchor_body_range(
+        // The id is given back if the range cannot be anchored: no copy of
+        // the registry, which holds every id of the document.
+        let id = self.identifiers.reserve_bookmark_id()?;
+        if let Err(error) = anchor_body_range(
             &mut self.document.body.content,
             range,
             RangeAnchor::Bookmark { id, name },
             "bookmark",
-        )?;
-        self.identifiers = identifiers;
+        ) {
+            self.identifiers.release_bookmark_id(id);
+            return Err(error);
+        }
         self.invalidate_layout();
         if savable_before {
             if range.start.body_index == range.end.body_index {

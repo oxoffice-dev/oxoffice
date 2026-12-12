@@ -1458,6 +1458,14 @@ impl DocumentIdentifiers {
         Ok(id)
     }
 
+    /// Give back a bookmark id [`Self::reserve_bookmark_id`] just reserved,
+    /// for an edit that refuses after it: the registry is as before, without
+    /// a copy of it taken in advance.
+    pub(crate) fn release_bookmark_id(&mut self, id: i32) {
+        self.bookmark_ids.remove(&id);
+        self.floors.release(id);
+    }
+
     pub(crate) fn reserve_preferred_bookmark_id(&mut self, preferred: i32) -> Result<i32> {
         if preferred >= 0
             && !self.revision_ids.contains(&i64::from(preferred))
