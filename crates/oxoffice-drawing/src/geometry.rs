@@ -854,6 +854,28 @@ impl CT_PresetGeometry2D {
         Ok(writer.into_inner())
     }
 
+    /// For each path of a known preset, in the order `evaluate` returns them:
+    /// whether it is filled (`fill` is not `none`) and whether it is stroked
+    /// (`stroke` is not `false`). `None` for a preset that is not known.
+    pub fn path_modes(&self) -> Result<Option<Vec<(bool, bool)>>, GeometryError> {
+        let Some(xml) = preset_shape_definition(&self.preset) else {
+            return Ok(None);
+        };
+        let definition = CT_CustomGeometry2D::from_xml(xml)?;
+        Ok(Some(
+            definition
+                .paths()
+                .iter()
+                .map(|path| {
+                    (
+                        path.fill.as_deref() != Some("none"),
+                        path.stroke != Some(false),
+                    )
+                })
+                .collect(),
+        ))
+    }
+
     /// Evaluates a known preset in the shape's coordinate space.
     pub fn evaluate(
         &self,

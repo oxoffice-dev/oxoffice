@@ -408,7 +408,8 @@ fn shape_body(
             };
             let Ok(Some(evaluated)) = geometry.evaluate((rect.width, rect.height)) else {
                 return Vec::new();
-            };
+            }; // A path of a preset may be left unfilled or unstroked on its own.
+            let modes = geometry.path_modes().ok().flatten().unwrap_or_default();
             let at = |x: f64, y: f64| Point {
                 x: rect.x + x,
                 y: rect.y + y,
@@ -416,7 +417,16 @@ fn shape_body(
             evaluated
                 .paths
                 .into_iter()
-                .map(|commands| {
+                .enumerate()
+                .filter_map(|(index, commands)| {
+                    let (filled, stroked) = modes.get(index).copied().unwrap_or((true, true));
+                    let (fill, stroke) = (
+                        paint.clone().filter(|_| filled),
+                        stroke.clone().filter(|_| stroked),
+                    );
+                    if fill.is_none() && stroke.is_none() {
+                        return None;
+                    }
                     let commands = commands
                         .into_iter()
                         .map(|command| match command {
@@ -437,14 +447,14 @@ fn shape_body(
                             EvaluatedPathCommand::Close => PathCommand::Close,
                         })
                         .collect();
-                    PositionedElement::Path(PathElement {
+                    Some(PositionedElement::Path(PathElement {
                         path: Path {
                             commands,
                             fill_rule: oxoffice_layout::FillRule::NonZero,
                         },
-                        fill: paint.clone(),
-                        stroke: stroke.clone(),
-                    })
+                        fill,
+                        stroke,
+                    }))
                 })
                 .collect()
         }

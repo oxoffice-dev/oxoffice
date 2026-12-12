@@ -4191,6 +4191,25 @@ fn a_drawingml_text_box_takes_theme_colours_alpha_and_any_preset() {
     }
 }
 
+// A preset whose paths are not all filled or stroked (an arc's filled sector
+// has no outline, its curve no fill) is drawn that way.
+#[test]
+fn a_preset_leaves_unfilled_and_unstroked_the_paths_it_says_so_of() {
+    use oxoffice_layout::PositionedElement;
+    let properties = r#"<a:solidFill><a:srgbClr val="FFCC00"/></a:solidFill><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#;
+    let result = doc_with_picture_body(&wps_text_box("arc", properties))
+        .layout()
+        .unwrap();
+    // (filled, stroked) of each path drawn.
+    let mut drawn = Vec::new();
+    oxoffice_layout::walk(&result.layout.pages[0].elements, &mut |element, _| {
+        if let PositionedElement::Path(path) = element {
+            drawn.push((path.fill.is_some(), path.stroke.is_some()));
+        }
+    });
+    assert_eq!(drawn, vec![(true, false), (false, true)]);
+}
+
 // The document's colour map (`w:clrSchemeMapping`) says which theme colour
 // `tx1`, `bg1`... stand for: a dark mapping swaps them, for a shape and for a
 // chart alike.
