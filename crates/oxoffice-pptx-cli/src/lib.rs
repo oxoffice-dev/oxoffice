@@ -341,7 +341,8 @@ enum Command {
     /// of rewrites fixes without changing what the deck shows: a repeated
     /// property element that is an identical copy of the first in its parent
     /// is dropped (`a:pPr`, `a:endParaRPr`, `p:spPr`, `p:style`, `a:avLst`,
-    /// `p:clrMapOvr`), and the children of `p:presentation` are put in the
+    /// `p:clrMapOvr`), a notes master on a slide master's theme part gets its
+    /// own copy of it, and the children of `p:presentation` are put in the
     /// schema's order. Every other byte is kept; OUT is never the input. It
     /// prints one `Fixed` line per fix and one `Left` line per issue
     /// `validate` still reports on OUT, with why it was left; the exit status

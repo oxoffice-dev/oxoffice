@@ -209,7 +209,7 @@ One pull request, `Closes #1040`:
 3. CLI `validate --fix -o [--json]`, Python `fix_file` and the three classes,
    stub, docstrings, api-index, scaling classification, guide.
 4. After #1041 merges: R3, and R2 then moves the notes master list once R3
-   gave the notes master its own theme.
+   gave the notes master its own theme (a second pass of the same fix).
 
 Checked by one table-driven Rust test (a row per rewrite and per refusal,
 inputs built from a blank deck as the issue's script does), asserting the

@@ -11,7 +11,7 @@ use crate::support::new_deck;
 const SLIDE: &str = "/ppt/slides/slide1.xml";
 const NOTES: &str = "/ppt/notesSlides/notesSlide1.xml";
 const PRESENTATION: &str = "/ppt/presentation.xml";
-const NOTES_MASTER_RELS: &str = "/ppt/notesMasters/notesMaster1.xml";
+const NOTES_MASTER: &str = "/ppt/notesMasters/notesMaster1.xml";
 
 /// One blank slide holding a textbox of one paragraph, with speaker notes:
 /// the issue's deck, before its faults are written in.
@@ -88,13 +88,13 @@ fn slide_size_twice(xml: &str) -> String {
 /// (the shared theme of #1039).
 fn notes_master_on_the_slide_theme(bytes: &[u8]) -> Vec<u8> {
     let mut package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
-    let relationships = package.get_part_rels_mut(NOTES_MASTER_RELS).unwrap();
+    let relationships = package.get_part_rels_mut(NOTES_MASTER).unwrap();
     let theme = relationships
         .items
         .iter_mut()
         .find(|item| item.target.contains("theme"))
         .unwrap();
-    let own = OpcPackage::resolve_rel_target(NOTES_MASTER_RELS, &theme.target);
+    let own = OpcPackage::resolve_rel_target(NOTES_MASTER, &theme.target);
     theme.target = "../theme/theme1.xml".to_owned();
     assert_ne!(own, "/ppt/theme/theme1.xml");
     package.remove_part(&own);
@@ -155,13 +155,22 @@ fn rows() -> Vec<Row> {
             left: &[],
         },
         Row {
-            name: "the notes master list on a shared theme stays where it is",
+            name: "a notes master on the slide theme gets its own, then its list moves",
             input: notes_master_on_the_slide_theme(&edited(
                 &plain,
                 &[(PRESENTATION, &notes_list_after_slides)],
             )),
-            fixed: &[],
-            left: &[("misplaced_xml_child", "ask to repair")],
+            fixed: &[
+                ("shared_master_theme", "give_master_own_theme", NOTES_MASTER),
+                ("misplaced_xml_child", "move_to_schema_place", PRESENTATION),
+            ],
+            left: &[],
+        },
+        Row {
+            name: "a notes master on the slide theme gets its own in the schema's order",
+            input: notes_master_on_the_slide_theme(&plain),
+            fixed: &[("shared_master_theme", "give_master_own_theme", NOTES_MASTER)],
+            left: &[],
         },
         Row {
             name: "a root that writes a slot twice is not reordered",
@@ -277,12 +286,19 @@ mod system {
                 .iter()
                 .map(|issue| issue.part.as_str())
                 .collect();
-            assert_eq!(
-                parts_but(&fixed_bytes, &owned),
-                parts_but(&row.input, &owned),
-                "{}",
-                row.name
-            );
+            // A part the fix adds is the notes master's copy of a theme.
+            let before = parts_but(&row.input, &owned);
+            let (kept, added): (Vec<_>, Vec<_>) = parts_but(&fixed_bytes, &owned)
+                .into_iter()
+                .partition(|(name, _)| before.iter().any(|(old, _)| old == name));
+            assert_eq!(kept, before, "{}", row.name);
+            for (name, data) in added {
+                assert!(
+                    name.starts_with("/ppt/theme/") && before.iter().any(|(_, old)| *old == data),
+                    "{}: {name}",
+                    row.name
+                );
+            }
             // A deck oxoffice refused (a repeated a:endParaRPr) opens once fixed.
             match texts(&row.input) {
                 Some(before) => assert_eq!(texts(&fixed_bytes), Some(before), "{}", row.name),
@@ -305,6 +321,15 @@ mod system {
                 row.name
             );
         }
+
+        // An edit of the slide list through the model keeps the fixed order,
+        // and the notes master its own theme.
+        let fixed = dir.join("output.pptx");
+        let mut prs = Presentation::open(&fixed).unwrap();
+        prs.add_slide(6).unwrap();
+        let edited = dir.join("edited.pptx");
+        prs.save(&edited).unwrap();
+        assert!(validate_presentation_file(&edited).unwrap().is_empty());
 
         // The output never names the input.
         let input = dir.join("input.pptx");

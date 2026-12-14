@@ -522,7 +522,7 @@ class FixedIssue:
         """The kind ``validate`` gives the fault, such as ``"repeated_xml_child"``."""
     @property
     def rewrite(self) -> str:
-        """The rewrite that fixed it: ``"drop_identical_copy"`` or ``"move_to_schema_place"``."""
+        """The rewrite that fixed it: ``"drop_identical_copy"``, ``"give_master_own_theme"`` or ``"move_to_schema_place"``."""
     @property
     def part(self) -> str:
         """The part the fault was in, such as ``"/ppt/slides/slide1.xml"``."""
@@ -573,8 +573,8 @@ def fix_file(input: _Path, output: _Path) -> FixReport:
 
     It works on the stored file, never through a ``Presentation``: save an edited deck first. A repeated property
     element that is an identical copy of the first in its parent is dropped (``a:pPr`` and ``a:endParaRPr`` in a
-    paragraph, ``p:spPr`` and ``p:style`` in a shape, ``a:avLst``, ``p:clrMapOvr``), and the children of
-    ``p:presentation`` are put in the schema's order. Every other byte is kept, and a deck with nothing to fix is
+    paragraph, ``p:spPr`` and ``p:style`` in a shape, ``a:avLst``, ``p:clrMapOvr``), a notes master on a slide
+    master's theme part gets its own copy of it, and the children of ``p:presentation`` are put in the schema's order. Every other byte is kept, and a deck with nothing to fix is
     copied as it is. ``output`` naming the file ``input`` names raises ``PackageError`` before anything is read.
     """
 

@@ -33,7 +33,8 @@ const IDENTICAL_COPY_DROPS: [(&str, &str, &str, &str); 6] = [
 /// repeated property element that is an identical copy of the first in its
 /// parent is dropped (`a:pPr` and `a:endParaRPr` in `a:p`, `p:spPr` and
 /// `p:style` in `p:sp`, `a:avLst` in `a:prstGeom`, `p:clrMapOvr` in
-/// `p:sld`), and the children of `p:presentation` are put in the schema's
+/// `p:sld`), a notes master on a slide master's theme part gets its own copy
+/// of it, and the children of `p:presentation` are put in the schema's
 /// order. Every other byte is kept. When no rewrite applies, `output` is a
 /// byte copy of `input`.
 ///
@@ -78,12 +79,15 @@ fn fix_presentation_bytes(bytes: &[u8]) -> Result<(Vec<u8>, FixReport)> {
     for _ in 0..3 {
         let plan = plan_fixes(&current)?;
         refusals = plan.refusals;
-        if plan.parts.is_empty() {
+        if plan.parts.is_empty() && plan.themes.is_empty() {
             break;
         }
         let mut package = OpcPackage::from_reader(Cursor::new(&current))?;
         for (part, data) in plan.parts {
             package.set_part(&part, data);
+        }
+        for copy in plan.themes {
+            copy.apply(&mut package);
         }
         let mut written = Cursor::new(Vec::new());
         package.write_to(&mut written)?;
@@ -107,6 +111,7 @@ fn fix_presentation_bytes(bytes: &[u8]) -> Result<(Vec<u8>, FixReport)> {
 #[derive(Default)]
 struct FixPlan {
     parts: Vec<(String, Vec<u8>)>,
+    themes: Vec<ThemeCopy>,
     fixed: Vec<FixedIssue>,
     refusals: HashMap<(String, String), String>,
 }
@@ -118,6 +123,12 @@ fn plan_fixes(bytes: &[u8]) -> Result<FixPlan> {
     let Ok(package) = OpcPackage::from_reader(Cursor::new(bytes)) else {
         return Ok(plan);
     };
+    // R3 first: the notes master list moves (R2) on the next pass, once the
+    // notes master has a theme of its own.
+    if let Some(copy) = give_notes_master_own_theme(&package, &mut plan) {
+        plan.themes.push(copy);
+        return Ok(plan);
+    }
     let roles = stored_role_roots(&package);
     let mut parts: Vec<(&String, &&str)> = roles.iter().collect();
     parts.sort_unstable();
@@ -432,6 +443,123 @@ fn reorder_presentation(
     Ok(Some(out))
 }
 
+/// R3: a notes master on the theme part of a slide master gets a copy of
+/// that part (#1039, the hand fix PowerPoint opened): a new part at the first
+/// free `/ppt/theme/themeN.xml`, a copy of its relationships (same folder, so
+/// the same relative targets), its content type as an override, and the notes
+/// master's theme relationship retargeted. Refused (recorded) when the notes
+/// master has more than one theme relationship or the theme part is missing
+/// or has no content type.
+fn give_notes_master_own_theme(package: &OpcPackage, plan: &mut FixPlan) -> Option<ThemeCopy> {
+    let main = package.main_document_part()?;
+    let presentation = package.get_part_rels(&main)?;
+    let masters = |kind: &str| {
+        presentation
+            .items
+            .iter()
+            .filter(|item| item.rel_type == kind && !relationship_is_external(item))
+            .map(|item| OpcPackage::resolve_rel_target(&main, &item.target))
+            .collect::<Vec<_>>()
+    };
+    let themes = |master: &str| {
+        package
+            .get_part_rels(master)
+            .map(|relationships| {
+                relationships
+                    .items
+                    .iter()
+                    .filter(|item| {
+                        item.rel_type == rel_types::THEME && !relationship_is_external(item)
+                    })
+                    .map(|item| {
+                        (
+                            item.id.clone(),
+                            OpcPackage::resolve_rel_target(master, &item.target),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let notes_master = masters(rel_types::NOTES_MASTER).into_iter().next()?;
+    let own = themes(&notes_master);
+    let (_, theme) = own.first()?.clone();
+    let shared = masters(rel_types::SLIDE_MASTER).iter().any(|master| {
+        themes(master)
+            .iter()
+            .any(|(_, other)| other.eq_ignore_ascii_case(&theme))
+    });
+    if !shared {
+        return None;
+    }
+    let refuse = |plan: &mut FixPlan, reason: &str| {
+        plan.refusals
+            .insert((notes_master.clone(), "/".to_owned()), reason.to_owned());
+    };
+    let content_type = package.content_types.content_type_for(&theme);
+    let (true, Some(_), Some(content_type)) =
+        (own.len() == 1, package.get_part(&theme), content_type)
+    else {
+        refuse(
+            plan,
+            "the notes master's theme relationship is not one internal relationship to a typed part, so it \
+             is not given a copy",
+        );
+        return None;
+    };
+    let taken = |name: &str| {
+        package
+            .parts
+            .keys()
+            .any(|part| part.eq_ignore_ascii_case(name))
+    };
+    let copy = (1..)
+        .map(|index| format!("/ppt/theme/theme{index}.xml"))
+        .find(|name| !taken(name))?;
+    plan.fixed.push(FixedIssue {
+        kind: "shared_master_theme".to_owned(),
+        rewrite: "give_master_own_theme",
+        part: notes_master.clone(),
+        path: "/".to_owned(),
+        message: format!("gave the notes master its own copy of {theme}, {copy}"),
+    });
+    Some(ThemeCopy {
+        relationship: own[0].0.clone(),
+        content_type: content_type.to_owned(),
+        notes_master,
+        theme,
+        copy,
+    })
+}
+
+/// The package edits of R3.
+struct ThemeCopy {
+    notes_master: String,
+    relationship: String,
+    theme: String,
+    copy: String,
+    content_type: String,
+}
+
+impl ThemeCopy {
+    fn apply(self, package: &mut OpcPackage) {
+        if let Some(data) = package.get_part_shared(&self.theme).cloned() {
+            package.set_part(&self.copy, data);
+        }
+        if let Some(relationships) = package.get_part_rels(&self.theme).cloned() {
+            package.set_part_rels(&self.copy, relationships);
+        }
+        package
+            .content_types
+            .add_override(&self.copy, &self.content_type);
+        package.set_relationship_target(
+            &self.notes_master,
+            &self.relationship,
+            &relative_part_target(&self.notes_master, &self.copy),
+        );
+    }
+}
+
 /// Whether the master the presentation relates with `relationship` targets
 /// the theme part of another master (a slide, notes or handout master).
 fn master_shares_theme(package: &OpcPackage, presentation: &str, relationship: &str) -> bool {
@@ -506,6 +634,10 @@ fn left_reason(issue: &ValidationIssue, refusals: &HashMap<(String, String), Str
             .unwrap_or_else(|| {
                 format!("where PowerPoint applies {element} out of its place is not known")
             }),
+        ValidationIssue::SharedMasterTheme { notes_master, .. } => refusals
+            .get(&(notes_master.clone(), "/".to_owned()))
+            .cloned()
+            .unwrap_or_else(|| "no rewrite of the closed list fixes this kind of issue".to_owned()),
         _ => "no rewrite of the closed list fixes this kind of issue".to_owned(),
     }
 }
