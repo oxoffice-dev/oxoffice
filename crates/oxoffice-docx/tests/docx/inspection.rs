@@ -1011,7 +1011,7 @@ mod system {
         // word of its reason)).
         type Fixes<'a> = (&'a [(&'a str, &'a str)], Option<String>);
         type Left<'a> = &'a [(&'a str, &'a str, &'a str)];
-        let rows: [(&str, String, Fixes<'_>, Left<'_>); 11] = [
+        let rows: [(&str, String, Fixes<'_>, Left<'_>); 12] = [
             (
                 "a break written directly in a paragraph is put in a run",
                 r#"<w:p><w:r><w:t>Before</w:t></w:r><w:br/><w:r><w:t>After</w:t></w:r></w:p>"#.into(),
@@ -1064,6 +1064,19 @@ mod system {
                 (
                     &[("drop_identical_copy", "/w:document[1]/w:body[1]/w:p[1]/w:r[1]/w:rPr[2]")],
                     Some(r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r></w:p>"#.into()),
+                ),
+                &[],
+            ),
+            (
+                "an identical copy under another prefix is named as the path names it",
+                format!(
+                    r#"<w:p xmlns:x="{W}"><x:pPr><x:jc x:val="center"/></x:pPr><w:r><w:t>A</w:t></w:r><x:pPr><x:jc x:val="center"/></x:pPr></w:p>"#
+                ),
+                (
+                    &[("drop_identical_copy", "/w:document[1]/w:body[1]/w:p[1]/w:pPr[3]")],
+                    Some(format!(
+                        r#"<w:p xmlns:x="{W}"><x:pPr><x:jc x:val="center"/></x:pPr><w:r><w:t>A</w:t></w:r></w:p>"#
+                    )),
                 ),
                 &[],
             ),
@@ -1133,6 +1146,21 @@ mod system {
                 .map(|(rewrite, path)| (*rewrite, "/word/document.xml", *path))
                 .collect::<Vec<_>>();
             assert_eq!(found, expected, "{name}");
+            for issue in &report.fixed {
+                let element = issue
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .and_then(|last| last.split('[').next());
+                if issue.rewrite == "drop_identical_copy" {
+                    assert!(
+                        element.is_some_and(|element| issue.message.starts_with(element)),
+                        "{name}: {} names its element as {:?} does",
+                        issue.message,
+                        issue.path
+                    );
+                }
+            }
             match written {
                 Some(written) => assert_eq!(stored_body(&output), written, "{name}"),
                 None => assert_eq!(output, input, "{name}: a byte copy"),
