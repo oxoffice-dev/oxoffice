@@ -643,17 +643,20 @@ pub(super) fn ppt_xml_frontiers(source: &[u8], names: &mut PptXmlNames) -> Resul
                         && (order.is_some() || table || alternate || fallback || fallback_shape);
                     if p.modeled && ppt_xml_frontier(&names.values[p.uri], &names.values[p.local]) {
                         if let Some((rank, repeated)) = order {
+                            // The same name again is a repeat, a lower rank
+                            // a misplaced child; two names of one choice slot
+                            // (`a:noFill` then `a:solidFill`) are neither, and
+                            // keep the generic finding.
                             let again = !p.seen.insert(local) && !repeated;
+                            let choice = p.rank == Some(rank) && !repeated;
                             if again {
                                 fault = Some(PptXmlOrderFault::Repeated);
-                            } else if p
-                                .rank
-                                .is_some_and(|last| rank < last || rank == last && !repeated)
+                            } else if p.rank.is_some_and(|last| rank < last)
                                 && let Some(after) = p.last
                             {
                                 fault = Some(PptXmlOrderFault::Misplaced { after });
                             }
-                            if fault.is_some() {
+                            if fault.is_some() || choice {
                                 violation =
                                     Some("finite XML child order or multiplicity is invalid");
                             }

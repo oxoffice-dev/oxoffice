@@ -465,8 +465,9 @@ fn reorder_presentation(
 
 /// R3: a notes master on the theme part of a slide master gets a copy of
 /// that part (#1039, the hand fix PowerPoint opened): a new part at the first
-/// free `/ppt/theme/themeN.xml`, a copy of its relationships (same folder, so
-/// the same relative targets), its content type as an override, and the notes
+/// free `themeN.xml` of the theme's own folder, a copy of its relationships
+/// (same folder, so the same relative targets resolve to the same parts), its
+/// content type as an override, and the notes
 /// master's theme relationship retargeted. Refused (recorded) when the notes
 /// master has more than one theme relationship or the theme part is missing
 /// or has no content type.
@@ -533,8 +534,9 @@ fn give_notes_master_own_theme(package: &OpcPackage, plan: &mut FixPlan) -> Opti
             .keys()
             .any(|part| part.eq_ignore_ascii_case(name))
     };
+    let folder = &theme[..=theme.rfind('/')?];
     let copy = (1..)
-        .map(|index| format!("/ppt/theme/theme{index}.xml"))
+        .map(|index| format!("{folder}theme{index}.xml"))
         .find(|name| !taken(name))?;
     plan.fixed.push(FixedIssue {
         kind: "shared_master_theme".to_owned(),

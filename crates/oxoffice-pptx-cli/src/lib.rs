@@ -348,7 +348,7 @@ enum Command {
     /// `validate` still reports on OUT, with why it was left; the exit status
     /// is 1 when anything is left.
     ///
-    /// Python: `Presentation.validate`, `oxoffice.pptx.fix_file`.
+    /// Python: `Presentation.validate`, `fix_file`.
     Validate {
         file: PathBuf,
         /// Output the verdict and the issues as schema-1 JSON

@@ -142,9 +142,10 @@ The closed list, each with why it cannot change what the deck shows:
   part with another master and R3 does not give it its own (#1039).
 - **R3 `give_master_own_theme`** (on #1041). A notes master whose theme
   relationship targets the theme part of a slide master gets a copy of that
-  part: a new part at the first free `/ppt/theme/themeN.xml`, the copy of its
-  relationships part if it has one (same folder, so the same relative
-  targets), a content-type override, and the notes master's theme
+  part: a new part at the first free `themeN.xml` of the theme's own folder
+  (`/ppt/theme/` in every file seen), the copy of its relationships part if
+  it has one (same folder, so the same relative targets resolve to the same
+  parts), a content-type override, and the notes master's theme
   relationship retargeted. This is the hand fix PowerPoint opened in #1039.
   Refused (left, said) when the relationship is external or not unique, the
   target is missing, or the part has no content type. A handout master that
@@ -180,8 +181,11 @@ Both are report-only, as `InvalidXmlChild` is.
   p:sldIdLst in p:presentation, where the schema puts it before`.
 
 Names use the usual prefixes (`a`, `p`, `r`, `mc`), else `{uri}local`. A
-repeat is a name already seen among the siblings; otherwise an order fault is
-a misplaced child. Unknown children and absent required children keep
+repeat is a name already seen among the siblings; a child of a strictly
+lower rank than the one before it is a misplaced child. Two different names
+of one choice slot (`a:noFill` then `a:solidFill`) are neither: the slot
+holds one, the schema puts neither before the other, so they keep
+`invalid_xml_child` (no frontier `validate` checks today has such a slot). Unknown children and absent required children keep
 `invalid_xml_child` and their messages. No test, doc or skill asserts on the
 old message or on the kind `invalid_xml_child` (searched the repository and
 `oxoffice-skills`); a caller that filters on `invalid_xml_child` no longer

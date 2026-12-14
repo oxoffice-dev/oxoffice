@@ -137,6 +137,44 @@ fn notes_master_on_the_slide_theme(bytes: &[u8]) -> Vec<u8> {
     out.into_inner()
 }
 
+/// The shared theme moved to `/ppt/look/theme1.xml`, with a relative
+/// relationship to a picture (`../media/image9.png`).
+fn shared_theme_outside_the_theme_folder(bytes: &[u8]) -> Vec<u8> {
+    let (old, new) = ("/ppt/theme/theme1.xml", "/ppt/look/theme1.xml");
+    let mut package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+    let data = package.get_part(old).unwrap().to_vec();
+    let content_type = package
+        .content_types
+        .content_type_for(old)
+        .unwrap()
+        .to_owned();
+    let mut relationships = package.remove_part_rels(old).unwrap_or_default();
+    relationships.add(
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+        "../media/image9.png",
+    );
+    package.remove_part(old);
+    package.content_types.remove_override(old);
+    package.set_part(new, data);
+    package.set_part_rels(new, relationships);
+    package.content_types.add_override(new, &content_type);
+    package.set_part("/ppt/media/image9.png", b"\x89PNG\r\n\x1a\n".to_vec());
+    package.content_types.add_default("png", "image/png");
+    let names: Vec<String> = package.parts.keys().cloned().collect();
+    for name in names {
+        if let Some(relationships) = package.get_part_rels_mut(&name) {
+            for item in &mut relationships.items {
+                if OpcPackage::resolve_rel_target(&name, &item.target) == old {
+                    item.target = item.target.replace("theme/theme1.xml", "look/theme1.xml");
+                }
+            }
+        }
+    }
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
 struct Row {
     name: &'static str,
     input: Vec<u8>,
@@ -230,6 +268,25 @@ fn rows() -> Vec<Row> {
             left: &[("invalid_xml_child", "no rewrite of the closed list")],
         },
         Row {
+            name: "two fills of one choice slot are not called misplaced",
+            input: edited(
+                &plain,
+                &[(SLIDE, &|xml: &str| {
+                    let geometry = xml.find("</a:prstGeom>").unwrap() + "</a:prstGeom>".len();
+                    let fills = "<a:noFill/><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>";
+                    let rest = &xml[geometry..];
+                    // A fill the textbox already has goes, so the slot holds
+                    // exactly the two.
+                    let rest = rest.replacen("<a:noFill/>", "", 1);
+                    format!("{}{fills}{rest}", &xml[..geometry])
+                })],
+            ),
+            // p:spPr is not a frontier validate checks, so nothing names the
+            // pair; were it one, the pair would not be called misplaced.
+            fixed: &[],
+            left: &[],
+        },
+        Row {
             name: "copies that differ are left",
             input: edited(&plain, &[(SLIDE, &differing)]),
             fixed: &[],
@@ -256,6 +313,12 @@ fn rows() -> Vec<Row> {
         Row {
             name: "a notes master on the slide theme gets its own in the schema's order",
             input: notes_master_on_the_slide_theme(&plain),
+            fixed: &[("shared_master_theme", "give_master_own_theme", NOTES_MASTER)],
+            left: &[],
+        },
+        Row {
+            name: "a shared theme outside /ppt/theme/ is copied in its own folder",
+            input: shared_theme_outside_the_theme_folder(&notes_master_on_the_slide_theme(&plain)),
             fixed: &[("shared_master_theme", "give_master_own_theme", NOTES_MASTER)],
             left: &[],
         },
@@ -382,12 +445,36 @@ mod system {
                 .into_iter()
                 .partition(|(name, _)| before.iter().any(|(old, _)| old == name));
             assert_eq!(kept, before, "{}", row.name);
+            // It sits in the folder of the theme it copies, and its
+            // relationships resolve to the parts the theme's resolve to.
+            let package = OpcPackage::from_reader(Cursor::new(&fixed_bytes)).unwrap();
+            let resolved = |part: &str| -> Vec<String> {
+                package
+                    .get_part_rels(part)
+                    .map(|relationships| {
+                        relationships
+                            .items
+                            .iter()
+                            .map(|item| OpcPackage::resolve_rel_target(part, &item.target))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             for (name, data) in added {
-                assert!(
-                    name.starts_with("/ppt/theme/") && before.iter().any(|(_, old)| *old == data),
-                    "{}: {name}",
-                    row.name
-                );
+                let (source, _) = before
+                    .iter()
+                    .find(|(old, old_data)| *old_data == data && old.contains("theme"))
+                    .unwrap_or_else(|| panic!("{}: {name} copies no theme", row.name));
+                let folder = |part: &str| part[..part.rfind('/').unwrap()].to_owned();
+                assert_eq!(folder(&name), folder(source), "{}: {name}", row.name);
+                assert_eq!(resolved(&name), resolved(source), "{}: {name}", row.name);
+                for target in resolved(&name) {
+                    assert!(
+                        package.get_part(&target).is_some(),
+                        "{}: {target}",
+                        row.name
+                    );
+                }
             }
             // A deck oxoffice refused (a repeated a:endParaRPr) opens once fixed.
             match texts(&row.input) {
