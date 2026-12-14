@@ -1992,7 +1992,12 @@ fn split_field_run(xml: &str, marker: usize, after: bool) -> Result<String> {
                 if element.local_name().as_ref() == b"rPr"
         )
     };
-    let first_content = usize::from(children.first().is_some_and(is_properties));
+    // Every copy before content is part of the properties Word reads, and
+    // each half repeats them; a copy after content stays in its half.
+    let first_content = children
+        .iter()
+        .take_while(|child| is_properties(child))
+        .count();
     let split = if after { character + 1 } else { character };
     if split <= first_content || split >= children.len() {
         return Ok(xml.to_owned());

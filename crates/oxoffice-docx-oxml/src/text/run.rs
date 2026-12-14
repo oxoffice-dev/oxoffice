@@ -1412,6 +1412,10 @@ impl CT_R {
         // source span: the item that holds the mark when the next child is
         // a symbol or deleted text, nothing otherwise.
         let mut empty_mark: Option<(bool, std::ops::Range<usize>)> = None;
+        // Which `w:rPr` Word reads: the copies before the first content
+        // child, merged; one after it stays a raw child where it is.
+        let mut property_cursor = super::RunPropertyCursor::default();
+        let mut leading_copies = Vec::new();
         let mut buf = Vec::new();
         loop {
             let event_start = ordinary.as_ref().map(|_| reader.buffer_position());
@@ -1420,6 +1424,7 @@ impl CT_R {
                 Ok(Event::Start(ref e)) => {
                     let name = e.name();
                     let prefixes = word_prefixes_at(e, word_prefixes)?;
+                    let role = property_cursor.next(e, &prefixes, false);
                     let plan = RunChildPlan::read(
                         e,
                         &prefixes,
@@ -1440,7 +1445,15 @@ impl CT_R {
                     {
                         push_empty_mark_text(&mut content, &mut text_facts, preserve, encoded);
                     }
-                    if action == RunChildAction::Properties {
+                    if role == super::RunPropertyRole::Trailing {
+                        // Word does not read it: kept verbatim at its place.
+                        extra_xml.push(capture_element(reader, e)?);
+                        extra_xml_positions.push(Self::encode_raw_child_position(
+                            modeled_children,
+                            false,
+                            false,
+                        ));
+                    } else if action == RunChildAction::Properties {
                         let (raw, mapped) =
                             if let (Some(cursor), Some(start)) = (cursor, event_start) {
                                 cursor.capture_element(reader, e, start)?
@@ -1459,12 +1472,15 @@ impl CT_R {
                         // self-closing `<w:rPr/>` skipped below: no formatting,
                         // and no child slot the writer would not write.
                         if !parsed.writes_nothing() {
-                            properties = Some(parsed);
-                            // The later successful rPr assignment replaces its
-                            // own observation, including a new unproved property.
-                            selected_property = observed
-                                .and_then(|range| mapped.as_ref()?.property_observation(range));
-                            modeled_children += 1;
+                            // The first copy holds the one property slot;
+                            // more copies are merged after the loop.
+                            if properties.is_none() {
+                                properties = Some(parsed);
+                                selected_property = observed
+                                    .and_then(|range| mapped.as_ref()?.property_observation(range));
+                                modeled_children += 1;
+                            }
+                            leading_copies.push(raw);
                         }
                     } else if action == RunChildAction::Text {
                         let preserve = e.attributes().any(|a| {
@@ -1652,6 +1668,7 @@ impl CT_R {
                     // A text with nothing inside, `<w:t></w:t>` or `<w:t/>`:
                     // an empty text, where the end tag starts when it has one.
                     let prefixes = word_prefixes_at(e, word_prefixes)?;
+                    property_cursor.next(e, &prefixes, true);
                     let preserve = e.attributes().any(|a| {
                         a.ok().is_some_and(|a| {
                             a.key.as_ref() == b"xml:space"
@@ -1700,6 +1717,7 @@ impl CT_R {
                 }
                 Ok(Event::Empty(ref e)) => {
                     let prefixes = word_prefixes_at(e, word_prefixes)?;
+                    property_cursor.next(e, &prefixes, true);
                     let plan = RunChildPlan::read(
                         e,
                         &prefixes,
@@ -1775,6 +1793,18 @@ impl CT_R {
                 _ => {}
             }
             buf.clear();
+        }
+        if leading_copies.len() > 1 {
+            // Read as Word reads them: merged, a later copy winning. No
+            // single source range holds the merge, so no observation.
+            let merged = super::merge_run_property_copies(&leading_copies)?;
+            properties = Some(crate::numbering::parse_scoped_rpr_with_observation(
+                &merged,
+                word_prefixes,
+                &[],
+                None,
+            )?);
+            selected_property = None;
         }
 
         let retained_attributes = root

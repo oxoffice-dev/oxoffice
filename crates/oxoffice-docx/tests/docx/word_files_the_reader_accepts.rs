@@ -1,12 +1,14 @@
 //! Files Word opens that came back refused: a main part typed by a
 //! `<Default>`, the empty revision wrappers Word's Compare writes and the
-//! comment companion entries Word leaves when it deletes comments.
+//! comment companion entries Word leaves when it deletes comments. And
+//! properties written twice or after a run's content, read as Word reads
+//! them.
 
 use std::io::Cursor;
 
-use crate::support::{doc_with, doc_with_body, docx_with_body, texts};
+use crate::support::{doc_with, doc_with_body, docx_with_body, package_parts, texts};
 use oxoffice_docx::{
-    Document, RenderOptions, RevisionView, TextCommentOptions, validate_document_bytes,
+    Alignment, Document, RenderOptions, RevisionView, TextCommentOptions, validate_document_bytes,
 };
 use oxoffice_opc::OpcPackage;
 
@@ -234,6 +236,92 @@ fn comment_companion_entries_word_left_behind_belong_to_no_comment() {
                     .count();
                 assert_eq!(taken, 1, "{name} {live}: {part} {value}");
             }
+        }
+    }
+}
+
+/// The body of a saved main part, before its section properties.
+fn saved_body(bytes: &[u8]) -> String {
+    let xml = String::from_utf8(package_parts(bytes)["word/document.xml"].clone())
+        .expect("main part is UTF-8");
+    let start = xml.find("<w:body>").expect("body start") + "<w:body>".len();
+    xml[start..xml.find("<w:sectPr").expect("section properties")].to_owned()
+}
+
+#[test]
+fn run_properties_read_as_word_reads_them_and_an_edit_keeps_what_word_showed() {
+    // (body, read values, body after one edit of the faulty element). Word
+    // reads the copies before a run's content merged, a later copy winning,
+    // and ignores a copy after the content. Two differing `w:pPr`: no Word
+    // evidence, so the first is read and the second kept as it is.
+    type Read = fn(&Document);
+    let rows: [(&str, Read, &str); 4] = [
+        (
+            r#"<w:p><w:r><w:rPr xmlns:x="urn:x"><w:color w:val="0563C1"/><w:u w:val="single"/><w:sz w:val="22"/><x:keep/></w:rPr><w:rPr><w:sz w:val="18"/></w:rPr><w:t>link</w:t></w:r></w:p>"#,
+            |doc| {
+                let paragraph = doc.paragraph(0).unwrap();
+                let run = paragraph.run(0).unwrap();
+                assert_eq!(run.color(), Some("0563C1"));
+                assert!(run.is_underline());
+                assert_eq!(run.size(), Some(9.0));
+            },
+            r#"<w:p><w:r><w:rPr><w:i/><w:iCs/><w:color w:val="0563C1"/><w:sz w:val="18"/><w:u w:val="single"/><x:keep xmlns:x="urn:x"/></w:rPr><w:t>link</w:t></w:r></w:p>"#,
+        ),
+        (
+            // One element in both copies with different attributes: Word's
+            // reading is not observed (it may join them attribute by
+            // attribute). oxoffice takes the later element whole.
+            r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Georgia"/></w:rPr><w:rPr><w:rFonts w:hAnsi="Arial"/></w:rPr><w:t>fonts</w:t></w:r></w:p>"#,
+            |doc| {
+                let paragraph = doc.paragraph(0).unwrap();
+                assert_eq!(paragraph.run(0).unwrap().font_name(), None);
+            },
+            r#"<w:p><w:r><w:rPr><w:rFonts w:hAnsi="Arial"/><w:i/><w:iCs/></w:rPr><w:t>fonts</w:t></w:r></w:p>"#,
+        ),
+        (
+            r#"<w:p><w:r><w:t>small</w:t><w:rPr><w:b/><w:sz w:val="18"/></w:rPr></w:r></w:p>"#,
+            |doc| {
+                let paragraph = doc.paragraph(0).unwrap();
+                let run = paragraph.run(0).unwrap();
+                assert_eq!(run.text(), "small");
+                assert!(!run.is_bold());
+                assert_eq!(run.size(), None);
+            },
+            r#"<w:p><w:r><w:rPr><w:i/><w:iCs/></w:rPr><w:t>small</w:t><w:rPr><w:b/><w:sz w:val="18"/></w:rPr></w:r></w:p>"#,
+        ),
+        (
+            r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:pPr><w:spacing w:after="480"/></w:pPr><w:r><w:t>centred</w:t></w:r></w:p>"#,
+            |doc| {
+                let paragraph = doc.paragraph(0).unwrap();
+                assert_eq!(paragraph.alignment(), Some(Alignment::Center));
+                assert_eq!(paragraph.space_after(), None);
+            },
+            r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:pPr><w:spacing w:after="480"/></w:pPr><w:r><w:t>centred</w:t></w:r></w:p>"#,
+        ),
+    ];
+    for (body, read, edited) in rows {
+        let input = docx_with_body(body);
+        let mut doc = Document::from_bytes(&input).expect("opens");
+        read(&doc);
+        let saved = doc.to_bytes().expect("saves");
+        assert_eq!(
+            package_parts(&saved)["word/document.xml"],
+            package_parts(&input)["word/document.xml"],
+            "an unedited save keeps the stored part: {body}"
+        );
+        let mut doc = Document::from_bytes(&input).expect("opens");
+        let mut paragraph = doc.paragraph_mut(0).unwrap();
+        let run_edit = !body.contains("<w:pPr>");
+        if run_edit {
+            paragraph.run_mut(0).unwrap().set_italic(true);
+        } else {
+            paragraph.set_alignment(Alignment::Right);
+        }
+        let saved = doc.to_bytes().expect("saves");
+        assert_eq!(saved_body(&saved), edited, "{body}");
+        if run_edit {
+            // The italic run still reads what Word showed before the edit.
+            read(&Document::from_bytes(&saved).expect("reopens"));
         }
     }
 }

@@ -593,13 +593,23 @@ fn split_run(
     let text = |range: Range<usize>| std::str::from_utf8(&xml[range]).map_err(utf8_error);
     let open = text(elements[run].start..elements[run].open_end)?;
     let close = format!("</{}>", elements[run].name);
-    let properties = elements[run]
+    // The `w:rPr` copies Word reads: those before the run's first content
+    // child (the rule of the run reader, `run_property_copies`), repeated
+    // verbatim in each piece. A copy after content stays where it is.
+    let leading = elements[run]
         .children
         .iter()
-        .find(|&&child| elements[child].word && elements[child].local == "rPr")
-        .map(|&child| text(elements[child].start..elements[child].end))
-        .transpose()?
-        .unwrap_or_default();
+        .take_while(|&&child| {
+            let element = &elements[child];
+            !((element.word && element.local != "rPr") || element.local == "AlternateContent")
+        })
+        .filter(|&&child| elements[child].word && elements[child].local == "rPr")
+        .copied()
+        .collect::<Vec<_>>();
+    let mut properties = String::new();
+    for &child in &leading {
+        properties.push_str(text(elements[child].start..elements[child].end)?);
+    }
     let (mut out, mut piece) = (String::new(), String::new());
     let flush = |piece: &mut String, out: &mut String| {
         if !piece.is_empty() {
@@ -609,7 +619,7 @@ fn split_run(
     };
     for &child in &elements[run].children {
         let element = &elements[child];
-        if element.word && element.local == "rPr" {
+        if leading.contains(&child) {
             continue;
         }
         let mut here = cuts

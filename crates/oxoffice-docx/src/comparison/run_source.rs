@@ -1,6 +1,7 @@
 //! The source XML of one run and its occurrences.
 
 use super::*;
+use oxoffice_docx_oxml::text::RunPropertyRole;
 
 impl RunSource {
     /// The source of the run at each span of `parent`, in the order given.
@@ -165,11 +166,24 @@ impl RunSource {
         }
         let mut events = run_source_events(&self.scoped)?;
         let word = word_element_starts(&self.scoped)?;
+        // The run reads its `w:rPr` copies before content as its one
+        // property slot (the first holds it) and keeps a copy after content
+        // as a raw child.
+        let roles =
+            oxoffice_docx_oxml::text::run_property_roles(self.scoped.as_bytes(), &["w".to_owned()])
+                .map_err(|error| Error::Other(error.to_string()))?
+                .into_iter()
+                .map(|(range, role)| (range.start, role))
+                .collect::<std::collections::HashMap<_, _>>();
+        let role = |span: &Range<usize>| roles.get(&span.start).copied();
+        let properties = |span: &Range<usize>| {
+            matches!(
+                role(span),
+                Some(RunPropertyRole::Leading { .. } | RunPropertyRole::Empty)
+            )
+        };
         if run.properties.is_none() {
-            events.retain(|span| {
-                !(word.contains(&span.start)
-                    && element_local_name(&self.scoped[span.clone()]) == "rPr")
-            });
+            events.retain(|span| !properties(span));
         }
         let context = root_namespace_bindings(&self.scoped, "r", &[])?;
         self.raw_slots.resize(run.extra_xml.len(), None);
@@ -194,10 +208,10 @@ impl RunSource {
                     })?
                     .clone();
                 cursor += 1;
-                if word.contains(&span.start)
-                    && element_local_name(&self.scoped[span.clone()]) == "rPr"
-                {
-                    if run.properties.is_some() {
+                if properties(&span) {
+                    if run.properties.is_some()
+                        && role(&span) == Some(RunPropertyRole::Leading { index: 0 })
+                    {
                         boundary += 1;
                     }
                 } else {
@@ -229,9 +243,7 @@ impl RunSource {
             }
         }
         for span in &events[cursor..] {
-            if !(word.contains(&span.start)
-                && element_local_name(&self.scoped[span.clone()]) == "rPr")
-            {
+            if !properties(span) {
                 typed.push(span.clone());
             }
         }

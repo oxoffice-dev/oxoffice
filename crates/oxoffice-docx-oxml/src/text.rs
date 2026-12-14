@@ -28,7 +28,12 @@ mod bindings;
 mod emission;
 mod owner_check;
 mod run;
+mod run_property_copies;
 mod work;
+
+pub(crate) use run_property_copies::{RunPropertyCursor, merge_run_property_copies};
+#[doc(hidden)]
+pub use run_property_copies::{RunPropertyRole, run_property_roles};
 
 use bindings::{
     GeneratedWordPrefix, MC_NS, ROOT_ATTRIBUTES_ELEMENT, ROOT_BINDINGS, W14_NS, WP_NS,
