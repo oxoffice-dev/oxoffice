@@ -998,8 +998,9 @@ mod system {
     fn validate_fix_rewrites_what_cannot_change_the_document_and_leaves_the_rest_with_a_reason() {
         const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         let page_break = format!(
-            r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:br x:type="page"/><w:r><w:t>Two</w:t></w:r></w:p>"#
+            r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:br x:type="textWrapping"/><w:r><w:t>Two</w:t></w:r></w:p>"#
         );
+        let page = r#"<w:p><w:r><w:t>One</w:t></w:r><w:br w:type="page"/></w:p>"#;
         let declaring = format!(r#"<w:p><w:r><w:t>One</w:t></w:r><x:br xmlns:x="{W}"/></w:p>"#);
         let centred = r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#;
         let both = format!(
@@ -1010,7 +1011,7 @@ mod system {
         // word of its reason)).
         type Fixes<'a> = (&'a [(&'a str, &'a str)], Option<String>);
         type Left<'a> = &'a [(&'a str, &'a str, &'a str)];
-        let rows: [(&str, String, Fixes<'_>, Left<'_>); 9] = [
+        let rows: [(&str, String, Fixes<'_>, Left<'_>); 11] = [
             (
                 "a break written directly in a paragraph is put in a run",
                 r#"<w:p><w:r><w:t>Before</w:t></w:r><w:br/><w:r><w:t>After</w:t></w:r></w:p>"#.into(),
@@ -1026,7 +1027,7 @@ mod system {
                 (
                     &[("wrap_in_run", "/w:document[1]/w:body[1]/w:p[1]/x:br[2]")],
                     Some(format!(
-                        r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:r><x:br x:type="page"/></x:r><w:r><w:t>Two</w:t></w:r></w:p>"#
+                        r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:r><x:br x:type="textWrapping"/></x:r><w:r><w:t>Two</w:t></w:r></w:p>"#
                     )),
                 ),
                 &[],
@@ -1036,6 +1037,12 @@ mod system {
                 declaring,
                 (&[], None),
                 &[("invalid_xml_child", "w:br is not allowed in w:p", "declares a namespace")],
+            ),
+            (
+                "a page break written directly in a paragraph is left: Word was not seen on one",
+                page.into(),
+                (&[], None),
+                &[("invalid_xml_child", "w:br is not allowed in w:p", "page or column")],
             ),
             (
                 "both rewrites in one paragraph",
@@ -1069,6 +1076,23 @@ mod system {
                     "w:rPr is written more than once in its w:r, where the schema allows one",
                     "merged",
                 )],
+            ),
+            (
+                "a copy identical to the first is left once one differs: it can decide the merge",
+                r#"<w:p><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:rPr><w:sz w:val="22"/></w:rPr><w:rPr><w:sz w:val="18"/></w:rPr><w:t>A</w:t></w:r></w:p>"#.into(),
+                (&[], None),
+                &[
+                    (
+                        "repeated_xml_child",
+                        "w:rPr is written more than once in its w:r, where the schema allows one",
+                        "merged",
+                    ),
+                    (
+                        "repeated_xml_child",
+                        "w:rPr is written more than once in its w:r, where the schema allows one",
+                        "merged",
+                    ),
+                ],
             ),
             (
                 "run properties after the text are left: Word ignores them",

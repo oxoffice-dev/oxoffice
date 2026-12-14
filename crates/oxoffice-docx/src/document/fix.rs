@@ -113,13 +113,12 @@ fn plan_fixes(bytes: &[u8]) -> Result<FixPlan> {
         let rewrites = document_story_scan(&package, &part, xml, &notes).1;
         let mut edits: Vec<(std::ops::Range<usize>, Vec<u8>)> = Vec::new();
         for PlacedElement { range, path } in rewrites.stray_breaks {
-            let Some(wrapped) = wrap_in_run(xml, range.clone()) else {
-                refusals.insert(
-                    format!("{part} {path}"),
-                    "the w:br declares a namespace, so a run around it would not name it"
-                        .to_owned(),
-                );
-                continue;
+            let wrapped = match wrap_in_run(xml, range.clone()) {
+                Ok(wrapped) => wrapped,
+                Err(reason) => {
+                    refusals.insert(format!("{part} {path}"), reason.to_owned());
+                    continue;
+                }
             };
             edits.push((range, wrapped));
             fixed.push(FixedIssue {
@@ -160,23 +159,42 @@ fn plan_fixes(bytes: &[u8]) -> Result<FixPlan> {
 }
 
 /// The bytes of the `w:br` at `range` in a run of its own, the run named
-/// with the break's own prefix; `None` when the break declares a namespace,
-/// which would leave the run's prefix unbound.
-fn wrap_in_run(xml: &[u8], range: std::ops::Range<usize>) -> Option<Vec<u8>> {
-    let element = xml.get(range)?;
-    let name = oxoffice_core::xml_element::start_tag(element).ok()?.name;
+/// with the break's own prefix, or why it is not wrapped: a break that
+/// declares a namespace would leave the run's prefix unbound, and Word was
+/// seen breaking the line at a stray line break only (every stray `w:br` of
+/// the surveyed files has no `w:type`), not at a page or column break.
+fn wrap_in_run(
+    xml: &[u8],
+    range: std::ops::Range<usize>,
+) -> std::result::Result<Vec<u8>, &'static str> {
+    const UNREAD: &str = "the w:br could not be read again";
+    let element = xml.get(range).ok_or(UNREAD)?;
+    let name = oxoffice_core::xml_element::start_tag(element)
+        .map_err(|_| UNREAD)?
+        .name;
     let mut reader = oxoffice_core::xml_reader::Reader::from_reader(element);
-    let declares = match reader.read_event().ok()? {
+    let (declares, breaks_more) = match reader.read_event().map_err(|_| UNREAD)? {
         Event::Start(start) | Event::Empty(start) => {
-            start.attributes().flatten().any(|attribute| {
+            let attributes: Vec<_> = start.attributes().flatten().collect();
+            let declares = attributes.iter().any(|attribute| {
                 let key = attribute.key.as_ref();
                 key == b"xmlns" || key.starts_with(b"xmlns:")
-            })
+            });
+            let breaks_more = attributes.iter().any(|attribute| {
+                attribute.key.local_name().as_ref() == b"type"
+                    && attribute.value.as_ref() != b"textWrapping"
+            });
+            (declares, breaks_more)
         }
-        _ => return None,
+        _ => return Err(UNREAD),
     };
     if declares {
-        return None;
+        return Err("the w:br declares a namespace, so a run around it would not name it");
+    }
+    if breaks_more {
+        return Err(
+            "the w:br breaks a page or column, and Word was seen keeping a stray line break only",
+        );
     }
     let run = match name.split_once(':') {
         Some((prefix, _)) => format!("{prefix}:r"),
@@ -185,7 +203,7 @@ fn wrap_in_run(xml: &[u8], range: std::ops::Range<usize>) -> Option<Vec<u8>> {
     let mut wrapped = format!("<{run}>").into_bytes();
     wrapped.extend_from_slice(element);
     wrapped.extend_from_slice(format!("</{run}>").as_bytes());
-    Some(wrapped)
+    Ok(wrapped)
 }
 
 /// Whether a part is stored as UTF-16, as `validate` reads its signature.

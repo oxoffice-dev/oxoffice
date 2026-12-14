@@ -417,6 +417,8 @@ struct StoryScanFrame {
     /// and the bytes of the first one once it is closed.
     properties_seen: bool,
     first_properties: Option<std::ops::Range<usize>>,
+    /// A copy of the properties already differs from the first one.
+    properties_differ: bool,
     /// Whether it is the `w:pPr` of a `w:p` or the `w:rPr` of a `w:r`, and
     /// whether an earlier one was written.
     properties: Option<bool>,
@@ -580,15 +582,21 @@ impl StoryScanContext<'_> {
             let range = frame.start..end;
             if !repeat {
                 parent.first_properties.get_or_insert(range);
-            } else if parent
-                .first_properties
-                .clone()
-                .is_some_and(|first| self.xml.get(first) == self.xml.get(range.clone()))
+            } else if !parent.properties_differ
+                && parent
+                    .first_properties
+                    .clone()
+                    .is_some_and(|first| self.xml.get(first) == self.xml.get(range.clone()))
             {
                 self.rewrites.identical_copies.push(PlacedElement {
                     range,
                     path: self.path(open, here),
                 });
+            } else {
+                // Word merges the copies, a later one winning where they
+                // differ: once one differs, a copy identical to the first
+                // can be what decides (A, B, A), so none goes.
+                parent.properties_differ = true;
             }
         }
         if !frame.opaque && frame.namespace == SchemaNamespace::Math && frame.local == "rad" {
@@ -810,6 +818,7 @@ impl StoryScanContext<'_> {
             last_child: None,
             properties_seen: false,
             first_properties: None,
+            properties_differ: false,
             properties,
             stray_break,
         };

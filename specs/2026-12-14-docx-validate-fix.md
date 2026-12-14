@@ -72,9 +72,13 @@ The rule of the shared spec, with the docx closed list:
   the line at such a `w:br` (91 of 93 places in the PDFs Word printed), the
   same as at a `w:br` in a run, so the run cannot change what Word shows.
   Refused (left, said) when the `w:br` start tag declares a namespace (the
-  run around it would not name it).
+  run around it would not name it), and when it breaks a page or a column
+  (`w:type` other than `textWrapping`): the 181 stray `w:br` of the surveyed
+  files are all line breaks, so Word was not seen on the others.
 - **R1 `drop_identical_copy`.** A `w:pPr` in `w:p` or a `w:rPr` in `w:r`
-  written again, byte for byte identical to its first copy, is dropped. The
+  written again, byte for byte identical to its first copy while no copy
+  before it differs, is dropped (in `A, B, A` the third copy can decide the
+  merge, so nothing is dropped). The
   shared spec's admission test (every way of resolving identical copies
   gives the same values). No real file shows it; it costs a few lines and
   keeps parity with pptx.
