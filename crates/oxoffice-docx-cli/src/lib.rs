@@ -672,7 +672,7 @@ enum Command {
     /// `validate` still reports on OUT, with why it was left; the exit status
     /// is 1 when anything is left.
     ///
-    /// Python: `Document.validate`, `oxoffice.docx.fix_file`.
+    /// Python: `Document.validate`, `fix_file`.
     Validate {
         /// Path to the DOCX file
         file: PathBuf,
