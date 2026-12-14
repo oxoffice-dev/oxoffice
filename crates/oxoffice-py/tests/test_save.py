@@ -93,6 +93,34 @@ def test_overwrite_source_is_keyword_only(report):
         oxdocx.Document(report).save(report, True)
 
 
+def test_docx_fix_file_writes_a_new_file_and_reports_what_it_fixed(report, tmp_path):
+    faulty = tmp_path / "faulty.docx"
+    with zipfile.ZipFile(report) as old, zipfile.ZipFile(faulty, "w") as new:
+        for info in old.infolist():
+            data = old.read(info.filename)
+            if info.filename == "word/document.xml":
+                data = data.replace(b"<w:body>", b"<w:body><w:p><w:r><w:t>A</w:t></w:r><w:br/></w:p>", 1)
+            new.writestr(info, data)
+    (finding,) = [f for f in oxdocx.validate_file(faulty).findings if f.severity == "error"]
+    assert (finding.kind, finding.part, finding.path) == (
+        "invalid_xml_child", "/word/document.xml", "/w:document[1]/w:body[1]/w:p[1]/w:br[2]")
+
+    fixed = tmp_path / "fixed.docx"
+    result = oxdocx.fix_file(faulty, fixed)
+    assert isinstance(result, oxdocx.FixReport) and result.valid and result.left == ()
+    (issue,) = result.fixed
+    assert isinstance(issue, oxdocx.FixedIssue)
+    assert (issue.kind, issue.rewrite, issue.part, issue.path) == (
+        "invalid_xml_child", "wrap_in_run", finding.part, finding.path)
+    assert str(result) == str(issue) == f"Fixed {issue.part} {issue.path}: {issue.message}"
+    assert oxdocx.validate_file(fixed).is_valid
+
+    before = faulty.read_bytes()
+    with pytest.raises(oxdocx.PackageError, match="the file it is read from"):
+        oxdocx.fix_file(faulty, str(faulty))
+    assert faulty.read_bytes() == before
+
+
 def test_a_presentation_refuses_its_source_after_edits(deck):
     prs = oxpptx.Presentation(deck)
     assert_refused(prs, deck)

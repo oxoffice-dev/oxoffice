@@ -152,17 +152,21 @@ fn issue(severity: IssueSeverity, message: &str) -> AccessibilityIssue {
     }
 }
 
-fn warning(message: &str) -> ValidationFinding {
+/// A finding about no one part, as the advisory and section checks give.
+fn warning(kind: &'static str, message: &str) -> ValidationFinding {
     ValidationFinding {
         severity: ValidationSeverity::Warning,
+        kind,
+        part: None,
+        path: None,
         message: message.to_owned(),
     }
 }
 
-fn error(message: &str) -> ValidationFinding {
+fn error(kind: &'static str, message: &str) -> ValidationFinding {
     ValidationFinding {
         severity: ValidationSeverity::Error,
-        message: message.to_owned(),
+        ..warning(kind, message)
     }
 }
 
@@ -363,9 +367,12 @@ fn validation_warns_about_content_metadata_and_headings_and_changes_nothing() {
     assert_eq!(
         report.findings,
         [
-            warning("Document has no content (no paragraphs or tables)"),
-            warning("Missing document title"),
-            warning("Missing document author"),
+            warning(
+                "empty_document",
+                "Document has no content (no paragraphs or tables)"
+            ),
+            warning("missing_title", "Missing document title"),
+            warning("missing_author", "Missing document author"),
         ]
     );
     assert!(report.is_valid(), "warnings do not invalidate");
@@ -387,8 +394,11 @@ fn validation_warns_about_content_metadata_and_headings_and_changes_nothing() {
     assert_eq!(
         report.findings,
         [
-            warning("2 empty paragraph(s) found"),
-            warning("Heading level gap: Heading1 -> Heading3 (skipped level(s))"),
+            warning("empty_paragraphs", "2 empty paragraph(s) found"),
+            warning(
+                "heading_level_gap",
+                "Heading level gap: Heading1 -> Heading3 (skipped level(s))"
+            ),
         ]
     );
     assert!(report.is_valid());
@@ -482,8 +492,11 @@ fn section_validation_reports_bad_page_sizes_and_validate_includes_them() {
         r#"<w:p><w:r><w:t>three</w:t></w:r></w:p>"#,
     ));
     let expected = [
-        warning("section 0 has incomplete page size: width or height is missing"),
-        error("section 1 has nonpositive page size"),
+        warning(
+            "section_page_size",
+            "section 0 has incomplete page size: width or height is missing",
+        ),
+        error("section_page_size", "section 1 has nonpositive page size"),
     ];
     assert_eq!(doc.validate_sections().findings, expected);
     let doc = reopen(&mut doc);
@@ -951,4 +964,202 @@ fn only_the_first_branch_of_an_alternate_content_is_checked_for_numbering() {
         r#"<mc:Choice Requires="wps"/>"#,
     );
     assert!(numbering_warnings(&doc_with_one_level_numbering(&body)).is_empty());
+}
+
+mod system {
+    use super::*;
+    use crate::support::docx_with_body;
+    use oxoffice_docx::{FixReport, fix_document_file};
+
+    /// The body of the stored main document part, between `w:body` and its
+    /// section properties.
+    fn stored_body(bytes: &[u8]) -> String {
+        let package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+        let xml =
+            String::from_utf8(package.get_part("/word/document.xml").unwrap().to_vec()).unwrap();
+        let start = xml.find("<w:body>").unwrap() + "<w:body>".len();
+        xml[start..xml.rfind("<w:sectPr").unwrap()].to_owned()
+    }
+
+    /// Fixes `input` through files; the report and the bytes written.
+    fn fix(name: &str, input: &[u8]) -> (FixReport, Vec<u8>) {
+        let dir =
+            std::env::temp_dir().join(format!("oxoffice-docx-fix-{}-{name}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (source, target) = (dir.join("in.docx"), dir.join("out.docx"));
+        fs::write(&source, input).unwrap();
+        let report = fix_document_file(&source, &target).unwrap();
+        let output = fs::read(&target).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        (report, output)
+    }
+
+    #[test]
+    fn validate_fix_rewrites_what_cannot_change_the_document_and_leaves_the_rest_with_a_reason() {
+        const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let page_break = format!(
+            r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:br x:type="page"/><w:r><w:t>Two</w:t></w:r></w:p>"#
+        );
+        let declaring = format!(r#"<w:p><w:r><w:t>One</w:t></w:r><x:br xmlns:x="{W}"/></w:p>"#);
+        let centred = r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#;
+        let both = format!(
+            "<w:p>{centred}<w:r><w:t>A</w:t></w:r><w:br/>{centred}<w:r><w:t>B</w:t></w:r></w:p>"
+        );
+        // (name, body; the fixes as (rewrite, path), and the body written
+        // when it changes; what is left as (kind, the end of its message, a
+        // word of its reason)).
+        type Fixes<'a> = (&'a [(&'a str, &'a str)], Option<String>);
+        type Left<'a> = &'a [(&'a str, &'a str, &'a str)];
+        let rows: [(&str, String, Fixes<'_>, Left<'_>); 9] = [
+            (
+                "a break written directly in a paragraph is put in a run",
+                r#"<w:p><w:r><w:t>Before</w:t></w:r><w:br/><w:r><w:t>After</w:t></w:r></w:p>"#.into(),
+                (
+                    &[("wrap_in_run", "/w:document[1]/w:body[1]/w:p[1]/w:br[2]")],
+                    Some(r#"<w:p><w:r><w:t>Before</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>After</w:t></w:r></w:p>"#.into()),
+                ),
+                &[],
+            ),
+            (
+                "the run takes the break's own prefix",
+                page_break,
+                (
+                    &[("wrap_in_run", "/w:document[1]/w:body[1]/w:p[1]/x:br[2]")],
+                    Some(format!(
+                        r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:r><x:br x:type="page"/></x:r><w:r><w:t>Two</w:t></w:r></w:p>"#
+                    )),
+                ),
+                &[],
+            ),
+            (
+                "a break that declares its namespace is left",
+                declaring,
+                (&[], None),
+                &[("invalid_xml_child", "w:br is not allowed in w:p", "declares a namespace")],
+            ),
+            (
+                "both rewrites in one paragraph",
+                both,
+                (
+                    &[
+                        ("wrap_in_run", "/w:document[1]/w:body[1]/w:p[1]/w:br[3]"),
+                        ("drop_identical_copy", "/w:document[1]/w:body[1]/w:p[1]/w:pPr[4]"),
+                    ],
+                    Some(format!(
+                        "<w:p>{centred}<w:r><w:t>A</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>B</w:t></w:r></w:p>"
+                    )),
+                ),
+                &[],
+            ),
+            (
+                "an identical copy of a run's properties is dropped",
+                r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r></w:p>"#.into(),
+                (
+                    &[("drop_identical_copy", "/w:document[1]/w:body[1]/w:p[1]/w:r[1]/w:rPr[2]")],
+                    Some(r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r></w:p>"#.into()),
+                ),
+                &[],
+            ),
+            (
+                "copies that differ are left: Word applies both",
+                r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:rPr><w:i/></w:rPr><w:t>A</w:t></w:r></w:p>"#.into(),
+                (&[], None),
+                &[(
+                    "repeated_xml_child",
+                    "w:rPr is written more than once in its w:r, where the schema allows one",
+                    "merged",
+                )],
+            ),
+            (
+                "run properties after the text are left: Word ignores them",
+                r#"<w:p><w:r><w:t>A</w:t><w:rPr><w:b/></w:rPr></w:r></w:p>"#.into(),
+                (&[], None),
+                &[(
+                    "misplaced_xml_child",
+                    "w:rPr comes after w:t in w:r, where the schema puts it first",
+                    "ignores",
+                )],
+            ),
+            (
+                "a bookmark inside a run is left",
+                r#"<w:p><w:r><w:bookmarkStart w:id="1" w:name="b"/><w:t>A</w:t><w:bookmarkEnd w:id="1"/></w:r></w:p>"#.into(),
+                (&[], None),
+                &[
+                    ("invalid_xml_child", "w:bookmarkStart is not allowed in w:r", "no rewrite"),
+                    ("invalid_xml_child", "w:bookmarkEnd is not allowed in w:r", "no rewrite"),
+                ],
+            ),
+            (
+                "a valid document is copied byte for byte",
+                r#"<w:p><w:r><w:t>A</w:t></w:r></w:p>"#.into(),
+                (&[], None),
+                &[],
+            ),
+        ];
+        for (index, (name, body, (fixes, written), left)) in rows.into_iter().enumerate() {
+            let input = docx_with_body(&body);
+            let (report, output) = fix(&index.to_string(), &input);
+            let found = report
+                .fixed
+                .iter()
+                .map(|issue| (issue.rewrite, issue.part.as_str(), issue.path.as_str()))
+                .collect::<Vec<_>>();
+            let expected = fixes
+                .iter()
+                .map(|(rewrite, path)| (*rewrite, "/word/document.xml", *path))
+                .collect::<Vec<_>>();
+            assert_eq!(found, expected, "{name}");
+            match written {
+                Some(written) => assert_eq!(stored_body(&output), written, "{name}"),
+                None => assert_eq!(output, input, "{name}: a byte copy"),
+            }
+            assert_eq!(report.left.len(), left.len(), "{name}: {:?}", report.left);
+            for (issue, (kind, message, reason)) in report.left.iter().zip(left) {
+                assert_eq!(issue.kind, *kind, "{name}");
+                assert!(
+                    issue.message.ends_with(message),
+                    "{name}: {}",
+                    issue.message
+                );
+                assert!(issue.reason.contains(reason), "{name}: {}", issue.reason);
+            }
+            assert_eq!(
+                report
+                    .left
+                    .iter()
+                    .map(|issue| &issue.message)
+                    .collect::<Vec<_>>(),
+                errors(&validate_document_bytes(&output).unwrap())
+                    .iter()
+                    .collect::<Vec<_>>(),
+                "{name}: left is what validate reports on the output"
+            );
+            assert_eq!(
+                Document::from_bytes(&output).unwrap().text(),
+                Document::from_bytes(&input).unwrap().text(),
+                "{name}: the same text"
+            );
+            let (again, rewritten) = fix(&format!("{index}-again"), &output);
+            assert!(again.fixed.is_empty(), "{name}: {:?}", again.fixed);
+            assert_eq!(rewritten, output, "{name}: a second fix changes no byte");
+        }
+    }
+
+    #[test]
+    fn validate_fix_refuses_to_write_over_its_input_and_leaves_it_as_it_was() {
+        let path = std::env::temp_dir().join(format!(
+            "oxoffice-docx-fix-same-{}.docx",
+            std::process::id()
+        ));
+        let input = docx_with_body(r#"<w:p><w:r><w:t>A</w:t></w:r><w:br/></w:p>"#);
+        fs::write(&path, &input).unwrap();
+        let refused = fix_document_file(&path, &path).unwrap_err().to_string();
+        let kept = fs::read(&path).unwrap();
+        let _ = fs::remove_file(&path);
+        assert!(
+            refused.contains("refusing to write the fixed document over"),
+            "{refused}"
+        );
+        assert_eq!(kept, input);
+    }
 }

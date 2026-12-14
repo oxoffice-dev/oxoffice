@@ -437,6 +437,23 @@ ls checked-pages                                                     # checked_p
 the PNG of every page you touched. Page numbers come from oxoffice's layout, which
 lays lines at Word's heights: still check in Word before quoting one as Word's.
 
+## Fix what validate reports and Word tolerates
+
+A line break written directly in a paragraph (as PHPWord writes it), or paragraph or run properties written twice
+as identical copies, is reported by `validate` though Word opens the file. `--fix` writes a new file with the faults
+a closed list of rewrites fixes without changing what the document shows, and says what it left and why.
+
+```bash
+oxoffice docx validate report.docx --fix -o report.fixed.docx   # Fixed lines on stdout, Left lines on stderr, exit 1 if any is left
+oxoffice docx validate report.fixed.docx                        # reports exactly the Left lines
+```
+
+```python
+import oxoffice.docx
+result = oxoffice.docx.fix_file("report.docx", "report.fixed.docx")
+print(result.valid, [issue.rewrite for issue in result.fixed])   # True []: this file had nothing to fix
+```
+
 ## Page breaks before cutting text
 
 ```python

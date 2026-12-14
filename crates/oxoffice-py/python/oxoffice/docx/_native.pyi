@@ -207,6 +207,10 @@ __all__ = [
     "BibliographyUpdateReport",
     "validate_bytes",
     "validate_file",
+    "fix_file",
+    "FixReport",
+    "FixedIssue",
+    "LeftIssue",
     "Bookmark", "BoundingBox", "Cell", "CellCollection", "CellParagraphCollection",
     "Chart", "Comment", "ComparisonDiagnostic", "ContentFragment", "CoreProperties", "DefaultParagraphFormat", "Document", "Font", "ColorFormat",
     "FootnoteEndnote", "HeaderFooter", "SectionHandle", "Settings",
@@ -5202,15 +5206,83 @@ class TextSelection:
 
 @_final
 class ValidationFinding:
-    """One result of ``Document.validate``, with a severity and a message."""
+    """One result of ``Document.validate``, with a severity, the check that found it, where, and a message."""
 
     def __new__(cls) -> _Never: ...
     @property
     def severity(self) -> _Literal["error", "warning"]:
         """``"error"`` or ``"warning"``. A warning does not make the document invalid."""
     @property
+    def kind(self) -> str:
+        """The check that found it, a stable name such as ``"invalid_xml_child"`` (an element the schema does not allow
+        there), ``"repeated_xml_child"``, ``"misplaced_xml_child"`` or ``"undefined_style"``.
+        """
+    @property
+    def part(self) -> str | None:
+        """The part the finding is in, such as ``"/word/document.xml"``, or ``None`` when it is about no one part."""
+    @property
+    def path(self) -> str | None:
+        """The element the finding is about, from the part's root down, each name as the part writes it with its
+        position among its parent's elements (``"/w:document[1]/w:body[1]/w:p[3]/w:br[2]"``), or ``None``.
+        """
+    @property
     def message(self) -> str:
         """What was found, as a stable description."""
+
+@_final
+class FixedIssue:
+    """One fault ``fix_file`` fixed, with the rewrite of the closed list that fixed it."""
+
+    def __new__(cls) -> _Never: ...
+    @property
+    def kind(self) -> str:
+        """The kind ``validate`` gives the fault, such as ``"repeated_xml_child"``."""
+    @property
+    def rewrite(self) -> _Literal["wrap_in_run", "drop_identical_copy"]:
+        """The rewrite that fixed it: ``"wrap_in_run"`` or ``"drop_identical_copy"``."""
+    @property
+    def part(self) -> str:
+        """The part the fault was in, such as ``"/word/document.xml"``."""
+    @property
+    def path(self) -> str:
+        """The element the fault was, its ``ValidationFinding.path`` in the input."""
+    @property
+    def message(self) -> str:
+        """What the rewrite did, one sentence."""
+
+@_final
+class LeftIssue:
+    """One error ``validate`` still reports on the file ``fix_file`` wrote, and why no rewrite fixed it."""
+
+    def __new__(cls) -> _Never: ...
+    @property
+    def kind(self) -> str:
+        """The kind ``validate`` gives the issue."""
+    @property
+    def message(self) -> str:
+        """The line ``oxoffice docx validate`` prints for it on the written file."""
+    @property
+    def reason(self) -> str:
+        """Why it was left, one clause."""
+
+@_final
+class FixReport:
+    """What ``fix_file`` did: the faults it fixed, then exactly the errors ``validate`` reports on the file it wrote.
+    ``str(report)`` is one line per issue, as ``oxoffice docx validate --fix`` prints them.
+    """
+
+    def __new__(cls) -> _Never: ...
+    @property
+    def fixed(self) -> tuple[FixedIssue, ...]:
+        """The faults fixed, as ``FixedIssue`` values, in the order of the parts and of the places in them."""
+    @property
+    def left(self) -> tuple[LeftIssue, ...]:
+        """The errors ``validate`` reports on the written file, as ``LeftIssue`` values, in its order. Warnings do not
+        make a document invalid and are not listed.
+        """
+    @property
+    def valid(self) -> bool:
+        """Whether nothing is left: ``validate`` passes the written file."""
 
 @_final
 class OdtExportResult:
@@ -5290,6 +5362,7 @@ class ValidationReport:
 
 def validate_bytes(data: bytes) -> ValidationReport: ...
 def validate_file(path: _Path) -> ValidationReport: ...
+def fix_file(input: _Path, output: _Path) -> FixReport: ...
 def diff_json(old: object, new: object, form: bool = False) -> str: ...
 
 @_final

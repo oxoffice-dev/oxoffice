@@ -79,18 +79,18 @@ impl Document {
             if properties.page_width.is_some_and(|size| size.0 <= 0)
                 || properties.page_height.is_some_and(|size| size.0 <= 0)
             {
-                findings.push(ValidationFinding {
-                    severity: ValidationSeverity::Error,
-                    message: format!("section {} has nonpositive page size", section.ordinal()),
-                });
+                findings.push(ValidationFinding::error(
+                    "section_page_size",
+                    format!("section {} has nonpositive page size", section.ordinal()),
+                ));
             } else if properties.page_width.is_some() != properties.page_height.is_some() {
-                findings.push(ValidationFinding {
-                    severity: ValidationSeverity::Warning,
-                    message: format!(
+                findings.push(ValidationFinding::warning(
+                    "section_page_size",
+                    format!(
                         "section {} has incomplete page size: width or height is missing",
                         section.ordinal()
                     ),
-                });
+                ));
             }
         }
         ValidationReport { findings }

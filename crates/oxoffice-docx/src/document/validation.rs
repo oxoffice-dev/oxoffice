@@ -9,11 +9,58 @@ pub enum ValidationSeverity {
     Warning,
 }
 
-/// One stable section validation fact, in document order.
+/// One stable validation fact, in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationFinding {
     pub severity: ValidationSeverity,
+    /// The check that found it, a stable name: `invalid_xml_child` (an
+    /// element the schema does not allow there), `repeated_xml_child` (a
+    /// one-slot element written again), `misplaced_xml_child` (an element out
+    /// of the schema's place), `missing_xml_child`, `missing_attribute`,
+    /// `invalid_value`, `misplaced_text`, `deleted_text`, `missing_note`,
+    /// `dangling_relationship`, `dangling_relationship_id`,
+    /// `relationship_content_type`, `missing_part`, `missing_main_document`,
+    /// `undeclared_content_type`, `undeclared_compatibility_prefix`,
+    /// `malformed_xml`, `unopenable`, `undefined_style`,
+    /// `comment_ownership`, `section_page_size`, `unpaired_bookmark`,
+    /// `duplicate_bookmark_id`, `undefined_numbering`, `omitted_findings`,
+    /// and the advisory `empty_document`, `empty_paragraphs`,
+    /// `heading_level_gap`, `missing_title`, `missing_author`, `unchecked`.
+    pub kind: &'static str,
+    /// The part the finding is in, such as `/word/document.xml`, when it is
+    /// about one part.
+    pub part: Option<String>,
+    /// The element the finding is about, when the check reads elements: the
+    /// names from the part's root down, as the part writes them, each with
+    /// its position among its parent's elements, from 1
+    /// (`/w:document[1]/w:body[1]/w:p[3]/w:br[2]`).
+    pub path: Option<String>,
     pub message: String,
+}
+
+impl ValidationFinding {
+    pub(crate) fn error(kind: &'static str, message: String) -> Self {
+        Self::new(ValidationSeverity::Error, kind, message)
+    }
+
+    pub(crate) fn warning(kind: &'static str, message: String) -> Self {
+        Self::new(ValidationSeverity::Warning, kind, message)
+    }
+
+    fn new(severity: ValidationSeverity, kind: &'static str, message: String) -> Self {
+        Self {
+            severity,
+            kind,
+            part: None,
+            path: None,
+            message,
+        }
+    }
+
+    fn in_part(mut self, part: &str) -> Self {
+        self.part = Some(part.to_owned());
+        self
+    }
 }
 
 /// Read-only validation results over the current document.
@@ -357,10 +404,46 @@ struct StoryScanFrame {
     section_seen: bool,
     radical_degree: bool,
     radical_expression: bool,
+    /// Where the element starts in the part (its `<`), the length of its
+    /// qualified name, and its position among its parent's elements, from 1.
+    start: usize,
+    name_len: usize,
+    position: usize,
+    /// How many elements it holds so far, of every namespace.
+    elements: usize,
+    /// The local name of its last checked WordprocessingML child.
+    last_child: Option<String>,
+    /// Whether it holds its `w:pPr` (a `w:p`) or `w:rPr` (a `w:r`) already,
+    /// and the bytes of the first one once it is closed.
+    properties_seen: bool,
+    first_properties: Option<std::ops::Range<usize>>,
+    /// Whether it is the `w:pPr` of a `w:p` or the `w:rPr` of a `w:r`, and
+    /// whether an earlier one was written.
+    properties: Option<bool>,
+    /// Whether it is a `w:br` written directly in a `w:p`.
+    stray_break: bool,
+}
+
+/// An element a rewrite of `validate --fix` owns: its bytes in the part and
+/// its path.
+pub(super) struct PlacedElement {
+    pub(super) range: std::ops::Range<usize>,
+    pub(super) path: String,
+}
+
+/// What `validate --fix` can rewrite in a story part, every instance, not
+/// only the first findings: each `w:br` written directly in a `w:p`, and
+/// each repeated `w:pPr` or `w:rPr` that is a byte-identical copy of the
+/// first one of its parent.
+#[derive(Default)]
+pub(super) struct StoryRewrites {
+    pub(super) stray_breaks: Vec<PlacedElement>,
+    pub(super) identical_copies: Vec<PlacedElement>,
 }
 
 struct StoryScanContext<'a> {
     part: &'a str,
+    xml: &'a [u8],
     relationships: HashSet<&'a str>,
     notes: &'a [HashSet<i32>; 2],
     findings: Vec<ValidationFinding>,
@@ -372,28 +455,58 @@ struct StoryScanContext<'a> {
     bookmark_starts: BTreeMap<i32, (String, usize)>,
     bookmark_ends: BTreeMap<i32, usize>,
     paragraphs: usize,
+    rewrites: StoryRewrites,
 }
 
 impl StoryScanContext<'_> {
-    fn finding(&mut self, severity: ValidationSeverity, message: String) {
+    /// The path of an element under the open elements `open`: each name as
+    /// the part writes it, with its position.
+    fn path(&self, open: &[StoryScanFrame], last: Option<(usize, usize, usize)>) -> String {
+        let mut path = String::new();
+        for (start, name_len, position) in open
+            .iter()
+            .map(|frame| (frame.start, frame.name_len, frame.position))
+            .chain(last)
+        {
+            let name = self
+                .xml
+                .get(start + 1..start + 1 + name_len)
+                .filter(|_| self.xml.get(start) == Some(&b'<'))
+                .map_or("?".into(), String::from_utf8_lossy);
+            path.push_str(&format!("/{name}[{position}]"));
+        }
+        path
+    }
+
+    fn finding(
+        &mut self,
+        severity: ValidationSeverity,
+        kind: &'static str,
+        message: String,
+        path: impl FnOnce(&Self) -> Option<String>,
+    ) {
         if self.findings.len() < MAX_STORY_FINDINGS {
-            self.findings.push(ValidationFinding {
-                severity,
-                message: format!("part {}: {message}", self.part),
-            });
+            let mut finding =
+                ValidationFinding::new(severity, kind, format!("part {}: {message}", self.part))
+                    .in_part(self.part);
+            finding.path = path(self);
+            self.findings.push(finding);
         } else {
             self.suppressed += 1;
             self.suppressed_error |= severity == ValidationSeverity::Error;
         }
     }
 
-    fn error(&mut self, message: String) {
-        self.finding(ValidationSeverity::Error, message);
-    }
-
-    fn child(&mut self, parent: &mut StoryScanFrame, namespace: SchemaNamespace, local: &str) {
+    /// The faults of `local` as the next child of `parent`: its kind and
+    /// message each.
+    fn child(
+        parent: &mut StoryScanFrame,
+        namespace: SchemaNamespace,
+        local: &str,
+    ) -> Vec<(&'static str, String)> {
+        let mut faults = Vec::new();
         if parent.opaque || namespace == SchemaNamespace::Foreign {
-            return;
+            return faults;
         }
         if parent.namespace == SchemaNamespace::Word && namespace == SchemaNamespace::Word {
             let allowed = match parent.local.as_str() {
@@ -405,24 +518,42 @@ impl StoryScanContext<'_> {
             let range =
                 matches!(parent.local.as_str(), "body" | "p") && RANGE_CHILDREN.contains(&local);
             if allowed.is_some_and(|allowed| !allowed.contains(&local) && !range) {
-                self.error(format!("w:{local} is not allowed in w:{}", parent.local));
-            }
-            if ((parent.local == "p" && local == "pPr") || (parent.local == "r" && local == "rPr"))
-                && parent.children != 0
-            {
-                self.error(format!(
-                    "w:{local} is not the first child of w:{}",
-                    parent.local
+                faults.push((
+                    "invalid_xml_child",
+                    format!("w:{local} is not allowed in w:{}", parent.local),
                 ));
+            }
+            if (parent.local == "p" && local == "pPr") || (parent.local == "r" && local == "rPr") {
+                if parent.properties_seen {
+                    faults.push((
+                        "repeated_xml_child",
+                        format!(
+                            "w:{local} is written more than once in its w:{}, where the schema allows one",
+                            parent.local
+                        ),
+                    ));
+                } else if parent.children != 0 {
+                    faults.push((
+                        "misplaced_xml_child",
+                        format!(
+                            "w:{local} comes after w:{} in w:{}, where the schema puts it first",
+                            parent.last_child.as_deref().unwrap_or("?"),
+                            parent.local
+                        ),
+                    ));
+                }
+                parent.properties_seen = true;
             }
             if parent.local == "body" {
                 if parent.section_seen {
-                    self.error(format!(
-                        "w:{local} follows w:sectPr, the last child of w:body"
+                    faults.push((
+                        "misplaced_xml_child",
+                        format!("w:{local} follows w:sectPr, the last child of w:body"),
                     ));
                 }
                 parent.section_seen |= local == "sectPr";
             }
+            parent.last_child = Some(local.to_owned());
         }
         if parent.namespace == SchemaNamespace::Math
             && parent.local == "rad"
@@ -432,26 +563,60 @@ impl StoryScanContext<'_> {
             parent.radical_expression |= local == "e";
         }
         parent.children += 1;
+        faults
     }
 
-    fn close(&mut self, frame: StoryScanFrame) {
-        if !frame.opaque && frame.namespace == SchemaNamespace::Math && frame.local == "rad" {
-            if !frame.radical_degree {
-                self.error("m:rad is missing required child m:deg".into());
+    /// Closes `frame`, which ends at `end` in the part; `open` holds the
+    /// elements around it.
+    fn close(&mut self, open: &mut [StoryScanFrame], frame: StoryScanFrame, end: usize) {
+        let here = Some((frame.start, frame.name_len, frame.position));
+        if frame.stray_break {
+            self.rewrites.stray_breaks.push(PlacedElement {
+                range: frame.start..end,
+                path: self.path(open, here),
+            });
+        }
+        if let (Some(repeat), Some(parent)) = (frame.properties, open.last_mut()) {
+            let range = frame.start..end;
+            if !repeat {
+                parent.first_properties.get_or_insert(range);
+            } else if parent
+                .first_properties
+                .clone()
+                .is_some_and(|first| self.xml.get(first) == self.xml.get(range.clone()))
+            {
+                self.rewrites.identical_copies.push(PlacedElement {
+                    range,
+                    path: self.path(open, here),
+                });
             }
-            if !frame.radical_expression {
-                self.error("m:rad is missing required child m:e".into());
+        }
+        if !frame.opaque && frame.namespace == SchemaNamespace::Math && frame.local == "rad" {
+            for (seen, child) in [
+                (frame.radical_degree, "deg"),
+                (frame.radical_expression, "e"),
+            ] {
+                if !seen {
+                    self.finding(
+                        ValidationSeverity::Error,
+                        "missing_xml_child",
+                        format!("m:rad is missing required child m:{child}"),
+                        |context| Some(context.path(open, here)),
+                    );
+                }
             }
         }
     }
 
+    /// Reads `element`, which starts at `start` in the part, and ends at
+    /// `end` when it is empty.
     fn element(
         &mut self,
         reader: &NsReader<&[u8]>,
         element: &BytesStart<'_>,
         namespace: SchemaNamespace,
         open: &mut Vec<StoryScanFrame>,
-        empty: bool,
+        (start, end): (usize, Option<usize>),
     ) -> std::result::Result<(), String> {
         let local = std::str::from_utf8(element.local_name().as_ref())
             .map_err(|error| error.to_string())?
@@ -460,6 +625,27 @@ impl StoryScanContext<'_> {
             open.last().is_some_and(|frame| frame.opaque) || namespace == SchemaNamespace::Foreign;
         let deleted = open.last().is_some_and(|frame| frame.deleted)
             || (!opaque && namespace == SchemaNamespace::Word && local == "del");
+        let position = open.last().map_or(1, |parent| parent.elements + 1);
+        let here = Some((start, element.name().as_ref().len(), position));
+        let (mut stray_break, mut properties) = (false, None);
+        if let Some(parent) = open.last_mut() {
+            parent.elements += 1;
+            let in_word = !parent.opaque
+                && parent.namespace == SchemaNamespace::Word
+                && namespace == SchemaNamespace::Word;
+            stray_break = in_word && parent.local == "p" && local == "br";
+            properties = (in_word
+                && matches!(
+                    (parent.local.as_str(), local.as_str()),
+                    ("p", "pPr") | ("r", "rPr")
+                ))
+            .then_some(parent.properties_seen);
+            for (kind, message) in Self::child(parent, namespace, &local) {
+                self.finding(ValidationSeverity::Error, kind, message, |context| {
+                    Some(context.path(open, here))
+                });
+            }
+        }
         let mut attributes = BTreeMap::new();
         for attribute in element.attributes() {
             let attribute = attribute.map_err(|error| error.to_string())?;
@@ -470,11 +656,16 @@ impl StoryScanContext<'_> {
             if matches!(&attribute_namespace, ResolveResult::Bound(Namespace(uri)) if *uri == b"http://schemas.openxmlformats.org/officeDocument/2006/relationships")
                 && !self.relationships.contains(value.as_ref())
             {
-                self.error(format!(
-                    "{}:{} references dangling relationship id {value}",
-                    local,
-                    String::from_utf8_lossy(name.as_ref())
-                ));
+                self.finding(
+                    ValidationSeverity::Error,
+                    "dangling_relationship_id",
+                    format!(
+                        "{}:{} references dangling relationship id {value}",
+                        local,
+                        String::from_utf8_lossy(name.as_ref())
+                    ),
+                    |context| Some(context.path(open, here)),
+                );
             }
             if word_element(&attribute_namespace) {
                 attributes.insert(name.as_ref().to_vec(), value.into_owned());
@@ -491,22 +682,28 @@ impl StoryScanContext<'_> {
                     .ok()
                     .is_none_or(|value| !(0..=MAX_POSITIVE_COORDINATE).contains(&value))
             {
-                self.error(format!(
-                    "{local}/@{}={value:?} is not ST_PositiveCoordinate",
-                    String::from_utf8_lossy(name.as_ref())
-                ));
+                self.finding(
+                    ValidationSeverity::Error,
+                    "invalid_value",
+                    format!(
+                        "{local}/@{}={value:?} is not ST_PositiveCoordinate",
+                        String::from_utf8_lossy(name.as_ref())
+                    ),
+                    |context| Some(context.path(open, here)),
+                );
             }
         }
-        if let Some(parent) = open.last_mut() {
-            self.child(parent, namespace, &local);
-        }
         if !opaque && namespace == SchemaNamespace::Word {
+            let mut faults = Vec::new();
             if matches!(local.as_str(), "ins" | "del" | "moveFrom" | "moveTo") {
                 for name in [b"id".as_slice(), b"author".as_slice()] {
                     if !attributes.contains_key(name) {
-                        self.error(format!(
-                            "w:{local} is missing required w:{}",
-                            String::from_utf8_lossy(name)
+                        faults.push((
+                            "missing_attribute",
+                            format!(
+                                "w:{local} is missing required w:{}",
+                                String::from_utf8_lossy(name)
+                            ),
                         ));
                     }
                 }
@@ -519,16 +716,22 @@ impl StoryScanContext<'_> {
                     });
                     let allowed = if table { TABLE_JC } else { PARAGRAPH_JC };
                     if !allowed.contains(&value.as_str()) {
-                        self.error(format!(
-                            "w:jc w:val={value:?} is not an {} value",
-                            if table { "ST_JcTable" } else { "ST_Jc" }
+                        faults.push((
+                            "invalid_value",
+                            format!(
+                                "w:jc w:val={value:?} is not an {} value",
+                                if table { "ST_JcTable" } else { "ST_Jc" }
+                            ),
                         ));
                     }
                 } else if local == "color"
                     && value != "auto"
                     && !(value.len() == 6 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
                 {
-                    self.error(format!("w:color w:val={value:?} is not ST_HexColor"));
+                    faults.push((
+                        "invalid_value",
+                        format!("w:color w:val={value:?} is not ST_HexColor"),
+                    ));
                 }
             }
             if matches!(local.as_str(), "footnoteReference" | "endnoteReference") {
@@ -538,22 +741,33 @@ impl StoryScanContext<'_> {
                     .and_then(|value| value.parse::<i32>().ok())
                     .is_none_or(|id| !self.notes[family].contains(&id))
                 {
-                    self.error(format!(
-                        "w:{local} references missing {} id {}",
-                        if family == 0 { "footnote" } else { "endnote" },
-                        value.map_or("(absent)", String::as_str)
+                    faults.push((
+                        "missing_note",
+                        format!(
+                            "w:{local} references missing {} id {}",
+                            if family == 0 { "footnote" } else { "endnote" },
+                            value.map_or("(absent)", String::as_str)
+                        ),
                     ));
                 }
             }
             if deleted && matches!(local.as_str(), "t" | "instrText") {
-                self.error(format!(
-                    "w:{local} inside w:del must use w:{}",
-                    if local == "t" {
-                        "delText"
-                    } else {
-                        "delInstrText"
-                    }
+                faults.push((
+                    "deleted_text",
+                    format!(
+                        "w:{local} inside w:del must use w:{}",
+                        if local == "t" {
+                            "delText"
+                        } else {
+                            "delInstrText"
+                        }
+                    ),
                 ));
+            }
+            for (kind, message) in faults {
+                self.finding(ValidationSeverity::Error, kind, message, |context| {
+                    Some(context.path(open, here))
+                });
             }
             if local == "p" {
                 self.paragraphs += 1;
@@ -589,11 +803,19 @@ impl StoryScanContext<'_> {
             section_seen: false,
             radical_degree: false,
             radical_expression: false,
+            start,
+            name_len: element.name().as_ref().len(),
+            position,
+            elements: 0,
+            last_child: None,
+            properties_seen: false,
+            first_properties: None,
+            properties,
+            stray_break,
         };
-        if empty {
-            self.close(frame);
-        } else {
-            open.push(frame);
+        match end {
+            Some(end) => self.close(open, frame, end),
+            None => open.push(frame),
         }
         Ok(())
     }
@@ -605,22 +827,28 @@ impl StoryScanContext<'_> {
             && frame.namespace == SchemaNamespace::Word
             && ELEMENT_ONLY.contains(&frame.local.as_str())
         {
-            self.error(format!(
-                "text directly inside w:{} is not allowed",
-                frame.local
-            ));
+            let message = format!("text directly inside w:{} is not allowed", frame.local);
+            self.finding(
+                ValidationSeverity::Error,
+                "misplaced_text",
+                message,
+                |context| Some(context.path(open, None)),
+            );
         }
     }
 }
 
-fn document_story_findings(
+/// The findings of the scan of one story part, and what `validate --fix`
+/// can rewrite in it.
+pub(super) fn document_story_scan(
     package: &OpcPackage,
     part: &str,
     xml: &[u8],
     notes: &[HashSet<i32>; 2],
-) -> Vec<ValidationFinding> {
+) -> (Vec<ValidationFinding>, StoryRewrites) {
     let mut context = StoryScanContext {
         part,
+        xml,
         relationships: package
             .get_part_rels(part)
             .into_iter()
@@ -635,22 +863,23 @@ fn document_story_findings(
         bookmark_starts: BTreeMap::new(),
         bookmark_ends: BTreeMap::new(),
         paragraphs: 0,
+        rewrites: StoryRewrites::default(),
     };
     let mut reader = NsReader::from_reader(xml);
     let mut open = Vec::new();
     let mut buffer = Vec::new();
-    while let Ok((namespace, event)) = reader.read_resolved_event_into(&mut buffer) {
+    loop {
+        let start = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let Ok((namespace, event)) = reader.read_resolved_event_into(&mut buffer) else {
+            break;
+        };
         let namespace = SchemaNamespace::resolved(&namespace);
+        let end = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
         match event {
             Event::Start(ref element) | Event::Empty(ref element) => {
+                let empty = matches!(event, Event::Empty(_)).then_some(end);
                 if context
-                    .element(
-                        &reader,
-                        element,
-                        namespace,
-                        &mut open,
-                        matches!(event, Event::Empty(_)),
-                    )
+                    .element(&reader, element, namespace, &mut open, (start, empty))
                     .is_err()
                 {
                     break;
@@ -658,7 +887,7 @@ fn document_story_findings(
             }
             Event::End(_) => {
                 if let Some(frame) = open.pop() {
-                    context.close(frame);
+                    context.close(&mut open, frame, end);
                 }
             }
             Event::Text(text) => context.text(&open, text.iter().all(u8::is_ascii_whitespace)),
@@ -688,11 +917,14 @@ fn document_story_findings(
         .filter(|(id, _)| ends.contains_key(id))
         .map(|(_, (name, _))| name.as_str())
         .collect::<std::collections::BTreeSet<_>>();
+    let no_path = |_: &StoryScanContext<'_>| None;
     for (id, (name, paragraph)) in &starts {
         if !ends.contains_key(id) && !ended_names.contains(name.as_str()) {
             context.finding(
                 ValidationSeverity::Warning,
+                "unpaired_bookmark",
                 format!("bookmark start {name:?} (id {id}) in paragraph {paragraph} has no end"),
+                no_path,
             );
         }
     }
@@ -700,7 +932,9 @@ fn document_story_findings(
         if !starts.contains_key(id) {
             context.finding(
                 ValidationSeverity::Warning,
+                "unpaired_bookmark",
                 format!("bookmark end with id {id} in paragraph {paragraph} has no start"),
+                no_path,
             );
         }
     }
@@ -709,24 +943,30 @@ fn document_story_findings(
         if count > 1 {
             context.finding(
                 ValidationSeverity::Warning,
+                "duplicate_bookmark_id",
                 format!("bookmark id {id} is used by {count} bookmarks"),
+                no_path,
             );
         }
     }
     if context.suppressed != 0 {
-        context.findings.push(ValidationFinding {
-            severity: if context.suppressed_error {
-                ValidationSeverity::Error
-            } else {
-                ValidationSeverity::Warning
-            },
-            message: format!(
-                "part {part}: {} additional subset finding(s) omitted",
-                context.suppressed
-            ),
-        });
+        context.findings.push(
+            ValidationFinding::new(
+                if context.suppressed_error {
+                    ValidationSeverity::Error
+                } else {
+                    ValidationSeverity::Warning
+                },
+                "omitted_findings",
+                format!(
+                    "part {part}: {} additional subset finding(s) omitted",
+                    context.suppressed
+                ),
+            )
+            .in_part(part),
+        );
     }
-    context.findings
+    (context.findings, context.rewrites)
 }
 
 fn document_note_ids(package: &OpcPackage, relationship_type: &str, local: &[u8]) -> HashSet<i32> {
@@ -877,6 +1117,56 @@ fn document_xml_lexical_fault(xml: &[u8]) -> Option<String> {
     }
 }
 
+/// The footnote and the endnote ids that a note reference may name.
+pub(super) fn document_notes(package: &OpcPackage) -> [HashSet<i32>; 2] {
+    [
+        document_note_ids(package, rel_types::FOOTNOTES, b"footnote"),
+        document_note_ids(package, rel_types::ENDNOTES, b"endnote"),
+    ]
+}
+
+/// The main document part and the internal parts it relates to, once each,
+/// with whether one of its relationships gives the part a story role.
+pub(super) fn main_document_related_parts(package: &OpcPackage) -> Vec<(String, bool)> {
+    let Some(doc_part) = package.main_document_part() else {
+        return Vec::new();
+    };
+    let mut parts = BTreeMap::from([(part_name_identity(&doc_part), (doc_part.clone(), true))]);
+    for rel in package
+        .get_part_rels(&doc_part)
+        .iter()
+        .flat_map(|rels| &rels.items)
+    {
+        if rel.target_mode.as_deref() == Some("External") {
+            continue;
+        }
+        let target = oxoffice_opc::OpcPackage::resolve_rel_target(&doc_part, &rel.target);
+        let story = STORY_TEXT_RELATIONSHIPS.contains(&rel.rel_type.as_str());
+        parts
+            .entry(part_name_identity(&target))
+            .and_modify(|(_, has_story_role)| *has_story_role |= story)
+            .or_insert((target, story));
+    }
+    parts.into_values().collect()
+}
+
+/// The stored bytes of `part_name` when its content type is XML.
+pub(super) fn related_xml_part<'a>(package: &'a OpcPackage, part_name: &str) -> Option<&'a [u8]> {
+    package
+        .content_types
+        .content_type_for(part_name)
+        .is_some_and(|content_type| {
+            content_type.ends_with("+xml") || content_type.ends_with("/xml")
+        })
+        .then(|| package.get_part(part_name))
+        .flatten()
+}
+
+/// Whether `document_xml_lexical_fault` finds a fault in `xml`.
+pub(super) fn malformed_xml(xml: &[u8]) -> bool {
+    document_xml_lexical_fault(xml).is_some()
+}
+
 fn validate_document_read(
     read: std::result::Result<OpcPackage, oxoffice_opc::OpcError>,
 ) -> Result<ValidationReport> {
@@ -888,9 +1178,15 @@ fn validate_document_read(
             line,
             column,
         }) => Ok(document_validation_report(
-            vec![format!(
-                "part {part} is not well-formed XML: it holds U+{code_point:04X} at line {line}, column {column}, a character XML 1.0 forbids"
-            )],
+            vec![
+                ValidationFinding::error(
+                    "malformed_xml",
+                    format!(
+                        "part {part} is not well-formed XML: it holds U+{code_point:04X} at line {line}, column {column}, a character XML 1.0 forbids"
+                    ),
+                )
+                .in_part(&part),
+            ],
             Vec::new(),
         )),
         Err(error) => Err(error.into()),
@@ -908,19 +1204,13 @@ pub fn validate_document_file(path: impl AsRef<Path>) -> Result<ValidationReport
     validate_document_read(OpcPackage::open(path))
 }
 
-fn document_validation_report(errors: Vec<String>, warnings: Vec<String>) -> ValidationReport {
+/// The errors, then the warnings.
+fn document_validation_report(
+    errors: Vec<ValidationFinding>,
+    warnings: Vec<ValidationFinding>,
+) -> ValidationReport {
     ValidationReport {
-        findings: errors
-            .into_iter()
-            .map(|message| ValidationFinding {
-                severity: ValidationSeverity::Error,
-                message,
-            })
-            .chain(warnings.into_iter().map(|message| ValidationFinding {
-                severity: ValidationSeverity::Warning,
-                message,
-            }))
-            .collect(),
+        findings: errors.into_iter().chain(warnings).collect(),
     }
 }
 
@@ -932,15 +1222,21 @@ impl Document {
     }
 }
 fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
-    let mut errors: Vec<String> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
+    let mut errors: Vec<ValidationFinding> = Vec::new();
+    let mut warnings: Vec<ValidationFinding> = Vec::new();
 
     // --- Structural errors ---
 
     // Every relationship must point at a part that is actually in the package.
     if let Some(doc_part) = package.main_document_part() {
         if package.get_part(&doc_part).is_none() {
-            errors.push(format!("main document part {doc_part} is missing"));
+            errors.push(
+                ValidationFinding::error(
+                    "missing_part",
+                    format!("main document part {doc_part} is missing"),
+                )
+                .in_part(&doc_part),
+            );
         }
         if let Some(rels) = package.get_part_rels(&doc_part) {
             for rel in &rels.items {
@@ -950,10 +1246,13 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
                 }
                 let target = oxoffice_opc::OpcPackage::resolve_rel_target(&doc_part, &rel.target);
                 if package.get_part(&target).is_none() {
-                    errors.push(format!(
-                        "relationship {} points at missing part {target}",
-                        rel.id
-                    ));
+                    errors.push(
+                        ValidationFinding::error(
+                            "dangling_relationship",
+                            format!("relationship {} points at missing part {target}", rel.id),
+                        )
+                        .in_part(&doc_part),
+                    );
                     continue;
                 }
                 for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
@@ -961,19 +1260,28 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
                     if rel.rel_type == kind.relationship_type()
                         && content_type != Some(kind.content_type())
                     {
-                        errors.push(format!(
-                            "{} relationship {} points at {target}, which is not a WordprocessingML {} part (content type {})",
-                            kind.part_stem(),
-                            rel.id,
-                            kind.part_stem(),
-                            content_type.unwrap_or("none"),
-                        ));
+                        errors.push(
+                            ValidationFinding::error(
+                                "relationship_content_type",
+                                format!(
+                                    "{} relationship {} points at {target}, which is not a WordprocessingML {} part (content type {})",
+                                    kind.part_stem(),
+                                    rel.id,
+                                    kind.part_stem(),
+                                    content_type.unwrap_or("none"),
+                                ),
+                            )
+                            .in_part(&doc_part),
+                        );
                     }
                 }
             }
         }
     } else {
-        errors.push("package declares no main document relationship".to_string());
+        errors.push(ValidationFinding::error(
+            "missing_main_document",
+            "package declares no main document relationship".to_string(),
+        ));
     }
 
     // Every part needs a declared content type; Word's trash is no part.
@@ -981,7 +1289,13 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
         if package.content_types.content_type_for(part_name).is_none()
             && !package.is_unreferenced_trash(part_name)
         {
-            errors.push(format!("part {part_name} has no declared content type"));
+            errors.push(
+                ValidationFinding::error(
+                    "undeclared_content_type",
+                    format!("part {part_name} has no declared content type"),
+                )
+                .in_part(part_name),
+            );
         }
     }
 
@@ -1006,9 +1320,15 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
             continue;
         };
         for (attribute, prefix) in findings {
-            errors.push(format!(
-                "part {part_name} lists undeclared prefix `{prefix}` in mc:{attribute}"
-            ));
+            errors.push(
+                ValidationFinding::error(
+                    "undeclared_compatibility_prefix",
+                    format!(
+                        "part {part_name} lists undeclared prefix `{prefix}` in mc:{attribute}"
+                    ),
+                )
+                .in_part(part_name),
+            );
         }
     }
 
@@ -1016,55 +1336,28 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
     // style ids that its story parts name are checked once the document opens.
     let mut style_references = Vec::new();
     let mut checked_xml = HashSet::new();
-    let notes = [
-        document_note_ids(&package, rel_types::FOOTNOTES, b"footnote"),
-        document_note_ids(&package, rel_types::ENDNOTES, b"endnote"),
-    ];
-    if let Some(doc_part) = package.main_document_part() {
-        let mut parts = BTreeMap::from([(part_name_identity(&doc_part), (doc_part.clone(), true))]);
-        for rel in package
-            .get_part_rels(&doc_part)
-            .iter()
-            .flat_map(|rels| &rels.items)
-        {
-            if rel.target_mode.as_deref() == Some("External") {
-                continue;
-            }
-            let target = oxoffice_opc::OpcPackage::resolve_rel_target(&doc_part, &rel.target);
-            let story = STORY_TEXT_RELATIONSHIPS.contains(&rel.rel_type.as_str());
-            parts
-                .entry(part_name_identity(&target))
-                .and_modify(|(_, has_story_role)| *has_story_role |= story)
-                .or_insert((target, story));
-        }
-        for (_, (part_name, story)) in parts {
-            let is_xml = package
-                .content_types
-                .content_type_for(&part_name)
-                .is_some_and(|content_type| {
-                    content_type.ends_with("+xml") || content_type.ends_with("/xml")
-                });
-            let Some(xml) = package.get_part(&part_name).filter(|_| is_xml) else {
+    let notes = document_notes(&package);
+    {
+        for (part_name, story) in main_document_related_parts(&package) {
+            let Some(xml) = related_xml_part(&package, &part_name) else {
                 continue;
             };
             if !checked_xml.insert(part_name_identity(&part_name)) {
                 continue;
             }
             if let Some(detail) = document_xml_lexical_fault(xml) {
-                errors.push(format!("part {part_name} is not well-formed XML: {detail}"));
+                errors.push(malformed_part(&part_name, &detail));
                 continue;
             }
             if story {
-                for finding in document_story_findings(&package, &part_name, xml, &notes) {
+                for finding in document_story_scan(&package, &part_name, xml, &notes).0 {
                     match finding.severity {
-                        ValidationSeverity::Error => errors.push(finding.message),
-                        ValidationSeverity::Warning => warnings.push(finding.message),
+                        ValidationSeverity::Error => errors.push(finding),
+                        ValidationSeverity::Warning => warnings.push(finding),
                     }
                 }
                 match document_style_references(xml) {
-                    Err(detail) => {
-                        errors.push(format!("part {part_name} is not well-formed XML: {detail}"));
-                    }
+                    Err(detail) => errors.push(malformed_part(&part_name, &detail)),
                     Ok(references) => style_references.extend(
                         references
                             .into_iter()
@@ -1089,7 +1382,7 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
     other_xml.sort_by_key(|(part, _)| *part);
     for (part, xml) in other_xml {
         if let Some(detail) = document_xml_lexical_fault(xml) {
-            errors.push(format!("part {part} is not well-formed XML: {detail}"));
+            errors.push(malformed_part(part, &detail));
         }
     }
 
@@ -1098,7 +1391,10 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
     let doc = match Document::from_package(package) {
         Ok(doc) => doc,
         Err(error) if !errors.is_empty() => {
-            errors.push(format!("the document does not open: {error}"));
+            errors.push(ValidationFinding::error(
+                "unopenable",
+                format!("the document does not open: {error}"),
+            ));
             return Ok(document_validation_report(errors, warnings));
         }
         Err(error) => return Err(error),
@@ -1108,30 +1404,40 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
     // defines, so the style that the document names is silently lost.
     for (kind, style_id, part_name) in style_references {
         let issue = format!("{kind} style {style_id:?} used in {part_name} is not defined");
-        if doc.style(&style_id).is_none() && !errors.contains(&issue) {
-            errors.push(issue);
+        if doc.style(&style_id).is_none() && !errors.iter().any(|found| found.message == issue) {
+            errors.push(ValidationFinding::error("undefined_style", issue).in_part(&part_name));
         }
     }
 
     if let Err(error) = doc.validate_comment_ownership() {
-        errors.push(format!("invalid comment ownership: {error}"));
+        errors.push(ValidationFinding::error(
+            "comment_ownership",
+            format!("invalid comment ownership: {error}"),
+        ));
     }
 
     // --- Advisory findings ---
 
     if doc.content_count() == 0 {
-        warnings.push("Document has no content (no paragraphs or tables)".to_string());
+        warnings.push(ValidationFinding::warning(
+            "empty_document",
+            "Document has no content (no paragraphs or tables)".to_string(),
+        ));
     }
 
     match doc.paragraph_visibility() {
         Ok(visibility) => {
             let empty_count = visibility.iter().filter(|visible| !**visible).count();
             if empty_count > 0 {
-                warnings.push(format!("{empty_count} empty paragraph(s) found"));
+                warnings.push(ValidationFinding::warning(
+                    "empty_paragraphs",
+                    format!("{empty_count} empty paragraph(s) found"),
+                ));
             }
         }
-        Err(error) if !errors.is_empty() => warnings.push(format!(
-            "Paragraph visibility could not be determined: {error}"
+        Err(error) if !errors.is_empty() => warnings.push(ValidationFinding::warning(
+            "unchecked",
+            format!("Paragraph visibility could not be determined: {error}"),
         )),
         Err(error) => return Err(error),
     }
@@ -1141,31 +1447,39 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
         if let Some(prev) = prev_level
             && level > prev + 1
         {
-            warnings.push(format!(
-                "Heading level gap: Heading{prev} -> Heading{level} (skipped level(s))"
+            warnings.push(ValidationFinding::warning(
+                "heading_level_gap",
+                format!("Heading level gap: Heading{prev} -> Heading{level} (skipped level(s))"),
             ));
         }
         prev_level = Some(level);
     }
 
     if doc.title().is_none() {
-        warnings.push("Missing document title".to_string());
+        warnings.push(ValidationFinding::warning(
+            "missing_title",
+            "Missing document title".to_string(),
+        ));
     }
     if doc.author().is_none() {
-        warnings.push("Missing document author".to_string());
+        warnings.push(ValidationFinding::warning(
+            "missing_author",
+            "Missing document author".to_string(),
+        ));
     }
 
     for finding in doc.validate_sections().findings {
         match finding.severity {
-            ValidationSeverity::Error => errors.push(finding.message),
-            ValidationSeverity::Warning => warnings.push(finding.message),
+            ValidationSeverity::Error => errors.push(finding),
+            ValidationSeverity::Warning => warnings.push(finding),
         }
     }
 
     match dangling_numbering_warnings(&doc) {
         Ok(found) => warnings.extend(found),
-        Err(error) => warnings.push(format!(
-            "numbering references could not be checked: {error}"
+        Err(error) => warnings.push(ValidationFinding::warning(
+            "unchecked",
+            format!("numbering references could not be checked: {error}"),
         )),
     }
     Ok(document_validation_report(errors, warnings))
@@ -1179,7 +1493,7 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
 /// story parts are the bytes being validated. A part two relationships share
 /// is read once, the glossary resolves against its own numbering and styles,
 /// and the `mc:Fallback` copy of a text box is not read twice.
-fn dangling_numbering_warnings(doc: &Document) -> Result<Vec<String>> {
+fn dangling_numbering_warnings(doc: &Document) -> Result<Vec<ValidationFinding>> {
     let glossary = doc.glossary_numbering()?;
     let mut warnings = Vec::new();
     let mut seen = HashSet::new();
@@ -1214,24 +1528,33 @@ fn dangling_numbering_warnings(doc: &Document) -> Result<Vec<String>> {
                     .find(|instance| instance.num_id == num_id)
                     .map(|instance| (numbering, instance))
             }) else {
-                warnings.push(format!(
-                    "a paragraph in {part_name} is numbered by numbering instance {num_id}, \
+                warnings.push(numbering_warning(
+                    &part_name,
+                    format!(
+                        "a paragraph in {part_name} is numbered by numbering instance {num_id}, \
                      which the document does not define: Word shows it without a number"
+                    ),
                 ));
                 continue;
             };
             match definition_levels(numbering, styles, instance.abstract_num_id) {
-                None => warnings.push(format!(
-                    "a paragraph in {part_name} is numbered by numbering instance {num_id}, \
+                None => warnings.push(numbering_warning(
+                    &part_name,
+                    format!(
+                        "a paragraph in {part_name} is numbered by numbering instance {num_id}, \
                      whose definition {} the document does not define: Word shows it \
                      without a number",
-                    instance.abstract_num_id
+                        instance.abstract_num_id
+                    ),
                 )),
                 Some(levels) if !levels.iter().any(|candidate| candidate.ilvl == level) => {
-                    warnings.push(format!(
-                        "a paragraph in {part_name} is numbered at level {level} of numbering \
+                    warnings.push(numbering_warning(
+                        &part_name,
+                        format!(
+                            "a paragraph in {part_name} is numbered at level {level} of numbering \
                          instance {num_id}, a level its definition does not have: Word shows \
                          it without a number"
+                        ),
                     ));
                 }
                 Some(_) => {}
@@ -1239,6 +1562,18 @@ fn dangling_numbering_warnings(doc: &Document) -> Result<Vec<String>> {
         }
     }
     Ok(warnings)
+}
+
+fn numbering_warning(part: &str, message: String) -> ValidationFinding {
+    ValidationFinding::warning("undefined_numbering", message).in_part(part)
+}
+
+fn malformed_part(part: &str, detail: &str) -> ValidationFinding {
+    ValidationFinding::error(
+        "malformed_xml",
+        format!("part {part} is not well-formed XML: {detail}"),
+    )
+    .in_part(part)
 }
 
 /// The levels of numbering definition `abstract_num_id`. A definition without

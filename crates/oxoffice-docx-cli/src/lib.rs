@@ -662,13 +662,29 @@ enum Command {
     /// anywhere is an error (`orphan root`). The errors print on stdout and
     /// the exit status is 1; warnings alone keep it 0.
     ///
-    /// Python: `Document.validate`.
+    /// With `--fix -o OUT`, writes OUT with the faults of form a closed list
+    /// of rewrites fixes without changing what the document shows: a `w:br`
+    /// written directly in a `w:p` is put in a run of its own (Word breaks
+    /// the line there, as the run's break does), and a repeated `w:pPr` or
+    /// `w:rPr` that is an identical copy of the first one of its paragraph or
+    /// run is dropped. Every other byte is kept; OUT is never the input. It
+    /// prints one `Fixed` line per fix and one `Left` line per error
+    /// `validate` still reports on OUT, with why it was left; the exit status
+    /// is 1 when anything is left.
+    ///
+    /// Python: `Document.validate`, `oxoffice.docx.fix_file`.
     Validate {
         /// Path to the DOCX file
         file: PathBuf,
         /// Output the verdict, the errors and the warnings as schema-1 JSON
         #[arg(long)]
         json: bool,
+        /// Write the document with the faults of form fixed to `-o OUT`
+        #[arg(long, requires = "output")]
+        fix: bool,
+        /// The fixed document, a new file (with `--fix`)
+        #[arg(long, short = 'o', requires = "fix")]
+        output: Option<PathBuf>,
     },
     /// Render pages to image files
     ///
@@ -1416,8 +1432,15 @@ pub fn run(cli: Cli) {
 
     // `validate` always carries a verdict in its exit status, so it is
     // dispatched separately from the commands that only report errors.
-    if let Command::Validate { file, json } = &cli.command {
-        match commands::validate(file, *json) {
+    if let Command::Validate {
+        file, json, output, ..
+    } = &cli.command
+    {
+        let verdict = match output {
+            Some(output) => commands::validate_fix(file, output, *json),
+            None => commands::validate(file, *json),
+        };
+        match verdict {
             Ok(true) => return,
             Ok(false) => process::exit(1),
             Err(e) => {
