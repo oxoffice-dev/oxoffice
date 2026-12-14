@@ -1187,7 +1187,7 @@ impl PresentationParseState {
     }
 
     fn push_raw(&mut self, slot: usize, raw: Vec<u8>) {
-        self.note(RootChild::Raw(self.raw_children.entries().count()), slot);
+        self.note(RootChild::Raw(self.raw_children.len()), slot);
         self.raw_children.push(slot, raw);
     }
 
@@ -1980,15 +1980,11 @@ impl CT_Presentation {
         if self.source_order.is_empty() {
             self.write_children_in_schema_order(&mut writer, extensions.as_deref())?;
         } else {
+            let raw: Vec<&[u8]> = self.raw_children.iter().collect();
             for child in self.children_in_source_order(extensions.is_some()) {
                 match child {
                     RootChild::Raw(index) => {
-                        let (_, raw) = self
-                            .raw_children
-                            .entries()
-                            .nth(index)
-                            .expect("raw child of the order");
-                        emit_raw(&mut writer, std::iter::once(raw))?;
+                        emit_raw(&mut writer, std::iter::once(raw[index]))?;
                     }
                     modelled => {
                         self.write_modelled(modelled, &mut writer, extensions.as_deref())?;

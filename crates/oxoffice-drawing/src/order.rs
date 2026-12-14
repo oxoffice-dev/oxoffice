@@ -27,6 +27,11 @@ impl OrderedRawChildren {
             .map(|child| child.xml.as_slice())
     }
 
+    /// Returns how many raw children have been recorded.
+    pub fn len(&self) -> usize {
+        self.children.len()
+    }
+
     /// Returns whether no raw children have been recorded.
     pub fn is_empty(&self) -> bool {
         self.children.is_empty()
