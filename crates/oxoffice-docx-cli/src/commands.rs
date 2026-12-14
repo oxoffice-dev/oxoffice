@@ -2888,6 +2888,20 @@ pub fn validate(file: &Path, json_output: bool) -> Result<bool> {
     report_validation(file, &errors, &warnings, json_output)
 }
 
+/// `validate --fix -o OUT`: writes the fixed document and prints what was
+/// fixed and what was left; true when nothing is left.
+pub fn validate_fix(file: &Path, output: &Path, as_json: bool) -> Result<bool> {
+    let report = oxoffice_docx::fix_document_file(file, output)?;
+    Ok(oxoffice_cli_support::print_fix_report(
+        file,
+        output,
+        &report,
+        as_json,
+        &mut io::stdout(),
+        &mut io::stderr(),
+    )?)
+}
+
 fn report_validation(
     file: &Path,
     errors: &[String],

@@ -1,6 +1,7 @@
 //! Python bindings for the oxoffice-docx facade, published as `oxoffice.docx`.
 
 mod document;
+mod fix;
 mod formatting;
 mod paragraph;
 mod run;
@@ -249,6 +250,7 @@ pub(crate) fn docx_to_pyerr(py: Python<'_>, error: oxoffice_docx::Error) -> PyEr
         | oxoffice_docx::Error::Io(_)
         | oxoffice_docx::Error::NoDocumentPart
         | oxoffice_docx::Error::OverwritesSource { .. }
+        | oxoffice_docx::Error::FixOverwritesInput { .. }
         | oxoffice_docx::Error::SourceChanged { .. }
         | oxoffice_docx::Error::UnavailableImageDimensions { .. } => "PackageError",
         oxoffice_docx::Error::Oxml(_) => "XmlError",
@@ -377,6 +379,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<document::PyBibliographyUpdateReport>()?;
     module.add_function(wrap_pyfunction!(document::validate_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(document::validate_file, module)?)?;
+    fix::register(module)?;
     module.add_function(wrap_pyfunction!(diff_json, module)?)?;
 
     module.add_class::<PyRunPosition>()?;

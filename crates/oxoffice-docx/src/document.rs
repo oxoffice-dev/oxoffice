@@ -81,6 +81,7 @@ pub use story_paragraphs::StoryParagraph;
 pub use tracked::{TrackedChanges, TrackedDocument, TrackedSession};
 
 mod drawing_options;
+mod fix;
 mod font_types;
 mod fragment_types;
 mod inspection;
@@ -99,6 +100,7 @@ pub use drawing_options::{
     DrawingVerticalRelativeFrom, DrawingWrap, ImageWatermarkOptions, PictureAnchor, PictureCrop,
     PictureOptions, TextBoxDirection, TextBoxOptions, TextWatermarkOptions,
 };
+pub use fix::fix_document_file;
 pub use font_types::{
     EmbeddedFont, EmbeddedFontKind, FontDefinition, FontEmbeddingLicense, derive_font_key,
 };

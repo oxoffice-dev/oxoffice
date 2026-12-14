@@ -66,6 +66,12 @@ pub enum Error {
     )]
     SourceChanged { path: std::path::PathBuf },
 
+    #[error(
+        "refusing to write the fixed document over {}, the file it is read from: name a new file",
+        path.display()
+    )]
+    FixOverwritesInput { path: std::path::PathBuf },
+
     #[error("story location error: {0}")]
     Story(#[from] crate::document::StoryError),
 

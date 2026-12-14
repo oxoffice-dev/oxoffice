@@ -94,7 +94,8 @@ pub use document::{
     TextWatermarkOptions, TrackedChanges, TrackedDocument, TrackedSession, UncheckedReplacement,
     UneditableMatch, UneditableReplacement, UnreachedReplacement, UnsupportedXmlRef,
     ValidationFinding, ValidationReport, ValidationSeverity, WordCreationProfile, WordPackageClass,
-    derive_font_key, resolved_xml_events, validate_document_bytes, validate_document_file,
+    derive_font_key, fix_document_file, resolved_xml_events, validate_document_bytes,
+    validate_document_file,
 };
 #[doc(hidden)]
 pub use document::{story_owner_scan_count, typed_field_parse_count};
@@ -131,6 +132,7 @@ pub use oxoffice_chart::{ChartData, ChartKind, LegendPosition, LegendSettings, R
 pub use oxoffice_core::app_properties::AppProperties;
 pub use oxoffice_core::core_properties::CoreProperties;
 pub use oxoffice_core::custom_properties::{CustomProperty, CustomPropertyValue};
+pub use oxoffice_core::fix::{FixReport, FixedIssue, LeftIssue};
 pub use oxoffice_core::{HalfPoint, Length, Twips};
 pub use oxoffice_docx_layout::{
     RevisionStyle, RevisionView, WordBodyLayoutFragment, WordLayoutResult,

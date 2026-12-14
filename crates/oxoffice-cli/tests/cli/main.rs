@@ -20,6 +20,7 @@ mod docx_replace_reach;
 mod docx_stories;
 mod docx_text_partial;
 mod docx_text_parts;
+mod docx_validate_fix;
 mod docx_validate_numbering;
 mod docx_verify_signatures;
 mod guide;

@@ -174,12 +174,21 @@ impl PyTextDiagnostic {
     }
 }
 
-/// One result of ``Document.validate``, with a severity and a message.
+/// One result of ``Document.validate``, with a severity, the check that found it, where, and a message.
 #[pyclass(name = "ValidationFinding", frozen, get_all, eq, skip_from_py_object)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct PyValidationFinding {
     /// ``"error"`` or ``"warning"``. A warning does not make the document invalid.
     pub severity: String,
+    /// The check that found it, a stable name such as ``"invalid_xml_child"`` (an element the schema does not allow
+    /// there), ``"repeated_xml_child"``, ``"misplaced_xml_child"`` or ``"undefined_style"``.
+    pub kind: &'static str,
+    /// The part the finding is in, such as ``"/word/document.xml"``, or ``None`` when it is about no one part.
+    pub part: Option<String>,
+    /// The element the finding is about, from the part's root down, each name with its position among its
+    /// parent's elements (``"/w:document[1]/w:body[1]/w:p[3]/w:br[2]"``), or ``None``. A name has the usual prefix
+    /// of its namespace (``w``, ``m``, ``r``, ...) whatever prefix the part writes, else ``{uri}local``.
+    pub path: Option<String>,
     /// What was found, as a stable description.
     pub message: String,
 }
@@ -192,8 +201,8 @@ impl PyValidationFinding {
 
     fn __repr__(&self) -> String {
         format!(
-            "ValidationFinding(severity={:?}, message={:?})",
-            self.severity, self.message
+            "ValidationFinding(severity={:?}, kind={:?}, message={:?})",
+            self.severity, self.kind, self.message
         )
     }
 }
@@ -306,6 +315,9 @@ impl From<oxoffice_docx::ValidationReport> for PyValidationReport {
                         oxoffice_docx::ValidationSeverity::Warning => "warning",
                     }
                     .to_owned(),
+                    kind: finding.kind,
+                    part: finding.part,
+                    path: finding.path,
                     message: finding.message,
                 })
                 .collect(),
@@ -333,8 +345,8 @@ impl PyValidationReport {
             .iter()
             .map(|finding| {
                 format!(
-                    "ValidationFinding(severity={:?}, message={:?})",
-                    finding.severity, finding.message
+                    "ValidationFinding(severity={:?}, kind={:?}, message={:?})",
+                    finding.severity, finding.kind, finding.message
                 )
             })
             .collect();
