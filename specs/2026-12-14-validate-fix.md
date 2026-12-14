@@ -56,10 +56,12 @@ deck shows:
   is left, 1 otherwise, as `validate` does.
 - Rust: `oxoffice_pptx::fix_presentation_file(input, output) ->
   Result<FixReport>` beside `validate_presentation_file`; docx
-  `fix_document_file`, xlsx `fix_workbook_file` when xlsx has a validator.
+  `fix_document_file`.
 - Python: `oxoffice.pptx.fix_file(input, output) -> FixReport`, as
   `oxoffice.docx.validate_file` is the module call of `docx validate`; docx
-  `oxoffice.docx.fix_file`, xlsx `oxoffice.xlsx.fix_file`. The docstring of
+  `oxoffice.docx.fix_file`. xlsx: not built, no need shown (no fault of form
+  in 5 165 real workbooks of the docx and xlsx survey); it takes the same
+  names (`fix_workbook_file`, `oxoffice.xlsx.fix_file`) if one appears. The docstring of
   `validate` points to it. A deck edited in memory is saved first, then fixed:
   the fix works on stored bytes only (see below), never through the model.
 - Not a separate `repair` verb: PowerPoint's "repair" drops content, this
@@ -125,7 +127,10 @@ The closed list, each with why it cannot change what the deck shows:
   other five (a row the oracle contradicts leaves the list). Content and identity elements written
   twice (`p:txBody`, `p:nvSpPr`, `p:cSld`, `p:transition`, `p:timing`,
   `p:extLst`) are left: a reader that shows both copies would show less once
-  one is dropped. Copies that differ are left.
+  one is dropped. Copies that differ are left. Evidence on the docx side
+  (Word's own PDFs of real files, the docx and xlsx survey): Word merges
+  differing repeated `w:rPr` (both copies apply), so dropping an identical
+  copy changes nothing, and dropping a differing one would.
 - **R2 `move_to_schema_place`.** The children of `p:presentation` are put in
   the schema's order (`STORED_PRESENTATION_ROOT_ORDER`, one slot each). Only
   the element ranges move; the text, comments and processing instructions
@@ -147,7 +152,15 @@ The closed list, each with why it cannot change what the deck shows:
 
 A rewrite applies only to what `validate` reports: R1 runs on the islands of
 the frontier scan `validate` runs, so a repeat `validate` does not report is
-not touched.
+not touched. A deck whose part the model refuses (`a:endParaRPr` or `p:spPr`
+written twice: `MalformedPart`) made `validate` fail before; it now reports
+the frontier faults of the stored parts in that case, and the fix opens it.
+
+A misplaced property element alone is never moved: Word ignores a lone
+`w:rPr` written after the run's content (survey), so moving one would change
+what the application shows; DrawingML is treated the same. The pptx model
+reads a lone misplaced `a:pPr` or `a:endParaRPr` into its place, so
+`validate` does not report those today.
 
 ### Messages and kinds
 

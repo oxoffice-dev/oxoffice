@@ -1389,7 +1389,9 @@ impl PyPresentation {
     ///
     /// The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to, and
     /// ``shared_master_theme``, a notes master and a slide master that relate to one theme part (PowerPoint asks to repair
-    /// such a deck when the notes master list comes before the slide list).
+    /// such a deck when the notes master list comes before the slide list), and ``repeated_xml_child`` and
+    /// ``misplaced_xml_child``, an element written twice or out of its place, which PowerPoint opens: ``fix_file``
+    /// fixes those it can without changing what the deck shows.
     fn validate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let issues = py.detach(|| self.inner.validate_saved());
         PyTuple::new(py, issues.iter().map(PyValidationIssue::from))

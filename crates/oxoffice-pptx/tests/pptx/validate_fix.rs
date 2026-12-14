@@ -1,0 +1,315 @@
+//! `validate --fix`: the faults of form it rewrites, the ones it leaves, and
+//! what it keeps (every other byte, the text of the deck, its own output).
+
+use std::io::Cursor;
+
+use oxoffice_opc::OpcPackage;
+use oxoffice_pptx::{Emu, Presentation};
+
+use crate::support::new_deck;
+
+const SLIDE: &str = "/ppt/slides/slide1.xml";
+const NOTES: &str = "/ppt/notesSlides/notesSlide1.xml";
+const PRESENTATION: &str = "/ppt/presentation.xml";
+const NOTES_MASTER_RELS: &str = "/ppt/notesMasters/notesMaster1.xml";
+
+/// One blank slide holding a textbox of one paragraph, with speaker notes:
+/// the issue's deck, before its faults are written in.
+fn plain_deck() -> Vec<u8> {
+    let mut prs = new_deck();
+    prs.add_slide(6).expect("the blank layout");
+    prs.slide_mut(0)
+        .unwrap()
+        .add_textbox(Emu(914_400), Emu(914_400), Emu(7_315_200), Emu(914_400))
+        .unwrap()
+        .set_text("Term and its definition")
+        .unwrap();
+    prs.set_notes_text(0, "Speaker notes").unwrap();
+    prs.to_bytes().unwrap()
+}
+
+/// A rewrite of a part's XML.
+type Edit<'a> = &'a dyn Fn(&str) -> String;
+
+/// `bytes` with each part of `edits` rewritten by its function.
+fn edited(bytes: &[u8], edits: &[(&str, Edit<'_>)]) -> Vec<u8> {
+    let mut package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+    for (part, edit) in edits {
+        let xml = String::from_utf8(package.get_part(part).unwrap().to_vec()).unwrap();
+        let changed = edit(&xml);
+        assert_ne!(changed, xml, "the edit of {part} changes it");
+        package.set_part(part, changed.into_bytes());
+    }
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
+/// The first paragraph's properties written before its run, then `repeat`
+/// after the run.
+fn properties_twice(first: &'static str, repeat: &'static str) -> impl Fn(&str) -> String {
+    move |xml| {
+        let paragraph = xml.find("<a:p>").expect("a paragraph") + "<a:p>".len();
+        let run_end = xml[paragraph..].find("</a:r>").unwrap() + paragraph + "</a:r>".len();
+        format!(
+            "{}{first}{}{repeat}{}",
+            &xml[..paragraph],
+            &xml[paragraph..run_end],
+            &xml[run_end..]
+        )
+    }
+}
+
+/// The paragraph's end properties written twice, identical.
+fn end_properties_twice(xml: &str) -> String {
+    let end = xml.find("</a:p>").unwrap();
+    let properties = "<a:endParaRPr lang=\"en-US\" dirty=\"0\"/>";
+    format!("{}{properties}{properties}{}", &xml[..end], &xml[end..])
+}
+
+/// `<p:notesMasterIdLst>` moved after `<p:sldIdLst>`.
+fn notes_list_after_slides(xml: &str) -> String {
+    let start = xml.find("<p:notesMasterIdLst>").unwrap();
+    let end = xml.find("</p:notesMasterIdLst>").unwrap() + "</p:notesMasterIdLst>".len();
+    let list = &xml[start..end];
+    let without = format!("{}{}", &xml[..start], &xml[end..]);
+    let slides = without.find("</p:sldIdLst>").unwrap() + "</p:sldIdLst>".len();
+    format!("{}{list}{}", &without[..slides], &without[slides..])
+}
+
+/// `<p:sldSz>` written twice.
+fn slide_size_twice(xml: &str) -> String {
+    let start = xml.find("<p:sldSz").unwrap();
+    let end = xml[start..].find('>').unwrap() + start + 1;
+    format!("{}{}{}", &xml[..end], &xml[start..end], &xml[end..])
+}
+
+/// The notes master on the slide master's theme part, its own theme removed
+/// (the shared theme of #1039).
+fn notes_master_on_the_slide_theme(bytes: &[u8]) -> Vec<u8> {
+    let mut package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+    let relationships = package.get_part_rels_mut(NOTES_MASTER_RELS).unwrap();
+    let theme = relationships
+        .items
+        .iter_mut()
+        .find(|item| item.target.contains("theme"))
+        .unwrap();
+    let own = OpcPackage::resolve_rel_target(NOTES_MASTER_RELS, &theme.target);
+    theme.target = "../theme/theme1.xml".to_owned();
+    assert_ne!(own, "/ppt/theme/theme1.xml");
+    package.remove_part(&own);
+    package.content_types.remove_override(&own);
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
+struct Row {
+    name: &'static str,
+    input: Vec<u8>,
+    /// Kind, rewrite and part of each fix, in order.
+    fixed: &'static [(&'static str, &'static str, &'static str)],
+    /// Kind of each issue left and a phrase of its reason.
+    left: &'static [(&'static str, &'static str)],
+}
+
+fn rows() -> Vec<Row> {
+    let plain = plain_deck();
+    let identical = properties_twice("<a:pPr algn=\"l\"/>", "<a:pPr algn=\"l\"/>");
+    let differing = properties_twice("<a:pPr algn=\"l\"/>", "<a:pPr algn=\"r\"/>");
+    vec![
+        Row {
+            name: "a deck without faults is copied",
+            input: plain.clone(),
+            fixed: &[],
+            left: &[],
+        },
+        Row {
+            name: "an identical repeat of a:pPr is dropped",
+            input: edited(&plain, &[(SLIDE, &identical)]),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
+            left: &[],
+        },
+        Row {
+            name: "an identical repeat in speaker notes is dropped",
+            input: edited(&plain, &[(NOTES, &identical)]),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", NOTES)],
+            left: &[],
+        },
+        Row {
+            name: "an identical repeat of a:endParaRPr is dropped, and the deck opens",
+            input: edited(&plain, &[(SLIDE, &end_properties_twice)]),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
+            left: &[],
+        },
+        Row {
+            name: "copies that differ are left",
+            input: edited(&plain, &[(SLIDE, &differing)]),
+            fixed: &[],
+            left: &[("repeated_xml_child", "copies differ")],
+        },
+        Row {
+            name: "the notes master list goes back before the slide list",
+            input: edited(&plain, &[(PRESENTATION, &notes_list_after_slides)]),
+            fixed: &[("misplaced_xml_child", "move_to_schema_place", PRESENTATION)],
+            left: &[],
+        },
+        Row {
+            name: "the notes master list on a shared theme stays where it is",
+            input: notes_master_on_the_slide_theme(&edited(
+                &plain,
+                &[(PRESENTATION, &notes_list_after_slides)],
+            )),
+            fixed: &[],
+            left: &[("misplaced_xml_child", "ask to repair")],
+        },
+        Row {
+            name: "a root that writes a slot twice is not reordered",
+            input: edited(
+                &plain,
+                &[(PRESENTATION, &|xml: &str| {
+                    slide_size_twice(&notes_list_after_slides(xml))
+                })],
+            ),
+            fixed: &[],
+            left: &[
+                ("misplaced_xml_child", "writes p:sldSz twice"),
+                ("repeated_xml_child", "not a property element"),
+            ],
+        },
+        Row {
+            name: "two faults of the issue are fixed together",
+            input: edited(
+                &plain,
+                &[
+                    (SLIDE, &identical),
+                    (PRESENTATION, &notes_list_after_slides),
+                ],
+            ),
+            fixed: &[
+                ("misplaced_xml_child", "move_to_schema_place", PRESENTATION),
+                ("repeated_xml_child", "drop_identical_copy", SLIDE),
+            ],
+            left: &[],
+        },
+    ]
+}
+
+/// The text a reader sees: every slide's text and speaker notes, or `None`
+/// for a deck oxoffice does not open.
+fn texts(bytes: &[u8]) -> Option<Vec<(String, Option<String>)>> {
+    let prs = Presentation::from_bytes(bytes).ok()?;
+    Some(
+        prs.slides()
+            .map(|slide| (slide.text(), slide.notes_text()))
+            .collect(),
+    )
+}
+
+/// Every part of the package but `except`, with its bytes.
+fn parts_but(bytes: &[u8], except: &[&str]) -> Vec<(String, Vec<u8>)> {
+    let package = OpcPackage::from_reader(Cursor::new(bytes)).unwrap();
+    let mut parts: Vec<(String, Vec<u8>)> = package
+        .parts
+        .iter()
+        .filter(|(name, _)| !except.contains(&name.as_str()))
+        .map(|(name, data)| (name.clone(), data.to_vec()))
+        .collect();
+    parts.sort();
+    parts
+}
+
+mod system {
+    use super::*;
+    use oxoffice_pptx::{Error, fix_presentation_file, validate_presentation_file};
+
+    #[test]
+    fn validate_fix_rewrites_the_closed_list_and_leaves_the_rest() {
+        let dir = std::env::temp_dir().join(format!("oxoffice-pptx-fix-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for row in rows() {
+            let (input, output, again) = (
+                dir.join("input.pptx"),
+                dir.join("output.pptx"),
+                dir.join("again.pptx"),
+            );
+            std::fs::write(&input, &row.input).unwrap();
+            // The fix acts on what validate reports on the input, a deck the
+            // model refuses included.
+            let reported = validate_presentation_file(&input).unwrap();
+            let report = fix_presentation_file(&input, &output).unwrap();
+            assert_eq!(
+                reported.len(),
+                report.fixed.len() + report.left.len(),
+                "{}: {reported:?}",
+                row.name
+            );
+            let fixed: Vec<(&str, &str, &str)> = report
+                .fixed
+                .iter()
+                .map(|issue| (issue.kind.as_str(), issue.rewrite, issue.part.as_str()))
+                .collect();
+            assert_eq!(fixed, row.fixed, "{}: fixed", row.name);
+            assert_eq!(report.left.len(), row.left.len(), "{}: {report}", row.name);
+            for (issue, (kind, reason)) in report.left.iter().zip(row.left) {
+                assert_eq!(issue.kind, *kind, "{}: {issue}", row.name);
+                assert!(issue.reason.contains(reason), "{}: {issue}", row.name);
+            }
+
+            // What is left is what validate reports on the output.
+            let fixed_bytes = std::fs::read(&output).unwrap();
+            let reported: Vec<String> = validate_presentation_file(&output)
+                .unwrap()
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let left: Vec<String> = report
+                .left
+                .iter()
+                .map(|issue| issue.message.clone())
+                .collect();
+            assert_eq!(reported, left, "{}", row.name);
+
+            // Every part a rewrite does not own keeps its bytes, the deck its
+            // text, and nothing to fix gives a byte copy.
+            let owned: Vec<&str> = report
+                .fixed
+                .iter()
+                .map(|issue| issue.part.as_str())
+                .collect();
+            assert_eq!(
+                parts_but(&fixed_bytes, &owned),
+                parts_but(&row.input, &owned),
+                "{}",
+                row.name
+            );
+            // A deck oxoffice refused (a repeated a:endParaRPr) opens once fixed.
+            match texts(&row.input) {
+                Some(before) => assert_eq!(texts(&fixed_bytes), Some(before), "{}", row.name),
+                None if !row.fixed.is_empty() => {
+                    assert!(texts(&fixed_bytes).is_some(), "{}: opens", row.name);
+                }
+                None => {}
+            }
+            if row.fixed.is_empty() {
+                assert!(fixed_bytes == row.input, "{}: a byte copy", row.name);
+            }
+
+            // The fix of its own output changes nothing.
+            let second = fix_presentation_file(&output, &again).unwrap();
+            assert!(second.fixed.is_empty(), "{}: {second}", row.name);
+            assert_eq!(second.left, report.left, "{}", row.name);
+            assert!(
+                std::fs::read(&again).unwrap() == fixed_bytes,
+                "{}",
+                row.name
+            );
+        }
+
+        // The output never names the input.
+        let input = dir.join("input.pptx");
+        let error = fix_presentation_file(&input, dir.join(".").join("input.pptx")).unwrap_err();
+        assert!(matches!(error, Error::FixOverwritesInput { .. }), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

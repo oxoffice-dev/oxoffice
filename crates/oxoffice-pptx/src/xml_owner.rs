@@ -282,6 +282,9 @@ pub(super) fn ppt_xml_child_order(
             ],
             &[],
         ),
+        (P_NS, b"notes") => (&[b"cSld", b"clrMapOvr", b"extLst"], &[]),
+        (P_NS, b"notesMaster") => (&[b"cSld", b"clrMap", b"hf", b"notesStyle", b"extLst"], &[]),
+        (P_NS, b"handoutMaster") => (&[b"cSld", b"clrMap", b"hf", b"extLst"], &[]),
         (P_NS, b"sldMaster") => (
             &[
                 b"cSld",
@@ -375,6 +378,18 @@ impl PptXmlNames {
         self.values.push(value.to_owned());
         self.ids.insert(value.to_owned(), id);
         id
+    }
+    /// A namespace and local name as a reader knows them: `a:pPr`,
+    /// `p:sldIdLst`, `r:id`, `mc:Choice`, else `{uri}local`.
+    pub(super) fn qualified(&self, uri: usize, local: usize) -> String {
+        let prefix = match self.values[uri].as_str() {
+            P_NS => "p",
+            A_NS => "a",
+            PPT_MC_NS => "mc",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships" => "r",
+            uri => return format!("{{{uri}}}{}", self.values[local]),
+        };
+        format!("{prefix}:{}", self.values[local])
     }
     pub(super) fn path(&self, mut route: usize) -> String {
         let mut segments = Vec::new();
@@ -515,9 +530,12 @@ struct PptXmlFrame {
     modeled: bool,
     seen: HashSet<usize>,
     rank: Option<usize>,
+    /// The namespace and local name of the last ranked child.
+    last: Option<(usize, usize)>,
     start: usize,
     meaning: usize,
     violation: Option<&'static str>,
+    fault: Option<PptXmlOrderFault>,
     captured: bool,
     scope: PptXmlScopeDelta,
 }
@@ -590,6 +608,7 @@ pub(super) fn ppt_xml_frontiers(source: &[u8], names: &mut PptXmlNames) -> Resul
                     .last()
                     .is_some_and(|p| p.captured || p.violation.is_some());
                 let mut violation = None;
+                let mut fault = None;
                 if let Some(p) = stack.last_mut() {
                     let order = ppt_xml_frontier_order(
                         &names.values[p.uri],
@@ -624,14 +643,22 @@ pub(super) fn ppt_xml_frontiers(source: &[u8], names: &mut PptXmlNames) -> Resul
                         && (order.is_some() || table || alternate || fallback || fallback_shape);
                     if p.modeled && ppt_xml_frontier(&names.values[p.uri], &names.values[p.local]) {
                         if let Some((rank, repeated)) = order {
-                            if p.rank
+                            let again = !p.seen.insert(local) && !repeated;
+                            if again {
+                                fault = Some(PptXmlOrderFault::Repeated);
+                            } else if p
+                                .rank
                                 .is_some_and(|last| rank < last || rank == last && !repeated)
-                                || (!p.seen.insert(local) && !repeated)
+                                && let Some(after) = p.last
                             {
+                                fault = Some(PptXmlOrderFault::Misplaced { after });
+                            }
+                            if fault.is_some() {
                                 violation =
                                     Some("finite XML child order or multiplicity is invalid");
                             }
                             p.rank = Some(rank);
+                            p.last = Some((uri, local));
                         } else if !(names.values[uri] == PPT_MC_NS
                             && names.values[local] == "AlternateContent")
                             && (matches!(names.values[uri].as_str(), P_NS | A_NS)
@@ -773,9 +800,11 @@ pub(super) fn ppt_xml_frontiers(source: &[u8], names: &mut PptXmlNames) -> Resul
                     modeled,
                     seen: HashSet::new(),
                     rank: None,
+                    last: None,
                     start,
                     meaning: meaning_start,
                     violation,
+                    fault,
                     captured,
                     scope: delta,
                 });
@@ -844,6 +873,7 @@ fn ppt_xml_finish_frontier(
             .any(|required| !frame.seen.iter().any(|id| names.values[*id] == *required))
         {
             frame.violation = Some("required finite XML child is absent");
+            frame.fault = None;
         }
     }
     if !frame.captured
@@ -855,6 +885,7 @@ fn ppt_xml_finish_frontier(
             source: frame.start..end,
             meaning: frame.meaning..result.meaning.len(),
             message,
+            fault: frame.fault,
         });
     }
     scope.leave(frame.scope);

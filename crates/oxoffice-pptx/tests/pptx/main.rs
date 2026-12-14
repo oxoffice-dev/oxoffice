@@ -25,3 +25,4 @@ mod stack;
 mod strict_open_xml;
 mod support;
 mod tables;
+mod validate_fix;

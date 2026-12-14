@@ -59,6 +59,7 @@ from ._native import Element, Comment, CommentAuthor, CommentReply, Presentation
 from ._native import NotesSlide, NotesTextFrame, SlideTransition, HeaderFooter, PlaceholderFormat, SlideMaster, SlideMasterCollection, Theme, ThemeFonts, ThemeFontSet, ThemeColors, MasterTextStyles, TextStyleList
 from ._native import FitReport, FitFrameReport, FitTrial, AutofitRefreshResult, AutofitUpdate, BoundingBox, TextFrameLayout, TextLineLayout, ValidationIssue
 from ._native import ClassicComment, CompatibilityItem, ConvertedComment
+from ._native import FixReport, FixedIssue, LeftIssue, fix_file
 
 def api(*words: str, doc: bool = False) -> "_ApiResult":
     """Search the public API of ``oxoffice.pptx``: the names that match all the words.
@@ -100,6 +101,10 @@ __all__ = [
     "BoundingBox",
     "FitReport",
     "FitFrameReport",
+    "FixReport",
+    "FixedIssue",
+    "LeftIssue",
+    "fix_file",
     "FitTrial",
     "AutofitRefreshResult",
     "AutofitUpdate",
