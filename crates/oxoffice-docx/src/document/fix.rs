@@ -182,7 +182,8 @@ fn wrap_in_run(
             });
             let breaks_more = attributes.iter().any(|attribute| {
                 attribute.key.local_name().as_ref() == b"type"
-                    && attribute.value.as_ref() != b"textWrapping"
+                    && oxoffice_core::xml::attribute_text(attribute)
+                        .map_or(true, |kind| kind != "textWrapping")
             });
             (declares, breaks_more)
         }

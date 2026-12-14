@@ -998,7 +998,7 @@ mod system {
     fn validate_fix_rewrites_what_cannot_change_the_document_and_leaves_the_rest_with_a_reason() {
         const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         let page_break = format!(
-            r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:br x:type="textWrapping"/><w:r><w:t>Two</w:t></w:r></w:p>"#
+            r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:br x:type="text&#87;rapping"/><w:r><w:t>Two</w:t></w:r></w:p>"#
         );
         let page = r#"<w:p><w:r><w:t>One</w:t></w:r><w:br w:type="page"/></w:p>"#;
         let declaring = format!(r#"<w:p><w:r><w:t>One</w:t></w:r><x:br xmlns:x="{W}"/></w:p>"#);
@@ -1027,7 +1027,7 @@ mod system {
                 (
                     &[("wrap_in_run", "/w:document[1]/w:body[1]/w:p[1]/x:br[2]")],
                     Some(format!(
-                        r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:r><x:br x:type="textWrapping"/></x:r><w:r><w:t>Two</w:t></w:r></w:p>"#
+                        r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:r><x:br x:type="text&#87;rapping"/></x:r><w:r><w:t>Two</w:t></w:r></w:p>"#
                     )),
                 ),
                 &[],
