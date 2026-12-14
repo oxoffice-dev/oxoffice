@@ -5222,8 +5222,9 @@ class ValidationFinding:
         """The part the finding is in, such as ``"/word/document.xml"``, or ``None`` when it is about no one part."""
     @property
     def path(self) -> str | None:
-        """The element the finding is about, from the part's root down, each name as the part writes it with its
-        position among its parent's elements (``"/w:document[1]/w:body[1]/w:p[3]/w:br[2]"``), or ``None``.
+        """The element the finding is about, from the part's root down, each name with its position among its
+        parent's elements (``"/w:document[1]/w:body[1]/w:p[3]/w:br[2]"``), or ``None``. A name has the usual prefix
+        of its namespace (``w``, ``m``, ``r``, ...) whatever prefix the part writes, else ``{uri}local``.
         """
     @property
     def message(self) -> str:
