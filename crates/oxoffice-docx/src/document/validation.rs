@@ -976,9 +976,11 @@ fn validate_document_package(package: OpcPackage) -> Result<ValidationReport> {
         errors.push("package declares no main document relationship".to_string());
     }
 
-    // Every part needs a declared content type.
+    // Every part needs a declared content type; Word's trash is no part.
     for part_name in package.parts.keys() {
-        if package.content_types.content_type_for(part_name).is_none() {
+        if package.content_types.content_type_for(part_name).is_none()
+            && !package.is_unreferenced_trash(part_name)
+        {
             errors.push(format!("part {part_name} has no declared content type"));
         }
     }

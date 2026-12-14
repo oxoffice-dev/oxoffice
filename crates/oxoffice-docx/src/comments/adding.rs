@@ -447,8 +447,7 @@ impl Document {
         date: Option<&str>,
         styles: &(String, String),
     ) -> Result<()> {
-        let mut occupied =
-            occupied_para_ids(self.comments.as_ref(), self.comments_extended.as_ref());
+        let mut occupied = self.occupied_comment_para_ids();
         let (paragraphs, paragraph_ids, para_id) =
             comment_text_paragraphs(text, &mut occupied, styles)?;
         self.comments

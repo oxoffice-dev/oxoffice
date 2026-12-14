@@ -1216,6 +1216,30 @@ impl OpcPackage {
             })
     }
 
+    /// Whether `part_name` is an item under `/[trash]/` that no relationship
+    /// names. Word and Word for the web leave such items (`0000.dat`) in the
+    /// files they save: space a former part held, kept and written back as
+    /// it is, but no part of the document, so it needs no content type.
+    pub fn is_unreferenced_trash(&self, part_name: &str) -> bool {
+        const TRASH: &str = "/[trash]/";
+        let in_trash = |name: &str| {
+            name.get(..TRASH.len())
+                .is_some_and(|folder| folder.eq_ignore_ascii_case(TRASH))
+        };
+        in_trash(part_name)
+            && !std::iter::once(("/", &self.package_rels))
+                .chain(
+                    self.part_rels
+                        .iter()
+                        .map(|(owner, rels)| (owner.as_str(), &**rels)),
+                )
+                .flat_map(|(owner, rels)| rels.items.iter().map(move |rel| (owner, rel)))
+                .filter(|(_, rel)| rel.target_mode.as_deref() != Some("External"))
+                .any(|(owner, rel)| {
+                    Self::resolve_rel_target(owner, &rel.target).eq_ignore_ascii_case(part_name)
+                })
+    }
+
     /// Create an empty package with the universal OPC content types.
     pub fn new() -> Self {
         OpcPackage {

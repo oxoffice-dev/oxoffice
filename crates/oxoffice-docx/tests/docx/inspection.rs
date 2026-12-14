@@ -423,6 +423,28 @@ fn validation_names_a_missing_part_an_undeclared_part_and_malformed_xml() {
         errors(&validate_document_bytes(&undeclared).unwrap()),
         ["part /word/notes.bin has no declared content type"]
     );
+    // Word leaves items under /[trash]/ that nothing names: no part of the
+    // document, kept as they are. Named by a relationship, one is a part.
+    let trash = edit_package(&bytes, |package| {
+        package.set_part("/[trash]/0000.dat", b"\0freed".to_vec());
+    });
+    assert!(validate_document_bytes(&trash).unwrap().findings.is_empty());
+    let mut edited = Document::from_bytes(&trash).unwrap();
+    edited.add_paragraph("added");
+    let saved = OpcPackage::from_reader(Cursor::new(edited.to_bytes().unwrap())).unwrap();
+    assert_eq!(
+        saved.get_part("/[trash]/0000.dat"),
+        Some(b"\0freed".as_slice())
+    );
+    let named = edit_package(&trash, |package| {
+        package
+            .get_or_create_part_rels("/word/document.xml")
+            .add("http://example.com/trash", "../[trash]/0000.dat");
+    });
+    assert_eq!(
+        errors(&validate_document_bytes(&named).unwrap()),
+        ["part /[trash]/0000.dat has no declared content type"]
+    );
 
     let truncated = truncate_header(&bytes, &header);
     let report = validate_document_bytes(&truncated).unwrap();

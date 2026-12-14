@@ -103,8 +103,7 @@ impl Document {
 
         let mut remap = BTreeMap::<String, String>::new();
         let mut paragraph_remap = HashMap::<String, String>::new();
-        let mut reserved_para_ids =
-            occupied_para_ids(self.comments.as_ref(), self.comments_extended.as_ref());
+        let mut reserved_para_ids = self.occupied_comment_para_ids();
         for comment in source
             .comments
             .iter()

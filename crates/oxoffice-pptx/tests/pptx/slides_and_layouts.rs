@@ -1882,6 +1882,39 @@ fn validate_saved_gives_the_verdict_of_the_file_check() {
 }
 
 #[test]
+fn validation_leaves_out_an_unreferenced_trash_item_that_a_save_keeps() {
+    // PowerPoint, like Word, can leave items under /[trash]/ that nothing
+    // names: no part of the deck. Any other part still needs a content type.
+    let mut package = OpcPackage::from_reader(Cursor::new(
+        deck_with_titles(&["Plain"]).to_bytes().unwrap(),
+    ))
+    .unwrap();
+    package.set_part("/[trash]/0000.dat", b"\0freed".to_vec());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    let mut deck = Presentation::from_bytes(bytes.get_ref()).unwrap();
+    assert_eq!(deck.validate_saved(), []);
+    let blank = layout_named(&deck, "Blank");
+    deck.add_slide(blank).unwrap();
+    let saved = OpcPackage::from_reader(Cursor::new(deck.to_bytes().unwrap())).unwrap();
+    assert_eq!(
+        saved.get_part("/[trash]/0000.dat"),
+        Some(b"\0freed".as_slice())
+    );
+    package.set_part("/ppt/leftover.dat", b"notes".to_vec());
+    let mut bytes = Cursor::new(Vec::new());
+    package.write_to(&mut bytes).unwrap();
+    assert_eq!(
+        Presentation::from_bytes(bytes.get_ref())
+            .unwrap()
+            .validate_saved(),
+        [ValidationIssue::MissingContentTypeOverride {
+            part: "/ppt/leftover.dat".into()
+        }]
+    );
+}
+
+#[test]
 fn removing_a_slide_takes_its_title_out_of_the_package_metadata() {
     let mut prs = corpus_deck("powerpoint/deck.pptx");
     let before = saved_part_text(&prs, "/docProps/app.xml").unwrap();

@@ -45,7 +45,7 @@ pub(crate) use emptied_controls::without_newly_emptied_controls;
 use fragments::only_authored_comment_root_attributes;
 use ownership::comment_part_entries;
 pub(crate) use para_ids::{allocate_durable_id_from_occupied, allocate_para_id_from_occupied};
-use para_ids::{allocate_hex_id, allocate_para_id, occupied_para_ids, parse_para_id};
+use para_ids::{allocate_hex_id, parse_para_id};
 use paragraph_walk::{
     EachParagraph, body_paragraph, body_paragraph_mut, collect_main_story_paragraphs,
     comment_text_paragraphs, story_paragraph,
