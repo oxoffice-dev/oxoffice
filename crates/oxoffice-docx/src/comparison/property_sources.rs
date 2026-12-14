@@ -28,6 +28,29 @@ pub(super) fn direct_property(xml: &str, local: &str) -> Result<Option<String>> 
         .transpose()
 }
 
+/// The span of the `w:rPr` a run reads, in `run` (the run's XML): its first
+/// copy before content, by the run reader's rule (`run_property_copies`). A
+/// copy after content is a raw child of the run, not its properties, and
+/// [`direct_property`] would take it.
+pub(super) fn run_property_span(run: &str) -> Result<Option<Range<usize>>> {
+    use oxoffice_docx_oxml::text::RunPropertyRole as Role;
+    let roles = oxoffice_docx_oxml::text::run_property_roles(run.as_bytes(), &["w".to_owned()])
+        .map_err(|error| Error::Other(error.to_string()))?;
+    Ok(roles
+        .into_iter()
+        .take_while(|(_, role)| *role != Role::Content)
+        .find(|(_, role)| matches!(role, Role::Leading { .. } | Role::Empty))
+        .map(|(span, _)| span))
+}
+
+/// [`direct_property`] for a run's `w:rPr`: the one it reads, see
+/// [`run_property_span`].
+pub(super) fn run_property_source(run: &str) -> Result<Option<String>> {
+    run_property_span(run)?
+        .map(|span| source_child(run, span))
+        .transpose()
+}
+
 /// Full direct source events, including raw boundaries the control parser owns.
 pub(super) fn modeled_control_source_spans(
     content: &[&SdtContent],

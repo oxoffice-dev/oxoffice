@@ -185,6 +185,9 @@ impl RunSource {
         if run.properties.is_none() {
             events.retain(|span| !properties(span));
         }
+        let holds_slot = |span: &Range<usize>| {
+            run.properties.is_some() && role(span) == Some(RunPropertyRole::Leading { index: 0 })
+        };
         let context = root_namespace_bindings(&self.scoped, "r", &[])?;
         self.raw_slots.resize(run.extra_xml.len(), None);
         let mut cursor = 0;
@@ -209,15 +212,21 @@ impl RunSource {
                     .clone();
                 cursor += 1;
                 if properties(&span) {
-                    if run.properties.is_some()
-                        && role(&span) == Some(RunPropertyRole::Leading { index: 0 })
-                    {
+                    if holds_slot(&span) {
                         boundary += 1;
                     }
                 } else {
                     typed.push(span);
                     boundary += 1;
                 }
+            }
+            // A later copy read merged into the slot, or an empty one, is no
+            // child the model counts: never a raw child's source.
+            while events
+                .get(cursor)
+                .is_some_and(|span| properties(span) && !holds_slot(span))
+            {
+                cursor += 1;
             }
             let span = events
                 .get(cursor)

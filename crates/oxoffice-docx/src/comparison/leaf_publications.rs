@@ -244,7 +244,7 @@ pub(super) fn restore_resolved_leaf_occurrences(
                     "resolved fragment has a foreign run owner".into(),
                 ));
             }
-            let props = direct_property(&xml[run.clone()], "rPr")?.unwrap_or_default();
+            let props = run_property_source(&xml[run.clone()])?.unwrap_or_default();
             let parent_scope = publication_parent_at(xml, start)?;
             let facts = source_root_metadata(&xml[run.clone()], &parent_scope)?;
             let scope = root_namespace_bindings(&xml[run.clone()], "r", &parent_scope)?
@@ -427,7 +427,7 @@ fn run_publication_roles(
             "typed publication selection is incomplete".into(),
         ));
     }
-    let properties = usize::from(direct_property(generated, "rPr")?.is_some());
+    let properties = usize::from(run_property_span(generated)?.is_some());
     let total = properties + run.content.len();
     let mut ordinary = vec![Vec::new(); total + 1];
     let mut comments = vec![Vec::new(); total + 1];
@@ -715,8 +715,8 @@ pub(super) fn preserve_run_source(
     if element_local_name(generated) != "r" || element_local_name(source) != "r" {
         return ids.generated(generated.to_owned());
     }
-    let raw_properties = direct_property(source, "rPr")?;
-    let generated_properties = direct_property(generated, "rPr")?;
+    let raw_properties = run_property_source(source)?;
+    let generated_properties = run_property_source(generated)?;
     let current = patch_property_source(
         original_properties,
         generated_properties.as_deref().unwrap_or(""),
@@ -739,26 +739,25 @@ pub(super) fn preserve_run_source(
             .iter()
             .map(|(key, uri)| (key, uri))
             .collect::<BTreeMap<_, _>>();
-    let current =
-        if let Some(actual) = direct_word_element_spans(&shell_source.scoped, "rPr")?.first() {
-            let scoped_open = element_opening(&shell_source.scoped)?.0;
-            let raw_open = element_opening(&shell_source.raw)?.0;
-            if shell_source.scoped[scoped_open..] != shell_source.raw[raw_open..] {
-                return Err(Error::Other(
-                    "retained run extraction changed descendant source".into(),
-                ));
-            }
-            let added = scoped_open
-                .checked_sub(raw_open)
-                .ok_or_else(|| Error::Other("retained run extraction shortened its root".into()))?;
-            restore_extracted_root(
-                &current,
-                &shell_source.raw[actual.start - added..actual.end - added],
-                &destination,
-            )?
-        } else {
-            current
-        };
+    let current = if let Some(actual) = run_property_span(&shell_source.scoped)? {
+        let scoped_open = element_opening(&shell_source.scoped)?.0;
+        let raw_open = element_opening(&shell_source.raw)?.0;
+        if shell_source.scoped[scoped_open..] != shell_source.raw[raw_open..] {
+            return Err(Error::Other(
+                "retained run extraction changed descendant source".into(),
+            ));
+        }
+        let added = scoped_open
+            .checked_sub(raw_open)
+            .ok_or_else(|| Error::Other("retained run extraction shortened its root".into()))?;
+        restore_extracted_root(
+            &current,
+            &shell_source.raw[actual.start - added..actual.end - added],
+            &destination,
+        )?
+    } else {
+        current
+    };
     let roles = run_publication_roles(
         generated,
         content_run,
@@ -767,6 +766,7 @@ pub(super) fn preserve_run_source(
         selected_typed,
     )?;
     let word = word_element_starts(generated)?;
+    let generated_property_span = run_property_span(generated)?;
     if generated_properties.is_none() && !current.is_empty() {
         output.push_str(&current);
     }
@@ -774,7 +774,9 @@ pub(super) fn preserve_run_source(
     for (span, raw_ordinal, typed_ordinal) in roles {
         output.push_str(&generated[cursor..span.start]);
         let generated_child = &generated[span.clone()];
-        if word.contains(&span.start) && element_local_name(generated_child) == "rPr" {
+        // The generated run's own properties; a `w:rPr` after its content
+        // is a raw child, restored from its source like any other.
+        if generated_property_span.as_ref() == Some(&span) {
             output.push_str(&current);
         } else {
             let actual = raw_ordinal

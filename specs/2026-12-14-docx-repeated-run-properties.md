@@ -60,12 +60,21 @@ Two differing `w:pPr` in one `w:p`: no Word evidence (the one PDF shows copy
 - Count against the run model, changed with it: the complex-field walkers
   (`field_complex.rs`: slot counting, span split; `field_rewrite.rs`:
   where a run's property shell ends) and the comparison run source
-  (`comparison/run_source.rs`). A field span split or a field publication
-  over a run with more than one leading copy falls back to the full route.
+  (`comparison/run_source.rs`, a later leading copy never a raw child's
+  source), and the comparison's run publication
+  (`comparison/leaf_publications.rs`: the run's own `w:rPr` is its leading
+  one, `run_property_span`; a copy after content is a raw child restored
+  from its source). A field span split or a field publication over a run
+  with more than one leading copy falls back to the full route.
 - Cheap mirrors: the comment-mark run split and the field-character run
   split in comparison repeat every leading copy in each piece and leave a
   trailing copy in place; a content control's display run reads only a
   leading `w:rPr`.
+- Tracked changes: `accept_all` and `reject_all` still resolve a
+  `w:rPrChange` inside a copy after content. Word ignores that copy before
+  and after, so nothing it shows changes; skipping it would leave a tracked
+  change in a file accepted or rejected whole. What Word does with it is not
+  observed.
 - Left, said in the pull request: readers of paragraph-mark, style and
   `sdtPr` properties (not a run's); `comparison/property_sources.rs`
   `direct_property`, whose run use is an equality guard between runs of one

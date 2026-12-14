@@ -30,7 +30,9 @@ pub enum RunPropertyRole {
     Trailing,
     /// A self-closing `w:rPr`: no formatting, wherever it is.
     Empty,
-    /// Any other child.
+    /// A child that starts or continues the run's content.
+    Content,
+    /// Any other child: an element of another namespace.
     Other,
 }
 
@@ -82,6 +84,7 @@ impl RunPropertyCursor {
         }
         if ends_leading_properties(start, prefixes) {
             self.content_seen = true;
+            return RunPropertyRole::Content;
         }
         RunPropertyRole::Other
     }

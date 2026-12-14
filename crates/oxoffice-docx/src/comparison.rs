@@ -155,7 +155,8 @@ use leaf_publications::{
 };
 use property_sources::{
     direct_property, modeled_control_source_spans, patch_property_source,
-    preserve_prior_property_sources, replace_property_slot, without_property_children,
+    preserve_prior_property_sources, replace_property_slot, run_property_source, run_property_span,
+    without_property_children,
 };
 use run_properties::{
     modeled_run_properties, preserve_unmodeled_run_properties, run_property_xml,
