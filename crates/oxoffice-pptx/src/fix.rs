@@ -4,7 +4,7 @@
 //! `specs/2026-12-14-validate-fix.md`.
 
 use super::validation::{
-    STORED_FRONTIER_ROOTS, STORED_PRESENTATION_ROOT_ORDER, stored_role_roots,
+    STORED_FRONTIER_ROOTS, STORED_PRESENTATION_ROOT_ORDER, refusal_issue, stored_role_roots,
     validate_presentation_bytes,
 };
 use super::*;
@@ -94,7 +94,14 @@ fn fix_presentation_bytes(bytes: &[u8]) -> Result<(Vec<u8>, FixReport)> {
         current = written.into_inner();
         fixed.extend(plan.fixed);
     }
-    let left = validate_presentation_bytes(&current)?
+    // A deck the model still refuses once its faults are fixed reports the
+    // refusal as left; one where nothing was fixed fails as validate does.
+    let issues = match validate_presentation_bytes(&current) {
+        Ok(issues) => issues,
+        Err(error) if !fixed.is_empty() => vec![refusal_issue(&error)],
+        Err(error) => return Err(error),
+    };
+    let left = issues
         .into_iter()
         .map(|issue| LeftIssue {
             kind: issue.kind().to_owned(),
@@ -270,16 +277,29 @@ fn drop_identical_copies(part: &str, xml: &[u8], plan: &mut FixPlan) -> Result<O
                 && names.values[span.name.0] == *ns
                 && names.values[span.name.1] == *local
         });
-        if !rule {
-            continue;
-        }
         let first = spans
             .iter()
             .find(|sibling| sibling.parent == Some(parent) && sibling.name == span.name)
             .map(|sibling| sibling.range.clone());
         let element = names.qualified(span.name.0, span.name.1);
         let parent_qualified = names.qualified(parent_name.0, parent_name.1);
-        if first.is_some_and(|first| xml[first] == xml[island.source.clone()]) {
+        let identical = first.is_some_and(|first| xml[first] == xml[island.source.clone()]);
+        if !rule {
+            let reason = if identical {
+                format!(
+                    "{element} holds content or an identity, not properties: a reader that \
+                     shows both copies would show less once one is dropped"
+                )
+            } else {
+                format!(
+                    "{element} is not a property element, its copies differ, and which one \
+                     PowerPoint honours is not known"
+                )
+            };
+            plan.refusals.insert((part.to_owned(), path), reason);
+            continue;
+        }
+        if identical {
             drops.push(island.source.clone());
             plan.fixed.push(FixedIssue {
                 kind: "repeated_xml_child".to_owned(),
@@ -618,8 +638,8 @@ fn left_reason(issue: &ValidationIssue, refusals: &HashMap<(String, String), Str
             .cloned()
             .unwrap_or_else(|| {
                 format!(
-                    "{element} is not a property element whose identical copies are dropped, and \
-                     which copy PowerPoint honours is not known"
+                    "{element} is not a property element of the closed list, so none of its copies \
+                     is dropped"
                 )
             }),
         ValidationIssue::MisplacedXmlChild {

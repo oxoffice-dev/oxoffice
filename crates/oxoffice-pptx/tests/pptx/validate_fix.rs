@@ -67,6 +67,39 @@ fn end_properties_twice(xml: &str) -> String {
     format!("{}{properties}{properties}{}", &xml[..end], &xml[end..])
 }
 
+/// The first `name` element written twice, identical.
+fn twice(name: &'static str) -> impl Fn(&str) -> String {
+    move |xml| {
+        let start = [" ", ">", "/"]
+            .iter()
+            .filter_map(|next| xml.find(&format!("<{name}{next}")))
+            .min()
+            .unwrap_or_else(|| panic!("a {name}"));
+        let open_end = xml[start..].find('>').unwrap() + start + 1;
+        let end = if xml[..open_end].ends_with("/>") {
+            open_end
+        } else {
+            let close = format!("</{name}>");
+            xml[start..].find(&close).unwrap() + start + close.len()
+        };
+        format!("{}{}{}", &xml[..end], &xml[start..end], &xml[end..])
+    }
+}
+
+/// `element` written twice right after the first `anchor` closes.
+fn inserted_twice(anchor: &'static str, element: &'static str) -> impl Fn(&str) -> String {
+    move |xml| {
+        let at = xml.find(anchor).unwrap_or_else(|| panic!("a {anchor}")) + anchor.len();
+        format!("{}{element}{element}{}", &xml[..at], &xml[at..])
+    }
+}
+
+/// A complete shape style.
+const STYLE: &str = "<p:style><a:lnRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:lnRef>\
+    <a:fillRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:fillRef>\
+    <a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef>\
+    <a:fontRef idx=\"minor\"><a:schemeClr val=\"tx1\"/></a:fontRef></p:style>";
+
 /// `<p:notesMasterIdLst>` moved after `<p:sldIdLst>`.
 fn notes_list_after_slides(xml: &str) -> String {
     let start = xml.find("<p:notesMasterIdLst>").unwrap();
@@ -141,6 +174,60 @@ fn rows() -> Vec<Row> {
             input: edited(&plain, &[(SLIDE, &end_properties_twice)]),
             fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
             left: &[],
+        },
+        Row {
+            name: "an identical repeat of p:spPr is dropped",
+            input: edited(&plain, &[(SLIDE, &twice("p:spPr"))]),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
+            left: &[],
+        },
+        Row {
+            name: "an identical repeat of p:style is dropped",
+            input: edited(&plain, &[(SLIDE, &inserted_twice("</p:spPr>", STYLE))]),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
+            left: &[],
+        },
+        Row {
+            name: "an identical repeat of a:avLst is dropped",
+            input: edited(&plain, &[(SLIDE, &twice("a:avLst"))]),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
+            left: &[],
+        },
+        Row {
+            name: "an identical repeat of p:clrMapOvr is dropped",
+            input: edited(&plain, &[(SLIDE, &twice("p:clrMapOvr"))]),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
+            left: &[],
+        },
+        Row {
+            name: "an identical repeat of the content p:txBody is left",
+            input: edited(&plain, &[(SLIDE, &twice("p:txBody"))]),
+            fixed: &[],
+            left: &[("repeated_xml_child", "holds content")],
+        },
+        Row {
+            name: "an identical repeat of the content p:transition is left",
+            input: edited(
+                &plain,
+                &[(SLIDE, &inserted_twice("</p:clrMapOvr>", "<p:transition/>"))],
+            ),
+            fixed: &[],
+            left: &[("repeated_xml_child", "holds content")],
+        },
+        Row {
+            name: "a part oxoffice refuses for another cause stays reported",
+            input: edited(
+                &plain,
+                &[
+                    (SLIDE, &identical),
+                    (NOTES, &|xml: &str| {
+                        xml.replace("<p:notes ", "<p:bad ")
+                            .replace("</p:notes>", "</p:bad>")
+                    }),
+                ],
+            ),
+            fixed: &[("repeated_xml_child", "drop_identical_copy", SLIDE)],
+            left: &[("invalid_xml_child", "no rewrite of the closed list")],
         },
         Row {
             name: "copies that differ are left",
@@ -267,11 +354,14 @@ mod system {
 
             // What is left is what validate reports on the output.
             let fixed_bytes = std::fs::read(&output).unwrap();
-            let reported: Vec<String> = validate_presentation_file(&output)
-                .unwrap()
-                .iter()
-                .map(ToString::to_string)
-                .collect();
+            // A part oxoffice still refuses is its refusal.
+            let reported: Vec<String> = match validate_presentation_file(&output) {
+                Ok(issues) => issues.iter().map(ToString::to_string).collect(),
+                Err(error) => vec![format!(
+                    "{} /: oxoffice cannot open the deck: {error}",
+                    NOTES
+                )],
+            };
             let left: Vec<String> = report
                 .left
                 .iter()
@@ -302,7 +392,7 @@ mod system {
             // A deck oxoffice refused (a repeated a:endParaRPr) opens once fixed.
             match texts(&row.input) {
                 Some(before) => assert_eq!(texts(&fixed_bytes), Some(before), "{}", row.name),
-                None if !row.fixed.is_empty() => {
+                None if !row.fixed.is_empty() && row.left.is_empty() => {
                     assert!(texts(&fixed_bytes).is_some(), "{}: opens", row.name);
                 }
                 None => {}
@@ -311,8 +401,16 @@ mod system {
                 assert!(fixed_bytes == row.input, "{}: a byte copy", row.name);
             }
 
-            // The fix of its own output changes nothing.
-            let second = fix_presentation_file(&output, &again).unwrap();
+            // The fix of its own output changes nothing, or fails as validate
+            // does on a deck oxoffice refuses with nothing else to report.
+            let second = match fix_presentation_file(&output, &again) {
+                Ok(second) => second,
+                Err(error) => {
+                    let refused = validate_presentation_file(&output).unwrap_err();
+                    assert_eq!(error.to_string(), refused.to_string(), "{}", row.name);
+                    continue;
+                }
+            };
             assert!(second.fixed.is_empty(), "{}: {second}", row.name);
             assert_eq!(second.left, report.left, "{}", row.name);
             assert!(

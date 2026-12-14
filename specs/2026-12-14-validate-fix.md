@@ -155,6 +155,10 @@ the frontier scan `validate` runs, so a repeat `validate` does not report is
 not touched. A deck whose part the model refuses (`a:endParaRPr` or `p:spPr`
 written twice: `MalformedPart`) made `validate` fail before; it now reports
 the frontier faults of the stored parts in that case, and the fix opens it.
+The refusal itself stays in the report (an `invalid_xml_child` at the root of
+the part it names) unless a frontier fault of that same part explains it, so
+fixing the faults never hides another cause; when the fixed deck is still
+refused, the fix writes it and reports the refusal as left.
 
 A misplaced property element alone is never moved: Word ignores a lone
 `w:rPr` written after the run's content (survey), so moving one would change

@@ -324,13 +324,48 @@ pub(super) fn validate_presentation_bytes(bytes: &[u8]) -> Result<Vec<Validation
         Err(error) => {
             // A part the model refuses (an `a:endParaRPr` written twice)
             // still reports its frontier faults, read from its stored bytes.
-            issues.extend(stored_frontier_issues(&stored));
+            let frontier = stored_frontier_issues(&stored);
+            // The refusal stays in the report unless a frontier fault of the
+            // part it names explains it, so fixing the faults does not hide
+            // another cause.
+            let refused = match &error {
+                Error::MalformedPart { part_name, .. } => Some(part_name.as_str()),
+                _ => None,
+            };
+            let explained = refused.is_some_and(|refused| {
+                frontier.iter().any(|issue| {
+                    matches!(
+                        issue,
+                        ValidationIssue::RepeatedXmlChild { part, .. }
+                            | ValidationIssue::MisplacedXmlChild { part, .. }
+                            if part == refused
+                    )
+                })
+            });
+            if !frontier.is_empty() && !explained {
+                issues.push(refusal_issue(&error));
+            }
+            issues.extend(frontier);
             if issues.is_empty() {
                 Err(error)
             } else {
                 Ok(issues)
             }
         }
+    }
+}
+
+/// The model's refusal of a stored deck as an issue of the report, so a
+/// report of other faults does not hide it.
+pub(super) fn refusal_issue(error: &Error) -> ValidationIssue {
+    let part = match error {
+        Error::MalformedPart { part_name, .. } => part_name.clone(),
+        _ => "/".to_owned(),
+    };
+    ValidationIssue::InvalidXmlChild {
+        part,
+        path: "/".to_owned(),
+        message: format!("oxoffice cannot open the deck: {error}"),
     }
 }
 
