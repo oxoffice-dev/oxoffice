@@ -1106,6 +1106,24 @@ fn a_value_set_on_a_prompt_takes_the_run_properties_of_the_control() {
             way(by_form)
         );
     }
+    // A display run whose `w:rPr` follows its text, which Word does not
+    // apply: the control's properties go first, where Word reads them.
+    let trailing = PROMPTING.replace(
+        r#"<w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t>Type your name</w:t></w:r>"#,
+        r#"<w:r><w:t>Type your name</w:t><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr></w:r>"#,
+    );
+    assert_ne!(trailing, PROMPTING);
+    for by_form in [false, true] {
+        let mut doc = doc_with_body(&trailing);
+        set_value(&mut doc, "name", "Ada Lovelace", by_form);
+        let doc = reopen(&mut doc);
+        assert_eq!(
+            run_formatting(&doc)[1],
+            ("Ada Lovelace".to_owned(), None, Some(true), None),
+            "{}: a w:rPr after the display text",
+            way(by_form)
+        );
+    }
     // Run properties under a prefix the control declares: the value's run,
     // outside the control's properties, needs the declaration too.
     let prefixed = PROMPTING.replace(

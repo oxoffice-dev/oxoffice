@@ -71,6 +71,7 @@ fn complex_field_events(
     // an empty text item when the next modelled child is a symbol or
     // deleted text.
     let mut empty_mark: Option<usize> = None;
+    let mut property_cursor = super::RunPropertyCursor::default();
     loop {
         let before = reader.buffer_position() as usize;
         let ordinal = boundaries.len() - 1;
@@ -96,8 +97,20 @@ fn complex_field_events(
         let name = root.name();
         // The run reader keeps one child slot for properties it models and
         // skips any other `w:rPr`, self-closing or written empty.
-        let property_element = is_word_element(name.as_ref(), b"rPr", &prefixes);
-        let properties = property_element && !empty && run.properties.is_some();
+        let role = property_cursor.next(&root, &prefixes, empty);
+        let property_element = matches!(
+            role,
+            super::RunPropertyRole::Leading { .. } | super::RunPropertyRole::Empty
+        );
+        // Only the first copy before content holds the slot; a copy after
+        // content is a raw child, as the run reader keeps it.
+        let properties =
+            role == (super::RunPropertyRole::Leading { index: 0 }) && run.properties.is_some();
+        if matches!(role, super::RunPropertyRole::Leading { index } if index > 0) {
+            // The run reads its copies merged: no one source span publishes
+            // its properties.
+            sources = None;
+        }
         if property_element && !properties {
             if !empty {
                 reader.read_to_end_into(root.name(), &mut Vec::new())?;
@@ -2957,18 +2970,28 @@ pub(super) fn field_span_parts(
         let run = runs.len();
         runs.push((run_start, None, 0..0));
         let mut children = 0usize;
+        let mut property_cursor = super::RunPropertyCursor::default();
         loop {
             buffer.clear();
             let child_start = reader.buffer_position() as usize;
             let kind = match reader.read_event_into(&mut buffer)? {
                 Event::Start(child) => {
                     let prefixes = word_prefixes_at(&child, &run_prefixes)?;
-                    let kind = field_span_child_kind(&child, &prefixes);
+                    let kind = match property_cursor.next(&child, &prefixes, false) {
+                        // Copies read merged have no one span to repeat.
+                        super::RunPropertyRole::Leading { index } if index > 0 => {
+                            return Ok(None);
+                        }
+                        // Word does not read it: it stays a child where it is.
+                        super::RunPropertyRole::Trailing => FieldSpanChild::Other,
+                        _ => field_span_child_kind(&child, &prefixes),
+                    };
                     reader.read_to_end_into(child.name(), &mut Vec::new())?;
                     kind
                 }
                 Event::Empty(child) => {
                     let prefixes = word_prefixes_at(&child, &run_prefixes)?;
+                    property_cursor.next(&child, &prefixes, true);
                     field_span_child_kind(&child, &prefixes)
                 }
                 Event::End(_) => {

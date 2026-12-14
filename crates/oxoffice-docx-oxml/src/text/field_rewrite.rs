@@ -1337,6 +1337,10 @@ pub(super) fn cached_field_source(
     let mut depth = 0usize;
     let mut simple_open = None;
     let mut simple_close = None;
+    // A `w:rPr` after the run's content is not its properties: the shell
+    // ends after the copies before content.
+    let mut run_properties = super::RunPropertyCursor::default();
+    let mut trailing_properties = false;
     loop {
         let start = reader.buffer_position() as usize;
         let event = reader.read_event_into(&mut buffer)?;
@@ -1354,6 +1358,11 @@ pub(super) fn cached_field_source(
                 if word_run {
                     current_run = Some(physical_runs.len());
                     physical_runs.push((start, event_end, event_end, event_end, event_end));
+                    run_properties = super::RunPropertyCursor::default();
+                }
+                if contexts.len() == 1 && contexts.last().is_some_and(|context| context.word_run) {
+                    trailing_properties = run_properties.next(&element, &prefixes, empty)
+                        == super::RunPropertyRole::Trailing;
                 }
                 if contexts.is_empty()
                     && is_word_element(element.name().as_ref(), b"fldSimple", &prefixes)
@@ -1394,6 +1403,7 @@ pub(super) fn cached_field_source(
                     if contexts.len() == 1
                         && contexts.last().is_some_and(|context| context.word_run)
                         && is_word_element(element.name().as_ref(), b"rPr", &prefixes)
+                        && !trailing_properties
                         && let Some(run) = current_run
                     {
                         physical_runs[run].2 = event_end;
@@ -1413,6 +1423,7 @@ pub(super) fn cached_field_source(
                 if contexts.len() == 1
                     && contexts.last().is_some_and(|context| context.word_run)
                     && is_word_element(element.name().as_ref(), b"rPr", &context.prefixes)
+                    && !trailing_properties
                     && let Some(run) = current_run
                 {
                     physical_runs[run].2 = event_end;

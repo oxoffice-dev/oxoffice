@@ -132,10 +132,13 @@ fn plan_fixes(bytes: &[u8]) -> Result<FixPlan> {
             });
         }
         for PlacedElement { range, path } in rewrites.identical_copies {
-            let name = xml
-                .get(range.clone())
-                .and_then(|element| oxoffice_core::xml_element::start_tag(element).ok())
-                .map_or_else(|| "the property element".to_owned(), |tag| tag.name);
+            // Named as the path names it, whatever prefix the part writes.
+            let name = path
+                .rsplit('/')
+                .next()
+                .and_then(|last| last.split('[').next())
+                .unwrap_or("the property element")
+                .to_owned();
             fixed.push(FixedIssue {
                 kind: "repeated_xml_child".to_owned(),
                 rewrite: "drop_identical_copy",

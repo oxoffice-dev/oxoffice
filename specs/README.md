@@ -168,3 +168,4 @@ dependency bumps and documentation.
 | 2026-12-12 | [Package maps shared fragment by fragment](2026-12-12-opc-shared-part-maps.md) | accepted |
 | 2026-12-14 | [`validate --fix`: rewrite the faults of form that cannot change what a file shows](2026-12-14-validate-fix.md) | accepted |
 | 2026-12-14 | [docx `validate --fix`, and why xlsx has none](2026-12-14-docx-validate-fix.md) | accepted |
+| 2026-12-14 | [docx: a run's `w:rPr` written twice or after its content, read as Word reads it](2026-12-14-docx-repeated-run-properties.md) | accepted |

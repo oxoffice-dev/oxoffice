@@ -36,3 +36,15 @@ def test_a_tracked_insertion_lists_the_runs_of_its_simple_field():
     doc = report_with(INSERTED_FIELD)
     paragraph = next(p for p in doc.paragraphs if p.text == "B12C")
     assert [run.text for run in paragraph.runs] == ["B", "12", "C"]
+
+
+def test_run_properties_read_as_word_reads_them():
+    """The w:rPr copies before a run's content read merged, a later copy winning; a w:rPr after the content is
+    not read, as Word prints them."""
+    doc = report_with(
+        '<w:p><w:r><w:rPr><w:color w:val="0563C1"/><w:sz w:val="22"/></w:rPr><w:rPr><w:sz w:val="18"/></w:rPr>'
+        '<w:t>merged</w:t></w:r><w:r><w:t>trailing</w:t><w:rPr><w:b/><w:sz w:val="18"/></w:rPr></w:r></w:p>'
+    )
+    merged, trailing = next(p for p in doc.paragraphs if p.text == "mergedtrailing").runs
+    assert (str(merged.font.color.rgb), merged.font.size.pt) == ("0563C1", 9.0)
+    assert (trailing.font.bold, trailing.font.size) == (None, None)

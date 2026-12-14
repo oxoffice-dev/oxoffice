@@ -389,7 +389,7 @@ fn take_display_prompt_properties(
     let elems = index_elements(xml)?;
     let sdt = find_sdt(&elems, sdt_start)?;
     let run = display_run_of(&elems, text_start)?;
-    let run_properties = direct_child(&elems, run.id, true, false, b"rPr");
+    let run_properties = leading_run_properties(&elems, run.id);
     let style = run_properties
         .and_then(|properties| direct_child(&elems, properties.id, true, false, b"rStyle"));
     let styled = style
@@ -533,7 +533,7 @@ fn apply_display_font(xml: &mut Vec<u8>, text_start: usize, font: &str) -> Resul
     let elems = index_elements(xml)?;
     let run = display_run_of(&elems, text_start)?;
     let run_start = run.range.start;
-    let properties = direct_child(&elems, run.id, true, false, b"rPr");
+    let properties = leading_run_properties(&elems, run.id);
     if properties.is_none() {
         let markup = display_font_properties(font);
         let at = run.open_end;
@@ -552,7 +552,7 @@ fn apply_display_font(xml: &mut Vec<u8>, text_start: usize, font: &str) -> Resul
         .iter()
         .find(|elem| elem.word && elem.local == b"r" && elem.range.start == run_start)
         .ok_or_else(|| form_fault("stale form target"))?;
-    let properties = direct_child(&elems, run.id, true, false, b"rPr")
+    let properties = leading_run_properties(&elems, run.id)
         .ok_or_else(|| form_fault("content control has no typed text display location"))?;
     let fonts = direct_child(&elems, properties.id, true, false, b"rFonts")
         .ok_or_else(|| form_fault("content control has no typed text display location"))?;
@@ -684,4 +684,19 @@ fn find_sdt(elems: &[XmlElem], start: usize) -> Result<&XmlElem> {
         .iter()
         .find(|elem| elem.word && elem.local == b"sdt" && elem.range.start == start)
         .ok_or_else(|| form_fault("stale form target"))
+}
+
+/// The `w:rPr` of a run that Word reads: the first one written before the
+/// run's content (the run reader's rule, `run_property_copies`). A copy
+/// after content is not the run's properties.
+fn leading_run_properties(elems: &[XmlElem], run: usize) -> Option<&XmlElem> {
+    for child in direct_children(elems, run) {
+        if child.word && child.local.as_slice() == b"rPr" {
+            return Some(child);
+        }
+        if child.word || child.local.as_slice() == b"AlternateContent" {
+            return None;
+        }
+    }
+    None
 }

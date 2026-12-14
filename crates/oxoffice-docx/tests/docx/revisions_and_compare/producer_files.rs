@@ -157,3 +157,134 @@ fn a_changed_run_keeps_its_unmodelled_child_as_written_when_the_roots_declare_ot
         );
     }
 }
+
+#[test]
+fn runs_with_properties_written_twice_or_after_their_content_compare() {
+    // Word reads a run's `w:rPr` copies before its content merged and
+    // ignores one after it. (original run, edited run): each compares, its
+    // redline accepts to what the edited file shows and rejects to what the
+    // original shows, a copy after content kept after it.
+    let trailing = |text: &str| format!(r#"<w:r><w:t>{text}</w:t><w:rPr><w:b/></w:rPr></w:r>"#);
+    let doubled = |text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:color w:val="0563C1"/></w:rPr><w:rPr><w:b/></w:rPr><w:lastRenderedPageBreak/><w:t>{text}</w:t></w:r>"#
+        )
+    };
+    let rows = [
+        (trailing("hello world"), trailing("hello there")),
+        (
+            trailing("hello world"),
+            "<w:r><w:t>hello there</w:t></w:r>".to_owned(),
+        ),
+        (
+            "<w:r><w:t>hello world</w:t></w:r>".to_owned(),
+            trailing("hello there"),
+        ),
+        (
+            trailing("hello world"),
+            "<w:r><w:rPr><w:b/></w:rPr><w:t>hello world</w:t></w:r>".to_owned(),
+        ),
+        (doubled("hello world"), doubled("hello there")),
+    ];
+    // What Word shows of the paragraph's run, and whether a `w:rPr` follows
+    // its text.
+    let seen = |doc: &mut Document| {
+        let paragraph = doc.paragraph(0).unwrap();
+        let run = paragraph.run(0).unwrap();
+        let shown = (
+            paragraph.text(),
+            run.is_bold(),
+            run.color().map(str::to_owned),
+        );
+        (shown, main_xml(doc).contains("</w:t><w:rPr>"))
+    };
+    for (original, edited) in rows {
+        let paragraph = |run: &str| doc_with_body(&format!("<w:p>{run}</w:p>"));
+        let mut doc = redline(paragraph(&original), &paragraph(&edited));
+        assert_eq!(
+            seen(&mut accepted(&mut doc)),
+            seen(&mut paragraph(&edited)),
+            "{edited}"
+        );
+        assert_eq!(
+            seen(&mut rejected(&mut doc)),
+            seen(&mut paragraph(&original)),
+            "{original}"
+        );
+    }
+}
+
+#[test]
+fn comments_and_fields_on_runs_with_repeated_or_trailing_properties_compare() {
+    // (case, original, edited): the redline accepts to what the edited file
+    // shows and rejects to what the original shows, character by character,
+    // a comment and a field included. Word reads a run's `w:rPr` copies
+    // before its content merged and ignores one after it.
+    const COPIES: &str = r#"<w:rPr><w:color w:val="0563C1"/></w:rPr><w:rPr><w:b/></w:rPr>"#;
+    const SENTENCE: &str = "The quick brown fox jumps over the lazy dog";
+    let sentence = |run: &str| doc_with_body(&format!("<w:p>{run}</w:p>"));
+    let trailing = format!(r#"<w:r><w:t>{SENTENCE}</w:t><w:rPr><w:b/></w:rPr></w:r>"#);
+    let doubled = format!(r#"<w:r>{COPIES}<w:t>{SENTENCE}</w:t></w:r>"#);
+    let commented = |run: &str| {
+        let mut doc = sentence(run);
+        doc.add_comment_on_text("fox", "Ada", "Note.", Default::default())
+            .unwrap();
+        reopen(&mut doc)
+    };
+    let field = |result: &str| {
+        let runs = [
+            r#"<w:fldChar w:fldCharType="begin"/>"#.to_owned(),
+            r#"<w:instrText xml:space="preserve"> PAGE </w:instrText>"#.to_owned(),
+            r#"<w:fldChar w:fldCharType="separate"/>"#.to_owned(),
+            format!("<w:t>{result}</w:t>"),
+            r#"<w:fldChar w:fldCharType="end"/>"#.to_owned(),
+            r#"<w:t xml:space="preserve"> pages</w:t>"#.to_owned(),
+        ];
+        sentence(
+            &runs
+                .iter()
+                .map(|inner| format!("<w:r>{COPIES}{inner}</w:r>"))
+                .collect::<String>(),
+        )
+    };
+    let rows = [
+        (
+            "a comment on a run with a w:rPr after its text",
+            sentence(&trailing),
+            commented(&trailing),
+        ),
+        (
+            "a comment on a run with two w:rPr",
+            sentence(&doubled),
+            commented(&doubled),
+        ),
+        ("a field whose runs hold two w:rPr", field("1"), field("2")),
+    ];
+    // Each character of the first paragraph with the formatting Word shows.
+    let shown = |doc: &Document| {
+        let paragraph = doc.paragraph(0).unwrap();
+        (0..paragraph.run_count())
+            .flat_map(|index| {
+                let run = paragraph.run(index).unwrap();
+                let format = (run.is_bold(), run.color().map(str::to_owned));
+                run.text()
+                    .chars()
+                    .map(move |character| (character, format.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    for (case, original, edited) in rows {
+        let before = shown(&original);
+        let mut doc = redline(original, &edited);
+        let accepted = accepted(&mut doc);
+        assert_eq!(shown(&accepted), shown(&edited), "{case}");
+        assert_eq!(accepted.comments().len(), edited.comments().len(), "{case}");
+        assert_eq!(
+            field_instructions(&accepted),
+            field_instructions(&edited),
+            "{case}"
+        );
+        assert_eq!(shown(&rejected(&mut doc)), before, "{case}");
+    }
+}
