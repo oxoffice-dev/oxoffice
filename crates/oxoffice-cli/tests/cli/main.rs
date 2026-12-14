@@ -34,6 +34,7 @@ mod pptx_duplicate_comments;
 mod pptx_footer_and_import;
 mod pptx_google_slides;
 mod pptx_shapes;
+mod pptx_validate_fix;
 mod render_left_out;
 mod render_views;
 mod replace_pairs;

@@ -307,6 +307,24 @@ tight = [(f.slide_index + 1, f.name) for f in prs.text_layout(width_factor=0.95)
 print(tight)                                  # frames that would overflow in a 5 % narrower box
 ```
 
+## Fix what validate reports and PowerPoint tolerates
+
+A paragraph that writes its properties twice, or a list of `ppt/presentation.xml` out of the schema's order, is
+reported by `validate` though PowerPoint opens the deck. `--fix` writes a new file with the faults a closed list of
+rewrites fixes without changing what the deck shows, and says what it left and why.
+
+```bash
+oxoffice pptx validate deck.pptx --fix -o deck.fixed.pptx   # Fixed lines on stdout, Left lines on stderr, exit 1 if any is left
+oxoffice pptx validate deck.fixed.pptx                      # reports exactly the Left lines
+```
+
+```python
+import oxoffice.pptx
+report = oxoffice.pptx.fix_file("deck.pptx", "deck.fixed.pptx")   # never the input; save an edited deck first
+for issue in report.left:
+    print(issue.kind, issue.reason)
+```
+
 ## A deck from a .potx template
 
 ```python

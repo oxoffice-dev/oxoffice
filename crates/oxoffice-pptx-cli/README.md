@@ -30,6 +30,13 @@ overrides, and the parsed-model issues. It is not a full schema validator.
 `validate --json` writes a schema-1 record instead of the plain report: `file`,
 `valid`, `errors`, every issue as the plain report prints it (each one fails
 the file), and `warnings`, always empty for a deck. The exit status is the same.
+`validate --fix -o OUT` writes OUT, never the input, with the faults of form a
+closed list of rewrites fixes without changing what the deck shows (an
+identical copy of a property element dropped, the `p:presentation` children
+put in the schema's order), prints one `Fixed` line per fix and one `Left`
+line per issue `validate` still reports on OUT, with why it was left
+(`--json`: `file`, `output`, `valid`, `fixed`, `left`), and exits 1 when
+anything is left.
 
 `diff` compares the text of each slide through a longest common subsequence: a
 slide only the first deck holds prints a `-` line, one only the second holds a

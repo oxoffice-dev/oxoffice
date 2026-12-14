@@ -337,12 +337,29 @@ enum Command {
     ///
     /// Each issue is one sentence on stdout, and any issue exits 1.
     ///
-    /// Python: `Presentation.validate`.
+    /// With `--fix -o OUT`, writes OUT with the faults of form a closed list
+    /// of rewrites fixes without changing what the deck shows: a repeated
+    /// property element that is an identical copy of the first in its parent
+    /// is dropped (`a:pPr`, `a:endParaRPr`, `p:spPr`, `p:style`, `a:avLst`,
+    /// `p:clrMapOvr`), a notes master on a slide master's theme part gets its
+    /// own copy of it, and the children of `p:presentation` are put in the
+    /// schema's order. Every other byte is kept; OUT is never the input. It
+    /// prints one `Fixed` line per fix and one `Left` line per issue
+    /// `validate` still reports on OUT, with why it was left; the exit status
+    /// is 1 when anything is left.
+    ///
+    /// Python: `Presentation.validate`, `fix_file`.
     Validate {
         file: PathBuf,
         /// Output the verdict and the issues as schema-1 JSON
         #[arg(long)]
         json: bool,
+        /// Write the deck with the faults of form fixed to `-o OUT`
+        #[arg(long, requires = "output")]
+        fix: bool,
+        /// The fixed deck, a new file (with `--fix`)
+        #[arg(long, short = 'o', requires = "fix")]
+        output: Option<PathBuf>,
     },
     /// Render selected slides to image files
     ///
@@ -882,8 +899,15 @@ pub fn run(cli: Cli) {
         }
     }
 
-    if let Command::Validate { file, json } = &cli.command {
-        match commands::validate(file, *json) {
+    if let Command::Validate {
+        file, json, output, ..
+    } = &cli.command
+    {
+        let verdict = match output {
+            Some(output) => commands::validate_fix(file, output, *json),
+            None => commands::validate(file, *json),
+        };
+        match verdict {
             Ok(true) => return,
             Ok(false) => process::exit(1),
             Err(error) => {

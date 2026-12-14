@@ -512,6 +512,72 @@ class ValidationIssue:
         """The line ``oxoffice pptx validate`` prints for the issue; ``str(issue)`` is the same text."""
 
 
+@_final
+class FixedIssue:
+    """One fault ``fix_file`` fixed, with the rewrite of the closed list that fixed it."""
+
+    def __new__(cls, *, _private: _Never) -> FixedIssue: ...
+    @property
+    def kind(self) -> str:
+        """The kind ``validate`` gives the fault, such as ``"repeated_xml_child"``."""
+    @property
+    def rewrite(self) -> str:
+        """The rewrite that fixed it: ``"drop_identical_copy"``, ``"give_master_own_theme"`` or ``"move_to_schema_place"``."""
+    @property
+    def part(self) -> str:
+        """The part the fault was in, such as ``"/ppt/slides/slide1.xml"``."""
+    @property
+    def path(self) -> str:
+        """The place ``validate`` printed for the fault, in the input."""
+    @property
+    def message(self) -> str:
+        """What the rewrite did, one sentence."""
+
+@_final
+class LeftIssue:
+    """One issue ``validate`` still reports on the file ``fix_file`` wrote, and why no rewrite fixed it."""
+
+    def __new__(cls, *, _private: _Never) -> LeftIssue: ...
+    @property
+    def kind(self) -> str:
+        """The kind ``validate`` gives the issue."""
+    @property
+    def message(self) -> str:
+        """The line ``oxoffice pptx validate`` prints for it on the written file."""
+    @property
+    def reason(self) -> str:
+        """Why it was left, one clause."""
+
+@_final
+class FixReport:
+    """What ``fix_file`` did: the faults it fixed, then exactly the issues ``validate`` reports on the file it wrote.
+    ``str(report)`` is one line per issue, as ``oxoffice pptx validate --fix`` prints them.
+    """
+
+    def __new__(cls, *, _private: _Never) -> FixReport: ...
+    @property
+    def fixed(self) -> tuple[FixedIssue, ...]:
+        """The faults fixed, as ``FixedIssue`` values, in the order of the parts and of the places in them."""
+    @property
+    def left(self) -> tuple[LeftIssue, ...]:
+        """The issues ``validate`` reports on the written file, as ``LeftIssue`` values, in its order."""
+    @property
+    def valid(self) -> bool:
+        """Whether nothing is left: ``validate`` passes the written file."""
+
+def fix_file(input: _Path, output: _Path) -> FixReport:
+    """Write to ``output`` the deck stored at ``input`` with the faults of form ``validate`` reports fixed by a closed
+    list of rewrites that cannot change what the deck shows, and return a ``FixReport``: what was fixed, and what
+    ``validate`` still reports on ``output``, each with why it was left. The command is ``oxoffice pptx validate
+    --fix``.
+
+    It works on the stored file, never through a ``Presentation``: save an edited deck first. A repeated property
+    element that is an identical copy of the first in its parent is dropped (``a:pPr`` and ``a:endParaRPr`` in a
+    paragraph, ``p:spPr`` and ``p:style`` in a shape, ``a:avLst``, ``p:clrMapOvr``), a notes master on a slide
+    master's theme part gets its own copy of it, and the children of ``p:presentation`` are put in the schema's order. Every other byte is kept, and a deck with nothing to fix is
+    copied as it is. ``output`` naming the file ``input`` names raises ``PackageError`` before anything is read.
+    """
+
 _FontKind = _Literal["regular", "bold", "italic", "bold_italic"]
 _FontInput = bytes | str | _os.PathLike[str] | _BinaryIO
 
@@ -924,7 +990,9 @@ class Presentation:
 
         The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to, and
         ``shared_master_theme``, a notes master and a slide master that relate to one theme part (PowerPoint asks to repair
-        such a deck when the notes master list comes before the slide list).
+        such a deck when the notes master list comes before the slide list), and ``repeated_xml_child`` and
+        ``misplaced_xml_child``, an element written twice or out of its place, which PowerPoint opens: ``fix_file``
+        fixes those it can without changing what the deck shows.
         """
     def convert_comments(self, format: _Literal["classic"]) -> tuple[ConvertedComment, ...]:
         """Converts every modern comment to a classic one (the format PowerPoint 2007 to 2019 wrote), for Google Slides,

@@ -4,6 +4,7 @@ overwrite_source=True, and saves anywhere else as before."""
 import io
 import os
 import shutil
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -132,3 +133,29 @@ def test_overwrite_source_refuses_a_source_someone_else_changed(tmp_path, module
     with pytest.raises(module.PackageError, match="changed since"):
         opened.save(path, overwrite_source=True)
     assert path.read_bytes().endswith(b"\0")
+
+
+def test_fix_file_writes_a_new_file_and_reports_what_it_fixed(deck, tmp_path):
+    faulty = tmp_path / "faulty.pptx"
+    with zipfile.ZipFile(deck) as old, zipfile.ZipFile(faulty, "w") as new:
+        for info in old.infolist():
+            data = old.read(info.filename)
+            if info.filename == "ppt/slides/slide1.xml":
+                data = data.replace(b"<a:p><a:r>", b'<a:p><a:pPr algn="l"/><a:r>', 1)
+                data = data.replace(b"</a:r></a:p>", b'</a:r><a:pPr algn="l"/></a:p>', 1)
+            new.writestr(info, data)
+    assert [issue.kind for issue in oxpptx.Presentation(faulty).validate()] == ["repeated_xml_child"]
+
+    fixed = tmp_path / "fixed.pptx"
+    report = oxpptx.fix_file(faulty, fixed)
+    assert isinstance(report, oxpptx.FixReport) and report.valid and report.left == ()
+    (issue,) = report.fixed
+    assert isinstance(issue, oxpptx.FixedIssue)
+    assert (issue.kind, issue.rewrite, issue.part) == ("repeated_xml_child", "drop_identical_copy", "/ppt/slides/slide1.xml")
+    assert str(report) == str(issue) == f"Fixed /ppt/slides/slide1.xml {issue.path}: {issue.message}"
+    assert oxpptx.Presentation(fixed).validate() == ()
+
+    before = faulty.read_bytes()
+    with pytest.raises(oxpptx.PackageError, match="the file it is read from"):
+        oxpptx.fix_file(faulty, str(faulty))
+    assert faulty.read_bytes() == before

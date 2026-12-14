@@ -204,6 +204,10 @@ mod validation;
 use validation::relationship_requires_xml_reference;
 pub use validation::{ValidationIssue, validate_presentation_file};
 
+mod fix;
+pub use fix::fix_presentation_file;
+pub use oxoffice_core::fix::{FixReport, FixedIssue, LeftIssue};
+
 mod open;
 mod package;
 
@@ -376,6 +380,12 @@ pub enum Error {
         path.display()
     )]
     OverwritesSource { path: PathBuf },
+
+    #[error(
+        "refusing to write the fixed deck over {}, the file it is read from: name a new file",
+        path.display()
+    )]
+    FixOverwritesInput { path: PathBuf },
 
     #[error(
         "refusing to save over {}: the file changed since this presentation was opened; open it again and redo the edits",
@@ -811,6 +821,18 @@ struct PptXmlIsland {
     source: std::ops::Range<usize>,
     meaning: std::ops::Range<usize>,
     message: &'static str,
+    /// Which order or multiplicity fault the island is, when it is one.
+    fault: Option<PptXmlOrderFault>,
+}
+/// An order or multiplicity fault of the finite XML grammar.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PptXmlOrderFault {
+    /// A child whose name already came among its siblings, in a slot that
+    /// holds one.
+    Repeated,
+    /// A child after a sibling the schema puts after it: the interned
+    /// namespace and local name of that sibling.
+    Misplaced { after: (usize, usize) },
 }
 #[derive(Default)]
 struct PptXmlFrontiers {

@@ -926,6 +926,20 @@ pub fn validate(file: &Path, as_json: bool) -> Result<bool> {
     Ok(issues.is_empty())
 }
 
+/// `validate --fix -o OUT`: writes the fixed deck and prints what was fixed
+/// and what was left; true when nothing is left.
+pub fn validate_fix(file: &Path, output: &Path, as_json: bool) -> Result<bool> {
+    let report = oxoffice_pptx::fix_presentation_file(file, output)?;
+    Ok(oxoffice_cli_support::print_fix_report(
+        file,
+        output,
+        &report,
+        as_json,
+        &mut io::stdout(),
+        &mut io::stderr(),
+    )?)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render(
     file: &Path,

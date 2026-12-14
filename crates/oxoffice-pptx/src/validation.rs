@@ -73,6 +73,32 @@ pub enum ValidationIssue {
         path: String,
         message: String,
     },
+    /// An element written again among its siblings, in a slot of the schema
+    /// that holds one (`a:pPr` twice in one `a:p`). Report-only: PowerPoint
+    /// opens such a file; `oxoffice pptx validate --fix` drops a repeat that
+    /// is an identical copy of a property element.
+    RepeatedXmlChild {
+        part: String,
+        path: String,
+        /// The element written again, as `a:pPr`.
+        element: String,
+        /// Its parent, as `a:p`.
+        parent: String,
+    },
+    /// An element after a sibling the schema puts after it
+    /// (`p:notesMasterIdLst` after `p:sldIdLst`). Report-only: PowerPoint
+    /// opens such a file; `oxoffice pptx validate --fix` moves the children
+    /// of `p:presentation` to the schema's places.
+    MisplacedXmlChild {
+        part: String,
+        path: String,
+        /// The element out of place, as `p:notesMasterIdLst`.
+        element: String,
+        /// Its parent, as `p:presentation`.
+        parent: String,
+        /// The sibling it comes after, which the schema puts after it.
+        after: String,
+    },
 }
 
 impl ValidationIssue {
@@ -95,6 +121,8 @@ impl ValidationIssue {
             Self::SharedSlidePart { .. } => "shared_slide_part",
             Self::SharedMasterTheme { .. } => "shared_master_theme",
             Self::InvalidXmlChild { .. } => "invalid_xml_child",
+            Self::RepeatedXmlChild { .. } => "repeated_xml_child",
+            Self::MisplacedXmlChild { .. } => "misplaced_xml_child",
         }
     }
 
@@ -107,6 +135,8 @@ impl ValidationIssue {
         matches!(
             self,
             Self::InvalidXmlChild { .. }
+                | Self::RepeatedXmlChild { .. }
+                | Self::MisplacedXmlChild { .. }
                 | Self::SharedSlidePart { .. }
                 | Self::SharedMasterTheme { .. }
         )
@@ -189,6 +219,27 @@ impl std::fmt::Display for ValidationIssue {
                 path,
                 message,
             } => write!(f, "{part} {path}: {message}"),
+            Self::RepeatedXmlChild {
+                part,
+                path,
+                element,
+                parent,
+            } => write!(
+                f,
+                "{part} {path}: {element} is written more than once in its {parent}, \
+                 where the schema allows one"
+            ),
+            Self::MisplacedXmlChild {
+                part,
+                path,
+                element,
+                parent,
+                after,
+            } => write!(
+                f,
+                "{part} {path}: {element} comes after {after} in {parent}, \
+                 where the schema puts it before"
+            ),
         }
     }
 }
@@ -204,7 +255,7 @@ impl std::fmt::Display for ValidationIssue {
 /// The SDK 3.0.1 p:presentation direct-child sequence. Each child is a
 /// singleton slot. This is the pinned generated particle, not the older API
 /// remarks that also list smartTags, and it deliberately includes p:kinsoku.
-const STORED_PRESENTATION_ROOT_ORDER: [&str; 14] = [
+pub(super) const STORED_PRESENTATION_ROOT_ORDER: [&str; 14] = [
     "sldMasterIdLst",
     "notesMasterIdLst",
     "handoutMasterIdLst",
@@ -237,7 +288,7 @@ pub fn validate_presentation_file<P: AsRef<Path>>(path: P) -> Result<Vec<Validat
 
 /// The check of [`validate_presentation_file`] on the bytes of a package: one
 /// code path behind `oxoffice pptx validate` and [`Presentation::validate_saved`].
-fn validate_presentation_bytes(bytes: &[u8]) -> Result<Vec<ValidationIssue>> {
+pub(super) fn validate_presentation_bytes(bytes: &[u8]) -> Result<Vec<ValidationIssue>> {
     let package = match OpcPackage::from_reader(Cursor::new(bytes)) {
         Ok(package) => package,
         Err(OpcError::InvalidXmlCharacter {
@@ -258,6 +309,9 @@ fn validate_presentation_bytes(bytes: &[u8]) -> Result<Vec<ValidationIssue>> {
         Err(error) => return Err(error.into()),
     };
     let mut issues = stored_package_issues(bytes, &package);
+    // The package shares its parts with this copy, so keeping it costs the
+    // maps' pointers.
+    let stored = package.clone();
     match Presentation::from_read_package(package) {
         Ok(presentation) => {
             for issue in presentation.validate() {
@@ -267,9 +321,91 @@ fn validate_presentation_bytes(bytes: &[u8]) -> Result<Vec<ValidationIssue>> {
             }
             Ok(issues)
         }
-        Err(error) if issues.is_empty() => Err(error),
-        Err(_) => Ok(issues),
+        Err(error) => {
+            // A part the model refuses (an `a:endParaRPr` written twice)
+            // still reports its frontier faults, read from its stored bytes.
+            let frontier = stored_frontier_issues(&stored);
+            // The refusal stays in the report unless a frontier fault of the
+            // part it names explains it, so fixing the faults does not hide
+            // another cause.
+            let refused = match &error {
+                Error::MalformedPart { part_name, .. } => Some(part_name.as_str()),
+                _ => None,
+            };
+            let explained = refused.is_some_and(|refused| {
+                frontier.iter().any(|issue| {
+                    matches!(
+                        issue,
+                        ValidationIssue::RepeatedXmlChild { part, .. }
+                            | ValidationIssue::MisplacedXmlChild { part, .. }
+                            if part == refused
+                    )
+                })
+            });
+            if !frontier.is_empty() && !explained {
+                issues.push(refusal_issue(&error));
+            }
+            issues.extend(frontier);
+            if issues.is_empty() {
+                Err(error)
+            } else {
+                Ok(issues)
+            }
+        }
     }
+}
+
+/// The model's refusal of a stored deck as an issue of the report, so a
+/// report of other faults does not hide it.
+pub(super) fn refusal_issue(error: &Error) -> ValidationIssue {
+    let part = match error {
+        Error::MalformedPart { part_name, .. } => part_name.clone(),
+        _ => "/".to_owned(),
+    };
+    ValidationIssue::InvalidXmlChild {
+        part,
+        path: "/".to_owned(),
+        message: format!("oxoffice cannot open the deck: {error}"),
+    }
+}
+
+/// The role roots whose frontiers [`Presentation::validate`] checks: slides,
+/// layouts, masters, speaker notes, the notes and handout masters.
+pub(super) const STORED_FRONTIER_ROOTS: [&str; 6] = [
+    "sld",
+    "sldLayout",
+    "sldMaster",
+    "notes",
+    "notesMaster",
+    "handoutMaster",
+];
+
+/// The frontier faults of every part whose frontiers [`Presentation::validate`]
+/// checks, read from the stored bytes, for a package the model does not open.
+pub(super) fn stored_frontier_issues(package: &OpcPackage) -> Vec<ValidationIssue> {
+    let mut parts: Vec<(String, &'static str)> = stored_role_roots(package).into_iter().collect();
+    parts.sort_unstable();
+    let mut issues = Vec::new();
+    for (part, root) in parts {
+        if !STORED_FRONTIER_ROOTS.contains(&root) {
+            continue;
+        }
+        let Some(xml) = package.get_part(&part) else {
+            continue;
+        };
+        let Ok(decoded) = stored_decode_xml(xml) else {
+            continue;
+        };
+        let mut names = PptXmlNames::default();
+        if let Ok(scan) = ppt_xml_frontiers(decoded.as_bytes(), &mut names) {
+            issues.extend(
+                scan.islands
+                    .iter()
+                    .map(|island| island_issue(&part, &names, island)),
+            );
+        }
+    }
+    issues
 }
 
 fn stored_package_issues(original: &[u8], package: &OpcPackage) -> Vec<ValidationIssue> {
@@ -297,7 +433,7 @@ fn stored_package_issues(original: &[u8], package: &OpcPackage) -> Vec<Validatio
 /// content type, and by the officeDocument relationship plus a presentation
 /// package class for the main part. Namespace vocabulary alone never makes a
 /// custom part a presentation owner.
-fn stored_role_roots(package: &OpcPackage) -> HashMap<String, &'static str> {
+pub(super) fn stored_role_roots(package: &OpcPackage) -> HashMap<String, &'static str> {
     const ROLES: [(&str, &str, &str); 6] = [
         (rel_types::SLIDE, "sld", content_types::SLIDE),
         (
@@ -389,9 +525,26 @@ fn stored_part_issues(
     }
     let mut names = PptXmlNames::default();
     stored_structural_issues(part, &decoded, roles, &mut names)
-        .unwrap_or_else(|error| vec![("/".to_owned(), error.to_string())])
+        .unwrap_or_else(|error| vec![StoredIssue::from(("/".to_owned(), error.to_string()))])
         .into_iter()
-        .map(|(path, message)| fault(path, message))
+        .map(|issue| match issue.order {
+            None => fault(issue.path, issue.message),
+            Some(StoredOrderFault::Repeated { local }) => ValidationIssue::RepeatedXmlChild {
+                part: part.to_owned(),
+                path: issue.path,
+                element: format!("p:{local}"),
+                parent: "p:presentation".to_owned(),
+            },
+            Some(StoredOrderFault::Misplaced { local, after }) => {
+                ValidationIssue::MisplacedXmlChild {
+                    part: part.to_owned(),
+                    path: issue.path,
+                    element: format!("p:{local}"),
+                    parent: "p:presentation".to_owned(),
+                    after: format!("p:{after}"),
+                }
+            }
+        })
         .collect()
 }
 
@@ -515,12 +668,38 @@ fn stored_root_fault(decoded: &str) -> Option<String> {
     }
 }
 
+/// One finding of the stored scan at its route path: a message, or an order
+/// or multiplicity fault of `p:presentation`'s children named by its
+/// elements.
+struct StoredIssue {
+    path: String,
+    message: String,
+    order: Option<StoredOrderFault>,
+}
+
+/// `p:presentation`'s child written twice, or after a sibling the schema
+/// puts after it (that sibling's local name).
+enum StoredOrderFault {
+    Repeated { local: String },
+    Misplaced { local: String, after: &'static str },
+}
+
+impl From<(String, String)> for StoredIssue {
+    fn from((path, message): (String, String)) -> Self {
+        Self {
+            path,
+            message,
+            order: None,
+        }
+    }
+}
+
 /// The shared mutable state of one stored scan, so the frame dispatch keeps
 /// a bounded argument list.
 struct StoredScan<'a> {
     scope: &'a mut PptXmlScope,
     names: &'a mut PptXmlNames,
-    issues: &'a mut Vec<(String, String)>,
+    issues: &'a mut Vec<StoredIssue>,
 }
 
 /// One open element frame of the iterative stored scan. Frames live in a
@@ -538,7 +717,11 @@ enum StoredKind {
     /// contentPart, foreign payload or any other unchecked element.
     Opaque,
     /// p:presentation root with the finite direct-child sequence.
-    PresentationRoot { last_rank: Option<usize> },
+    PresentationRoot {
+        last_rank: Option<usize>,
+        /// The ranks seen, one bit each.
+        seen: u32,
+    },
     /// A qualified role root: only cSld is structurally interesting.
     RoleRoot,
     /// p:cSld: only spTree is structurally interesting.
@@ -579,7 +762,7 @@ fn stored_structural_issues(
     decoded: &str,
     roles: &HashMap<String, &'static str>,
     names: &mut PptXmlNames,
-) -> Result<Vec<(String, String)>> {
+) -> Result<Vec<StoredIssue>> {
     let Some(expected_root) = roles.get(part).copied() else {
         return Ok(Vec::new());
     };
@@ -605,7 +788,10 @@ fn stored_structural_issues(
     }
     let root_route = names.route(0, 0, uri, local);
     let root_kind = if names.values[local] == "presentation" {
-        StoredKind::PresentationRoot { last_rank: None }
+        StoredKind::PresentationRoot {
+            last_rank: None,
+            seen: 0,
+        }
     } else {
         StoredKind::RoleRoot
     };
@@ -640,10 +826,10 @@ fn stored_structural_issues(
         }
     }
     if !stack.is_empty() {
-        issues.push((
+        issues.push(StoredIssue::from((
             "/".to_owned(),
             "XML part ends before its root element closes".to_owned(),
-        ));
+        )));
     }
     Ok(issues)
 }
@@ -699,10 +885,10 @@ fn stored_end_element(stack: &mut Vec<StoredFrame>, scan: &mut StoredScan<'_>) -
         StoredKind::Owner {
             seen_cnvpr: false, ..
         } => {
-            scan.issues.push((
+            scan.issues.push(StoredIssue::from((
                 scan.names.path(frame.route),
                 "required cNvPr is absent".to_owned(),
-            ));
+            )));
         }
         StoredKind::NonVisual { seen_cnvpr } => {
             if let Some(StoredKind::Owner {
@@ -716,10 +902,10 @@ fn stored_end_element(stack: &mut Vec<StoredFrame>, scan: &mut StoredScan<'_>) -
             root_owner: false,
             seen_cnvpr: false,
         } => {
-            scan.issues.push((
+            scan.issues.push(StoredIssue::from((
                 scan.names.path(frame.route),
                 "required cNvPr is absent".to_owned(),
-            ));
+            )));
         }
         StoredKind::RootNonVisual { seen_cnvpr } => {
             if let Some(StoredKind::TreeContainer {
@@ -729,10 +915,10 @@ fn stored_end_element(stack: &mut Vec<StoredFrame>, scan: &mut StoredScan<'_>) -
                 *flag = seen_cnvpr;
             }
             if !seen_cnvpr {
-                scan.issues.push((
+                scan.issues.push(StoredIssue::from((
                     scan.names.path(frame.route),
                     "required cNvPr is absent".to_owned(),
-                ));
+                )));
             }
         }
         StoredKind::TableGrid { columns } => {
@@ -748,10 +934,10 @@ fn stored_end_element(stack: &mut Vec<StoredFrame>, scan: &mut StoredScan<'_>) -
                 && let Some(columns) = *columns
                 && cells != columns
             {
-                scan.issues.push((
+                scan.issues.push(StoredIssue::from((
                     scan.names.path(frame.route),
                     format!("table row has {cells} cells but its grid has {columns} columns"),
-                ));
+                )));
             }
         }
         _ => {}
@@ -774,27 +960,43 @@ fn stored_child_kind(
     let local = scan.names.values[local].clone();
     match top {
         StoredKind::Opaque => unreachable!("opaque frames resolve no children"),
-        StoredKind::PresentationRoot { last_rank } => {
+        StoredKind::PresentationRoot { last_rank, seen } => {
             if uri == P_NS {
                 match STORED_PRESENTATION_ROOT_ORDER
                     .iter()
                     .position(|name| *name == local)
                 {
                     Some(rank) => {
-                        if last_rank.is_some_and(|last| rank <= last) {
-                            scan.issues.push((
-                                scan.names.path(route),
-                                "finite XML child order or multiplicity is invalid".to_owned(),
-                            ));
+                        let again = *seen & (1 << rank) != 0;
+                        *seen |= 1 << rank;
+                        if let Some(last) = *last_rank
+                            && rank <= last
+                        {
+                            scan.issues.push(StoredIssue {
+                                path: scan.names.path(route),
+                                message: "finite XML child order or multiplicity is invalid"
+                                    .to_owned(),
+                                order: Some(if again {
+                                    StoredOrderFault::Repeated { local }
+                                } else {
+                                    StoredOrderFault::Misplaced {
+                                        local,
+                                        after: STORED_PRESENTATION_ROOT_ORDER[last],
+                                    }
+                                }),
+                            });
                         }
                         if last_rank.is_none_or(|last| rank > last) {
                             *last_rank = Some(rank);
                         }
                     }
-                    None => scan.issues.push(stored_unknown_child(route, scan.names)),
+                    None => scan
+                        .issues
+                        .push(StoredIssue::from(stored_unknown_child(route, scan.names))),
                 }
             } else if !ignorable {
-                scan.issues.push(stored_unknown_child(route, scan.names));
+                scan.issues
+                    .push(StoredIssue::from(stored_unknown_child(route, scan.names)));
             }
             Ok(StoredKind::Opaque)
         }
@@ -832,14 +1034,16 @@ fn stored_child_kind(
                     } else {
                         // An ignorable namespace never excuses an unknown
                         // PresentationML child.
-                        scan.issues.push(stored_unknown_child(route, scan.names));
+                        scan.issues
+                            .push(StoredIssue::from(stored_unknown_child(route, scan.names)));
                         StoredKind::Opaque
                     }
                 }
                 PPT_MC_NS if local == "AlternateContent" => StoredKind::Alternate,
                 _ if ignorable => StoredKind::Opaque,
                 _ => {
-                    scan.issues.push(stored_unknown_child(route, scan.names));
+                    scan.issues
+                        .push(StoredIssue::from(stored_unknown_child(route, scan.names)));
                     StoredKind::Opaque
                 }
             })
@@ -923,7 +1127,8 @@ fn stored_child_kind(
                 } else if stored_tree_membership(&local) {
                     StoredKind::Opaque
                 } else {
-                    scan.issues.push(stored_unknown_child(route, scan.names));
+                    scan.issues
+                        .push(StoredIssue::from(stored_unknown_child(route, scan.names)));
                     StoredKind::Opaque
                 }
             }
@@ -960,16 +1165,16 @@ fn stored_cnvpr_attr_issues(
     let id = stored_unqualified_attr(element, scan, "id")?;
     let name = stored_unqualified_attr(element, scan, "name")?;
     if id.is_none() {
-        scan.issues.push((
+        scan.issues.push(StoredIssue::from((
             scan.names.path(route),
             "required cNvPr id attribute is absent".to_owned(),
-        ));
+        )));
     }
     if name.is_none() {
-        scan.issues.push((
+        scan.issues.push(StoredIssue::from((
             scan.names.path(route),
             "required cNvPr name attribute is absent".to_owned(),
-        ));
+        )));
     }
     Ok(())
 }
@@ -1342,22 +1547,30 @@ impl Presentation {
             .map(ShapeOwner::Slide)
             .chain((0..self.layouts.len()).map(ShapeOwner::Layout))
             .chain((0..self.masters.len()).map(ShapeOwner::Master));
-        for owner in owners {
-            let Ok(part) = self.owner_part_name(owner) else {
-                continue;
-            };
+        // Speaker notes and the notes and handout masters hold shapes and
+        // paragraphs too: the same frontiers are checked in them.
+        let notes_parts = self
+            .slides
+            .iter()
+            .filter_map(|record| record.notes.as_ref())
+            .map(|notes| notes.part_name.as_str())
+            .chain(self.notes_master_part.as_deref())
+            .chain(self.handout_master_part.as_deref());
+        let parts = owners
+            .filter_map(|owner| self.owner_part_name(owner).ok())
+            .chain(notes_parts)
+            .collect::<Vec<_>>();
+        for part in parts {
             let mut names = PptXmlNames::default();
             let Some(xml) = self.current_part_xml(part) else {
                 continue;
             };
             match ppt_xml_frontiers(&xml, &mut names) {
-                Ok(scan) => invalid_xml.extend(scan.islands.iter().map(|island| {
-                    ValidationIssue::InvalidXmlChild {
-                        part: part.to_owned(),
-                        path: names.path(island.route),
-                        message: island.message.to_owned(),
-                    }
-                })),
+                Ok(scan) => invalid_xml.extend(
+                    scan.islands
+                        .iter()
+                        .map(|island| island_issue(part, &names, island)),
+                ),
                 Err(error) => invalid_xml.push(ValidationIssue::InvalidXmlChild {
                     part: part.to_owned(),
                     path: "/".to_owned(),
@@ -1447,7 +1660,60 @@ impl Presentation {
         {
             return record.theme.to_xml().ok();
         }
+        if self.notes_master_dirty
+            && self
+                .notes_master_part
+                .as_deref()
+                .is_some_and(|part| part.eq_ignore_ascii_case(part_name))
+        {
+            return self.notes_master.as_ref()?.to_xml().ok();
+        }
+        if self.handout_master_dirty
+            && self
+                .handout_master_part
+                .as_deref()
+                .is_some_and(|part| part.eq_ignore_ascii_case(part_name))
+        {
+            return self.handout_master.as_ref()?.to_xml().ok();
+        }
         self.package.get_part(part_name).map(<[u8]>::to_vec)
+    }
+}
+
+/// The issue of one frontier island: an order or multiplicity fault named by
+/// its elements, else the island's message.
+fn island_issue(part: &str, names: &PptXmlNames, island: &PptXmlIsland) -> ValidationIssue {
+    let path = names.path(island.route);
+    let Some(fault) = island.fault else {
+        return ValidationIssue::InvalidXmlChild {
+            part: part.to_owned(),
+            path,
+            message: island.message.to_owned(),
+        };
+    };
+    let (parent, _, uri, local) = names.route_edges[island.route - 1];
+    let element = names.qualified(uri, local);
+    let parent = match parent {
+        0 => String::new(),
+        parent => {
+            let (_, _, uri, local) = names.route_edges[parent - 1];
+            names.qualified(uri, local)
+        }
+    };
+    match fault {
+        PptXmlOrderFault::Repeated => ValidationIssue::RepeatedXmlChild {
+            part: part.to_owned(),
+            path,
+            element,
+            parent,
+        },
+        PptXmlOrderFault::Misplaced { after } => ValidationIssue::MisplacedXmlChild {
+            part: part.to_owned(),
+            path,
+            element,
+            parent,
+            after: names.qualified(after.0, after.1),
+        },
     }
 }
 

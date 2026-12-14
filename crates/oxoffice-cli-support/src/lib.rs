@@ -753,3 +753,88 @@ pub fn exit_code(error: &(dyn std::error::Error + 'static)) -> i32 {
         1
     }
 }
+
+/// The schema-1 JSON record of `validate --fix`: the input, the output, the
+/// verdict on the output (`valid`: nothing left), every fixed issue (kind,
+/// rewrite, part, path, message) and every left issue (kind, message,
+/// reason).
+pub fn fix_report_json(
+    input: &Path,
+    output: &Path,
+    report: &oxoffice_core::fix::FixReport,
+) -> Result<Value, Error> {
+    let fixed = report
+        .fixed
+        .iter()
+        .map(|issue| {
+            serde_json::json!({
+                "kind": issue.kind,
+                "rewrite": issue.rewrite,
+                "part": issue.part,
+                "path": issue.path,
+                "message": issue.message,
+            })
+        })
+        .collect::<Vec<_>>();
+    let left = report
+        .left
+        .iter()
+        .map(|issue| {
+            serde_json::json!({
+                "kind": issue.kind,
+                "message": issue.message,
+                "reason": issue.reason,
+            })
+        })
+        .collect::<Vec<_>>();
+    json_envelope(serde_json::json!({
+        "file": input.display().to_string(),
+        "output": output.display().to_string(),
+        "valid": report.valid(),
+        "fixed": fixed,
+        "left": left,
+    }))
+}
+
+/// Prints the outcome of `validate --fix` and returns whether nothing is
+/// left. As JSON ([`fix_report_json`]) on `out`; as text, one
+/// `Fixed <part> <path>: <message>` line per fix on `out`, one
+/// `Left <issue> (<reason>)` line per issue on `err`, where `validate`
+/// prints its issues, then `Written to <output>: N fixed, M left` on `out`.
+/// A reader that closes `out` early, as `| head` does, does not change the
+/// verdict.
+pub fn print_fix_report(
+    input: &Path,
+    output: &Path,
+    report: &oxoffice_core::fix::FixReport,
+    as_json: bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<bool> {
+    let quiet_pipe = |result: io::Result<()>| match result {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    };
+    if as_json {
+        let record = fix_report_json(input, output, report)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let text = serde_json::to_string_pretty(&record)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        quiet_pipe(writeln!(out, "{text}"))?;
+        return Ok(report.valid());
+    }
+    for issue in &report.fixed {
+        quiet_pipe(writeln!(out, "{issue}"))?;
+    }
+    for issue in &report.left {
+        writeln!(err, "{issue}")?;
+    }
+    quiet_pipe(writeln!(
+        out,
+        "Written to {}: {} fixed, {} left",
+        output.display(),
+        report.fixed.len(),
+        report.left.len()
+    ))?;
+    Ok(report.valid())
+}

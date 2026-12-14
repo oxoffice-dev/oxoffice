@@ -1,6 +1,7 @@
 //! Python bindings for the oxoffice-pptx facade, published as `oxoffice.pptx`.
 
 mod dml;
+mod fix;
 mod layout;
 mod presentation;
 mod shape;
@@ -146,6 +147,7 @@ pub(crate) fn pptx_to_pyerr(py: Python<'_>, error: oxoffice_pptx::Error) -> PyEr
         oxoffice_pptx::Error::Package(_)
         | oxoffice_pptx::Error::MissingMainDocument
         | oxoffice_pptx::Error::OverwritesSource { .. }
+        | oxoffice_pptx::Error::FixOverwritesInput { .. }
         | oxoffice_pptx::Error::SourceChanged { .. }
         | oxoffice_pptx::Error::MissingRelationship { .. }
         | oxoffice_pptx::Error::WrongRelationshipType { .. }
@@ -210,5 +212,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     text::register(module)?;
     table::register(module)?;
     layout::register(module)?;
+    fix::register(module)?;
     Ok(())
 }

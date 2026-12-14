@@ -19,6 +19,7 @@ digital-signatures = ["oxoffice-opc/digital-signatures"]
 
 [dependencies]
 clap.workspace = true
+oxoffice-core.workspace = true
 oxoffice-opc.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
