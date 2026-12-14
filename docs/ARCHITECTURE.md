@@ -375,7 +375,12 @@ them costs a pointer; see specs/2026-12-11-docx-read-footprint.md.
   refuses a quick-xml reader in the crates that read document parts, and a
   `/>` assumption in `crates/*/src`.
 - **Child order is part of the contract.** OOXML schemas use `xsd:sequence`.
-  A wrong order makes PowerPoint refuse the file and Word "repair" it.
+  A wrong order makes PowerPoint refuse the file and Word "repair" it. An
+  edit moves no child the input has: a `p:presentation` that lists its
+  children out of the schema's order (a notes master list after the slide
+  list, which PowerPoint opens when the notes master shares a slide master's
+  theme) is written back in that order, and a child the edit creates goes at
+  the schema's place (`CT_Presentation::to_xml`).
 - **A bookmark start between blocks belongs to the block after it**, as
   Google Docs writes a heading's bookmark. Reading (bookmarks, contents
   rebuilds) and block operations agree: an insertion before a block goes

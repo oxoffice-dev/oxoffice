@@ -58,6 +58,15 @@ pub enum ValidationIssue {
         /// The zero-based indices of the slides that relate to it.
         slides: Vec<usize>,
     },
+    /// The notes master and a slide master relate to the same theme part.
+    /// PowerPoint asks to repair such a deck when `p:notesMasterIdLst` comes
+    /// before `p:sldIdLst` in the presentation part, the schema's order, and
+    /// opens it when the lists are the other way round.
+    SharedMasterTheme {
+        notes_master: String,
+        slide_master: String,
+        theme: String,
+    },
     /// One violation at an explicitly supported checked XML grammar frontier.
     InvalidXmlChild {
         part: String,
@@ -84,6 +93,7 @@ impl ValidationIssue {
             Self::MissingLayoutRel { .. } => "missing_layout_rel",
             Self::MissingThemeRel { .. } => "missing_theme_rel",
             Self::SharedSlidePart { .. } => "shared_slide_part",
+            Self::SharedMasterTheme { .. } => "shared_master_theme",
             Self::InvalidXmlChild { .. } => "invalid_xml_child",
         }
     }
@@ -91,11 +101,14 @@ impl ValidationIssue {
     /// Whether the issue is reported without blocking a save or an edit: a
     /// checked XML grammar finding, or a slide part shared by older decks
     /// (oxoffice 0.1.0 shared legacy comments after `duplicate_slide`),
-    /// which PowerPoint repairs on open.
+    /// which PowerPoint repairs on open, or a notes master on a slide master's
+    /// theme, which a deck read that way keeps.
     pub(crate) fn is_report_only(&self) -> bool {
         matches!(
             self,
-            Self::InvalidXmlChild { .. } | Self::SharedSlidePart { .. }
+            Self::InvalidXmlChild { .. }
+                | Self::SharedSlidePart { .. }
+                | Self::SharedMasterTheme { .. }
         )
     }
 }
@@ -160,6 +173,16 @@ impl std::fmt::Display for ValidationIssue {
                     .map(|slide| (slide + 1).to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+            Self::SharedMasterTheme {
+                notes_master,
+                slide_master,
+                theme,
+            } => write!(
+                f,
+                "{notes_master} and {slide_master} relate to the same theme {theme}: \
+                 PowerPoint asks to repair such a deck when the notes master list comes \
+                 before the slide list"
             ),
             Self::InvalidXmlChild {
                 part,
@@ -1310,6 +1333,8 @@ impl Presentation {
             }
         }
 
+        let shared_master_themes = self.shared_master_themes();
+
         let mut invalid_xml = Vec::new();
         let owners = (0..self.slides.len())
             .map(ShapeOwner::Slide)
@@ -1352,8 +1377,32 @@ impl Presentation {
             .chain(missing_layout_relationships)
             .chain(missing_theme_relationships)
             .chain(shared_slide_parts)
+            .chain(shared_master_themes)
             .chain(invalid_xml)
             .collect()
+    }
+
+    /// The notes master's theme part, when a slide master relates to it too.
+    fn shared_master_themes(&self) -> Option<ValidationIssue> {
+        let theme_of = |part: &str| {
+            let relationships = self.package.get_part_rels(part)?;
+            let theme = relationships.items.iter().find(|relationship| {
+                relationship.rel_type == rel_types::THEME && !relationship_is_external(relationship)
+            })?;
+            Some(OpcPackage::resolve_rel_target(part, &theme.target))
+        };
+        let notes_master = self.notes_master_part.as_deref()?;
+        let theme = theme_of(notes_master)?;
+        let slide_master = self
+            .masters
+            .iter()
+            .map(|record| record.part_name.as_str())
+            .find(|part| theme_of(part).is_some_and(|other| other.eq_ignore_ascii_case(&theme)))?;
+        Some(ValidationIssue::SharedMasterTheme {
+            notes_master: notes_master.to_owned(),
+            slide_master: slide_master.to_owned(),
+            theme,
+        })
     }
 
     fn current_part_xml(&self, part_name: &str) -> Option<Vec<u8>> {

@@ -1387,7 +1387,9 @@ impl PyPresentation {
     /// Returns every package and PresentationML invariant violation of the package ``save`` would write, the check
     /// ``oxoffice pptx validate`` runs on a file: the same issues for the same deck.
     ///
-    /// The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to.
+    /// The kinds include ``shared_slide_part``, a comments or notes part that two slides relate to, and
+    /// ``shared_master_theme``, a notes master and a slide master that relate to one theme part (PowerPoint asks to repair
+    /// such a deck when the notes master list comes before the slide list).
     fn validate<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let issues = py.detach(|| self.inner.validate_saved());
         PyTuple::new(py, issues.iter().map(PyValidationIssue::from))

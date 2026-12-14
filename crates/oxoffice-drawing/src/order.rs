@@ -32,6 +32,13 @@ impl OrderedRawChildren {
         self.children.is_empty()
     }
 
+    /// Returns every preserved child with its boundary, in recording order.
+    pub fn entries(&self) -> impl Iterator<Item = (usize, &[u8])> {
+        self.children
+            .iter()
+            .map(|child| (child.boundary, child.xml.as_slice()))
+    }
+
     /// Returns every preserved child in recording order.
     pub fn iter(&self) -> impl Iterator<Item = &[u8]> {
         self.children.iter().map(|child| child.xml.as_slice())

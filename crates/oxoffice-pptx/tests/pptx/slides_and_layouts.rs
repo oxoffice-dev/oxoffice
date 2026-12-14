@@ -2545,3 +2545,284 @@ fn every_copy_of_a_slide_or_its_parts_keeps_a_relationship_to_a_missing_part() {
         }
     }
 }
+
+// PowerPoint minds the order of the root's children when the notes master
+// shares the slide master's theme: it opens a deck that lists the notes
+// master after the slides, and asks to repair one that lists it before. An
+// edit therefore moves no child of `p:presentation` the input already has, and
+// puts one it makes at the schema's place.
+
+const PRESENTATION_PART: &str = "/ppt/presentation.xml";
+const NOTES_MASTER_PART: &str = "/ppt/notesMasters/notesMaster1.xml";
+const NOTES_THEME_PART: &str = "/ppt/theme/theme2.xml";
+const CUSTOM_SHOW: &str = r#"<p:custShowLst><p:custShow name="a" id="0"><p:sldLst><p:sld r:id="rId9"/></p:sldLst></p:custShow></p:custShowLst>"#;
+
+fn package_of(bytes: &[u8]) -> OpcPackage {
+    OpcPackage::from_reader(Cursor::new(bytes)).expect("package opens")
+}
+
+/// The children of `p:presentation`: local name and written bytes, in order.
+fn root_children(deck: &Presentation) -> Vec<(String, String)> {
+    let package = package_of(&deck.to_bytes().expect("deck saves"));
+    let xml = String::from_utf8(package.get_part(PRESENTATION_PART).unwrap().to_vec()).unwrap();
+    let mut reader = quick_xml::Reader::from_str(&xml);
+    let (mut depth, mut start, mut children) = (0, 0, Vec::new());
+    let mut name = String::new();
+    loop {
+        let before = reader.buffer_position() as usize;
+        match reader.read_event().expect("part parses") {
+            quick_xml::events::Event::Start(element) => {
+                depth += 1;
+                if depth == 2 {
+                    start = before;
+                    name = String::from_utf8_lossy(element.local_name().as_ref()).into_owned();
+                }
+            }
+            quick_xml::events::Event::Empty(element) if depth == 1 => {
+                let end = reader.buffer_position() as usize;
+                let name = String::from_utf8_lossy(element.local_name().as_ref()).into_owned();
+                children.push((name, xml[before..end].to_owned()));
+            }
+            quick_xml::events::Event::End(_) => {
+                depth -= 1;
+                if depth == 1 {
+                    let end = reader.buffer_position() as usize;
+                    children.push((name.clone(), xml[start..end].to_owned()));
+                }
+            }
+            quick_xml::events::Event::Eof => return children,
+            _ => {}
+        }
+    }
+}
+
+/// The input of PowerPoint's refusal: the notes master shares the slide
+/// master's theme part, and `p:notesMasterIdLst` follows `p:sldIdLst`, with a
+/// custom show after `p:notesSz`.
+fn deck_sharing_its_theme() -> Vec<u8> {
+    let mut deck = new_deck();
+    deck.add_slide(6).expect("a blank slide is added");
+    deck.set_notes_text(0, "Speaker notes")
+        .expect("notes are set");
+    let mut package = package_of(&deck.to_bytes().expect("deck saves"));
+    assert!(package.set_relationship_target(NOTES_MASTER_PART, "rId1", "../theme/theme1.xml"));
+    package.remove_part(NOTES_THEME_PART);
+    package.content_types.remove_override(NOTES_THEME_PART);
+    let xml = String::from_utf8(package.get_part(PRESENTATION_PART).unwrap().to_vec()).unwrap();
+    let (notes, rest) = {
+        let from = xml.find("<p:notesMasterIdLst>").unwrap();
+        let to = xml.find("</p:notesMasterIdLst>").unwrap() + "</p:notesMasterIdLst>".len();
+        (
+            xml[from..to].to_owned(),
+            format!("{}{}", &xml[..from], &xml[to..]),
+        )
+    };
+    let xml = rest.replace("</p:sldIdLst>", &format!("</p:sldIdLst>{notes}"));
+    let xml = xml.replace(
+        "<p:defaultTextStyle",
+        &format!("{CUSTOM_SHOW}<p:defaultTextStyle"),
+    );
+    package.set_part(PRESENTATION_PART, xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).expect("package writes");
+    out.into_inner()
+}
+
+/// A deck with no notes master whose `p:notesSz` comes before `p:sldSz`.
+fn deck_with_swapped_sizes() -> Vec<u8> {
+    let mut deck = new_deck();
+    deck.add_slide(6).expect("a blank slide is added");
+    let mut package = package_of(&deck.to_bytes().expect("deck saves"));
+    let xml = String::from_utf8(package.get_part(PRESENTATION_PART).unwrap().to_vec()).unwrap();
+    let size = r#"<p:sldSz cx="12192000" cy="6858000" type="screen16x9"/>"#;
+    let notes = r#"<p:notesSz cx="6858000" cy="9144000"/>"#;
+    assert!(xml.contains(&format!("{size}{notes}")));
+    let xml = xml.replace(&format!("{size}{notes}"), &format!("{notes}{size}"));
+    package.set_part(PRESENTATION_PART, xml.into_bytes());
+    let mut out = Cursor::new(Vec::new());
+    package.write_to(&mut out).expect("package writes");
+    out.into_inner()
+}
+
+fn noto_font() -> oxoffice_pptx::EmbeddedFont {
+    oxoffice_pptx::EmbeddedFont::new(
+        oxoffice_pptx::EmbeddedFontKind::Regular,
+        include_bytes!("../../../oxoffice-layout/fonts/NotoSansSymbols2-bullets-subset.ttf")
+            .to_vec(),
+        oxoffice_pptx::FontEmbeddingLicense::new(true, "SIL Open Font License 1.1"),
+    )
+}
+
+#[test]
+fn an_edit_keeps_the_children_of_the_presentation_where_the_input_has_them() {
+    type Edit = fn(&mut Presentation);
+    let lists_before_sizes = [
+        "sldMasterIdLst",
+        "sldIdLst",
+        "notesMasterIdLst",
+        "sldSz",
+        "notesSz",
+        "custShowLst",
+        "defaultTextStyle",
+    ];
+    let with = |child: &'static str, after: &str| {
+        let mut order = lists_before_sizes.to_vec();
+        order.insert(
+            order.iter().position(|name| *name == after).unwrap() + 1,
+            child,
+        );
+        order
+    };
+    let with_fonts = with("embeddedFontLst", "notesSz");
+    let with_sections = with("extLst", "defaultTextStyle");
+    // Input (true: the notes master list after the slides; false: no notes
+    // master, `p:notesSz` before `p:sldSz`), edit, the children the edit
+    // rewrites, the children after it.
+    let rows: [(bool, Edit, &[&str], &[&str]); 11] = [
+        (
+            true,
+            |deck| {
+                deck.add_slide(6).unwrap();
+            },
+            &["sldIdLst"],
+            &lists_before_sizes,
+        ),
+        (
+            true,
+            |deck| {
+                deck.remove_slide(0).unwrap();
+                deck.add_slide(6).unwrap();
+            },
+            &["sldIdLst", "custShowLst"],
+            &lists_before_sizes,
+        ),
+        (
+            true,
+            |deck| {
+                deck.remove_slide(0).unwrap();
+                *deck = reopen(deck);
+                assert!(deck.is_empty());
+                deck.add_slide(6).unwrap();
+                deck.add_slide(6).unwrap();
+            },
+            &["sldIdLst", "custShowLst"],
+            &lists_before_sizes,
+        ),
+        (
+            true,
+            |deck| {
+                deck.add_slide(6).unwrap();
+                deck.move_slide(0, 1).unwrap();
+            },
+            &["sldIdLst"],
+            &lists_before_sizes,
+        ),
+        (
+            true,
+            |deck| {
+                deck.duplicate_slide(0).unwrap();
+            },
+            &["sldIdLst"],
+            &lists_before_sizes,
+        ),
+        (
+            true,
+            |deck| {
+                let mut source = new_deck();
+                source.add_slide(6).unwrap();
+                deck.import_slide(&source, 0, None, None).unwrap();
+            },
+            &["sldIdLst"],
+            &lists_before_sizes,
+        ),
+        (
+            true,
+            |deck| deck.set_slide_size(Emu(9_144_000), Emu(6_858_000)).unwrap(),
+            &["sldSz"],
+            &lists_before_sizes,
+        ),
+        (
+            true,
+            |deck| deck.embed_font("Noto Sans Symbols 2", noto_font()).unwrap(),
+            &[],
+            &with_fonts,
+        ),
+        (
+            true,
+            |deck| {
+                let id = deck.slide(0).unwrap().id();
+                deck.set_sections(vec![Section::new(SECTION_A, "A", vec![id]).unwrap()])
+                    .unwrap();
+            },
+            &[],
+            &with_sections,
+        ),
+        (
+            true,
+            |deck| {
+                let source = package_of(&new_deck().to_bytes().unwrap());
+                deck.apply_theme(&source, Some(0), true, &[]).unwrap();
+                assert_eq!(deck.slide_master_count(), 2);
+            },
+            &["sldMasterIdLst"],
+            &lists_before_sizes,
+        ),
+        (
+            false,
+            |deck| deck.set_notes_text(0, "Notes").unwrap(),
+            &[],
+            &[
+                "sldMasterIdLst",
+                "notesMasterIdLst",
+                "sldIdLst",
+                "notesSz",
+                "sldSz",
+                "defaultTextStyle",
+            ],
+        ),
+    ];
+    for (index, (shared, edit, rewritten, expected)) in rows.into_iter().enumerate() {
+        let bytes = if shared {
+            deck_sharing_its_theme()
+        } else {
+            deck_with_swapped_sizes()
+        };
+        let mut deck = Presentation::from_bytes(&bytes).expect("input opens");
+        let before = root_children(&deck);
+        edit(&mut deck);
+        let after = root_children(&deck);
+        let names: Vec<_> = after.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, expected, "row {index}");
+        for (name, xml) in &before {
+            let kept = after.iter().find(|(other, _)| other == name);
+            assert!(
+                rewritten.contains(&name.as_str()) || kept.is_some_and(|(_, now)| now == xml),
+                "row {index}: {name} is rewritten"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_notes_master_on_the_theme_of_a_slide_master_is_reported_and_saves() {
+    let mut own_theme = new_deck();
+    own_theme.add_slide(6).unwrap();
+    own_theme.set_notes_text(0, "Speaker notes").unwrap();
+    assert_eq!(own_theme.validate_saved(), []);
+
+    let mut shared = Presentation::from_bytes(&deck_sharing_its_theme()).expect("input opens");
+    let message = "/ppt/notesMasters/notesMaster1.xml and /ppt/slideMasters/slideMaster1.xml \
+                   relate to the same theme /ppt/theme/theme1.xml: PowerPoint asks to repair \
+                   such a deck when the notes master list comes before the slide list";
+    let reported = |deck: &Presentation| {
+        deck.validate_saved()
+            .into_iter()
+            .filter(|issue| issue.kind() == "shared_master_theme")
+            .map(|issue| issue.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reported(&shared), [message]);
+    shared.add_slide(6).unwrap();
+    assert_eq!(reported(&shared), [message]);
+    assert_eq!(reported(&reopen(&shared)), [message]);
+}

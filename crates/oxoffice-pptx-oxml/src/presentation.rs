@@ -1105,6 +1105,51 @@ pub struct CT_Presentation {
     slide_id_list_raw_children: OrderedRawChildren,
     original_slide_relationship_ids: Vec<String>,
     raw_children: OrderedRawChildren,
+    source_order: Vec<RootChild>,
+}
+
+/// One child of `p:presentation`, named by what the writer places: a modelled
+/// element, or an unmodelled one by its position among the raw children.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RootChild {
+    MasterList,
+    SlideList,
+    SlideSize,
+    NotesSize,
+    DefaultTextStyle,
+    EmbeddedFonts,
+    Extensions,
+    Raw(usize),
+}
+
+impl RootChild {
+    /// Where the schema puts this child among the root's children; a raw
+    /// child sits at the slot (boundary) it was recorded at.
+    fn schema_rank(self, slot: usize) -> usize {
+        match self {
+            Self::MasterList => 1,
+            Self::SlideList => 5,
+            Self::SlideSize => 7,
+            Self::NotesSize => 9,
+            Self::EmbeddedFonts => 12,
+            Self::DefaultTextStyle => 18,
+            Self::Extensions => 21,
+            Self::Raw(_) => match slot {
+                0 => 0,
+                1 => 2,
+                2 => 3,
+                3 => 4,
+                4 => 6,
+                5 => 8,
+                6 => 10,
+                7 => 11,
+                8..=12 => slot + 5,
+                13 => 19,
+                14 => 20,
+                _ => 22,
+            },
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1127,9 +1172,25 @@ struct PresentationParseState {
     section_list_namespaces: Vec<(String, String)>,
     raw_children: OrderedRawChildren,
     boundary: usize,
+    order: Vec<RootChild>,
+    out_of_order: bool,
+    last_rank: usize,
 }
 
 impl PresentationParseState {
+    /// Notes where a child stood in the part, to write it back there.
+    fn note(&mut self, child: RootChild, slot: usize) {
+        let rank = child.schema_rank(slot);
+        self.out_of_order |= rank < self.last_rank;
+        self.last_rank = self.last_rank.max(rank);
+        self.order.push(child);
+    }
+
+    fn push_raw(&mut self, slot: usize, raw: Vec<u8>) {
+        self.note(RootChild::Raw(self.raw_children.entries().count()), slot);
+        self.raw_children.push(slot, raw);
+    }
+
     fn capture_child(
         &mut self,
         name: &[u8],
@@ -1138,7 +1199,7 @@ impl PresentationParseState {
         raw: Vec<u8>,
     ) -> Result<()> {
         if !is_presentationml {
-            self.raw_children.push(self.boundary, raw);
+            self.push_raw(self.boundary, raw);
             return Ok(());
         }
 
@@ -1152,6 +1213,7 @@ impl PresentationParseState {
                 self.slide_master_ids = Some(items);
                 self.slide_master_list_attributes = attributes;
                 self.slide_master_list_raw_children = children;
+                self.note(RootChild::MasterList, 0);
                 self.boundary = self.boundary.max(1);
             }
             b"sldIdLst" => {
@@ -1163,6 +1225,7 @@ impl PresentationParseState {
                 self.slide_ids = Some(items);
                 self.slide_id_list_attributes = attributes;
                 self.slide_id_list_raw_children = children;
+                self.note(RootChild::SlideList, 0);
                 self.boundary = self.boundary.max(4);
             }
             b"sldSz" => {
@@ -1171,6 +1234,7 @@ impl PresentationParseState {
                     return Err(duplicate("sldSz"));
                 }
                 self.slide_size = Some(parse_size(&raw, "sldSz")?);
+                self.note(RootChild::SlideSize, 0);
                 self.boundary = self.boundary.max(5);
             }
             b"notesSz" => {
@@ -1179,6 +1243,7 @@ impl PresentationParseState {
                     return Err(duplicate("notesSz"));
                 }
                 self.notes_size = Some(parse_size(&raw, "notesSz")?);
+                self.note(RootChild::NotesSize, 0);
                 self.boundary = self.boundary.max(6);
             }
             b"defaultTextStyle" => {
@@ -1193,16 +1258,18 @@ impl PresentationParseState {
                     )
                     .map_err(|error| invalid_value(error.to_string()))?,
                 );
+                self.note(RootChild::DefaultTextStyle, 0);
                 self.boundary = self.boundary.max(13);
             }
             b"embeddedFontLst" => {
                 if self.embedded_font_list.is_some() {
                     self.embedded_font_list_ambiguous = true;
-                    self.raw_children.push(8, raw);
+                    self.push_raw(8, raw);
                     self.boundary = self.boundary.max(8);
                     return Ok(());
                 }
                 self.embedded_font_list = Some(parse_font_list(&raw, namespaces)?);
+                self.note(RootChild::EmbeddedFonts, 0);
                 self.boundary = self.boundary.max(8);
             }
             b"extLst" => {
@@ -1215,11 +1282,12 @@ impl PresentationParseState {
                 self.section_list_range = range;
                 self.section_list_namespaces = section_namespaces;
                 self.extension_list_raw = Some(raw);
+                self.note(RootChild::Extensions, 0);
                 self.boundary = self.boundary.max(15);
             }
             _ => {
                 let slot = root_schema_boundary(name).unwrap_or(self.boundary);
-                self.raw_children.push(slot, raw);
+                self.push_raw(slot, raw);
                 self.boundary = self.boundary.max(slot);
             }
         }
@@ -1265,6 +1333,11 @@ impl PresentationParseState {
             slide_id_list_raw_children: self.slide_id_list_raw_children,
             original_slide_relationship_ids,
             raw_children: self.raw_children,
+            source_order: if self.out_of_order {
+                self.order
+            } else {
+                Vec::new()
+            },
         };
         presentation.validate()?;
         Ok(presentation)
@@ -1295,6 +1368,7 @@ impl CT_Presentation {
             slide_id_list_raw_children: OrderedRawChildren::default(),
             original_slide_relationship_ids: Vec::new(),
             raw_children: OrderedRawChildren::default(),
+            source_order: Vec::new(),
         }
     }
 
@@ -1852,6 +1926,7 @@ impl CT_Presentation {
             slide_id_list_raw_children,
             original_slide_relationship_ids,
             raw_children,
+            source_order,
         } = self;
         let plain = |slide: &CT_SlideId| {
             slide.raw_attributes.is_empty() && slide.raw_children.is_empty()
@@ -1881,6 +1956,7 @@ impl CT_Presentation {
             && *slide_id_list_present == read.slide_id_list_present
             && *slide_id_list_attributes == read.slide_id_list_attributes
             && *raw_children == read.raw_children
+            && *source_order == read.source_order
     }
 
     /// Writes fixed `p`, `a`, and `r` prefixes in presentation schema order.
@@ -1894,49 +1970,163 @@ impl CT_Presentation {
         push_attributes(&mut root, &self.raw_attributes);
         writer.write_event(Event::Start(root))?;
 
-        emit_raw(&mut writer, self.raw_children.at(0))?;
-        if self.slide_master_list_present || !self.slide_master_ids.is_empty() {
-            write_master_list(self, &mut writer)?;
-        }
-        emit_raw(&mut writer, self.raw_children.at(1))?;
-        emit_raw(&mut writer, self.raw_children.at(2))?;
-        emit_raw(&mut writer, self.raw_children.at(3))?;
-        if self.slide_id_list_present || !self.slide_ids.is_empty() {
-            write_slide_list(self, &mut writer)?;
-        }
-        emit_raw(&mut writer, self.raw_children.at(4))?;
-        if let Some(size) = &self.slide_size {
-            write_size(size, "p:sldSz", &mut writer)?;
-        }
-        emit_raw(&mut writer, self.raw_children.at(5))?;
-        write_size(&self.notes_size, "p:notesSz", &mut writer)?;
-        emit_raw(&mut writer, self.raw_children.at(6))?;
-        emit_raw(&mut writer, self.raw_children.at(7))?;
-        if let Some(fonts) = &self.embedded_font_list {
-            writer.get_mut().write_all(&fonts.xml())?;
-        }
-        for boundary in 8..=12 {
-            emit_raw(&mut writer, self.raw_children.at(boundary))?;
-        }
-        if let Some(style) = &self.default_text_style {
-            style
-                .write_xml_as(&mut writer, "p:defaultTextStyle")
-                .map_err(|error| invalid_value(error.to_string()))?;
-        }
-        emit_raw(&mut writer, self.raw_children.at(13))?;
-        emit_raw(&mut writer, self.raw_children.at(14))?;
-        if let Some(extension_list) = write_extension_list(
+        let extensions = write_extension_list(
             self.extension_list_raw.as_deref(),
             self.section_list_range,
             &self.sections,
             self.sections_dirty,
             &self.section_list_namespaces,
-        )? {
-            writer.get_mut().write_all(&extension_list)?;
+        )?;
+        if self.source_order.is_empty() {
+            self.write_children_in_schema_order(&mut writer, extensions.as_deref())?;
+        } else {
+            for child in self.children_in_source_order(extensions.is_some()) {
+                match child {
+                    RootChild::Raw(index) => {
+                        let (_, raw) = self
+                            .raw_children
+                            .entries()
+                            .nth(index)
+                            .expect("raw child of the order");
+                        emit_raw(&mut writer, std::iter::once(raw))?;
+                    }
+                    modelled => {
+                        self.write_modelled(modelled, &mut writer, extensions.as_deref())?;
+                    }
+                }
+            }
         }
-        emit_raw(&mut writer, self.raw_children.at(15))?;
         writer.write_event(Event::End(BytesEnd::new("p:presentation")))?;
         Ok(writer.into_inner())
+    }
+
+    fn write_children_in_schema_order<W: Write>(
+        &self,
+        writer: &mut Writer<W>,
+        extensions: Option<&[u8]>,
+    ) -> Result<()> {
+        emit_raw(writer, self.raw_children.at(0))?;
+        self.write_modelled(RootChild::MasterList, writer, extensions)?;
+        emit_raw(writer, self.raw_children.at(1))?;
+        emit_raw(writer, self.raw_children.at(2))?;
+        emit_raw(writer, self.raw_children.at(3))?;
+        self.write_modelled(RootChild::SlideList, writer, extensions)?;
+        emit_raw(writer, self.raw_children.at(4))?;
+        self.write_modelled(RootChild::SlideSize, writer, extensions)?;
+        emit_raw(writer, self.raw_children.at(5))?;
+        self.write_modelled(RootChild::NotesSize, writer, extensions)?;
+        emit_raw(writer, self.raw_children.at(6))?;
+        emit_raw(writer, self.raw_children.at(7))?;
+        self.write_modelled(RootChild::EmbeddedFonts, writer, extensions)?;
+        for boundary in 8..=12 {
+            emit_raw(writer, self.raw_children.at(boundary))?;
+        }
+        self.write_modelled(RootChild::DefaultTextStyle, writer, extensions)?;
+        emit_raw(writer, self.raw_children.at(13))?;
+        emit_raw(writer, self.raw_children.at(14))?;
+        self.write_modelled(RootChild::Extensions, writer, extensions)?;
+        emit_raw(writer, self.raw_children.at(15))
+    }
+
+    /// Writes one modelled child when the presentation holds it.
+    fn write_modelled<W: Write>(
+        &self,
+        child: RootChild,
+        writer: &mut Writer<W>,
+        extensions: Option<&[u8]>,
+    ) -> Result<()> {
+        match child {
+            RootChild::MasterList => {
+                if self.slide_master_list_present || !self.slide_master_ids.is_empty() {
+                    write_master_list(self, writer)?;
+                }
+            }
+            RootChild::SlideList => {
+                if self.slide_id_list_present || !self.slide_ids.is_empty() {
+                    write_slide_list(self, writer)?;
+                }
+            }
+            RootChild::SlideSize => {
+                if let Some(size) = &self.slide_size {
+                    write_size(size, "p:sldSz", writer)?;
+                }
+            }
+            RootChild::NotesSize => write_size(&self.notes_size, "p:notesSz", writer)?,
+            RootChild::EmbeddedFonts => {
+                if let Some(fonts) = &self.embedded_font_list {
+                    writer.get_mut().write_all(&fonts.xml())?;
+                }
+            }
+            RootChild::DefaultTextStyle => {
+                if let Some(style) = &self.default_text_style {
+                    style
+                        .write_xml_as(writer, "p:defaultTextStyle")
+                        .map_err(|error| invalid_value(error.to_string()))?;
+                }
+            }
+            RootChild::Extensions => {
+                if let Some(extensions) = extensions {
+                    writer.get_mut().write_all(extensions)?;
+                }
+            }
+            RootChild::Raw(_) => unreachable!("a raw child is written from its recording"),
+        }
+        Ok(())
+    }
+
+    /// The children to write, for a part whose children came in an order other
+    /// than the schema's: the children the part had, where it had them (an
+    /// edit moves none), and a child made since after the last child that
+    /// the schema puts before it or at its place.
+    fn children_in_source_order(&self, has_extensions: bool) -> Vec<RootChild> {
+        let slots: Vec<usize> = self.raw_children.entries().map(|(slot, _)| slot).collect();
+        let rank = |child: RootChild| match child {
+            RootChild::Raw(index) => child.schema_rank(slots[index]),
+            _ => child.schema_rank(0),
+        };
+        let held = |child: RootChild| match child {
+            RootChild::MasterList => {
+                self.slide_master_list_present || !self.slide_master_ids.is_empty()
+            }
+            RootChild::SlideList => self.slide_id_list_present || !self.slide_ids.is_empty(),
+            RootChild::SlideSize => self.slide_size.is_some(),
+            RootChild::NotesSize => true,
+            RootChild::EmbeddedFonts => self.embedded_font_list.is_some(),
+            RootChild::DefaultTextStyle => self.default_text_style.is_some(),
+            RootChild::Extensions => has_extensions,
+            RootChild::Raw(_) => true,
+        };
+        let mut order: Vec<RootChild> = self
+            .source_order
+            .iter()
+            .copied()
+            .filter(|child| held(*child))
+            .collect();
+        let source_raw = self
+            .source_order
+            .iter()
+            .filter(|child| matches!(child, RootChild::Raw(_)))
+            .count();
+        let made = [
+            RootChild::MasterList,
+            RootChild::SlideList,
+            RootChild::SlideSize,
+            RootChild::NotesSize,
+            RootChild::EmbeddedFonts,
+            RootChild::DefaultTextStyle,
+            RootChild::Extensions,
+        ]
+        .into_iter()
+        .filter(|child| held(*child) && !self.source_order.contains(child))
+        .chain((source_raw..slots.len()).map(RootChild::Raw));
+        for child in made {
+            let at = order
+                .iter()
+                .rposition(|other| rank(*other) <= rank(child))
+                .map_or(0, |index| index + 1);
+            order.insert(at, child);
+        }
+        order
     }
 
     /// Removes references to one presentation relationship from custom shows.
