@@ -166,3 +166,4 @@ dependency bumps and documentation.
 | 2026-12-12 | [docx compare: a bookmark across a moved section, unrelated comment ids, a second w:pPr](2026-12-12-docx-compare-bookmark-across-moved-section.md) | accepted |
 | 2026-12-12 | [PowerPoint edits commit what they wrote](2026-12-12-pptx-incremental-commit.md) | accepted |
 | 2026-12-12 | [Package maps shared fragment by fragment](2026-12-12-opc-shared-part-maps.md) | accepted |
+| 2026-12-14 | [`validate --fix`: rewrite the faults of form that cannot change what a file shows](2026-12-14-validate-fix.md) | accepted |

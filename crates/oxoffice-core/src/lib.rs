@@ -5,6 +5,7 @@ pub mod bytes;
 pub mod core_properties;
 pub mod custom_properties;
 pub mod error;
+pub mod fix;
 mod length;
 pub mod near_miss;
 pub mod raw_xml;
