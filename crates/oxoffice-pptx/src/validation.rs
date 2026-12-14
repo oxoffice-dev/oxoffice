@@ -1175,7 +1175,9 @@ impl Presentation {
         let mut part_names = self.package.parts.keys().collect::<Vec<_>>();
         part_names.sort_unstable();
         for part_name in part_names {
-            if !part_has_content_type(&self.package, part_name) {
+            if !part_has_content_type(&self.package, part_name)
+                && !self.package.is_unreferenced_trash(part_name)
+            {
                 missing_content_types.push(ValidationIssue::MissingContentTypeOverride {
                     part: part_name.clone(),
                 });

@@ -2,14 +2,7 @@
 
 use super::*;
 
-pub(super) fn allocate_para_id(
-    comments: Option<&CT_Comments>,
-    extended: Option<&CT_CommentsEx>,
-) -> Result<String> {
-    allocate_para_id_from_occupied(&mut occupied_para_ids(comments, extended))
-}
-
-pub(super) fn occupied_para_ids(
+fn occupied_para_ids(
     comments: Option<&CT_Comments>,
     extended: Option<&CT_CommentsEx>,
 ) -> HashSet<u32> {
@@ -35,6 +28,25 @@ pub(super) fn occupied_para_ids(
             .filter_map(|entry| parse_para_id(&entry.para_id)),
     );
     occupied
+}
+
+impl Document {
+    /// The paragraph ids a new comment paragraph must not take: those of the
+    /// comments and of every companion entry, one that belongs to no
+    /// comment included (Word leaves those when it deletes comments).
+    pub(super) fn occupied_comment_para_ids(&self) -> HashSet<u32> {
+        let mut occupied =
+            occupied_para_ids(self.comments.as_ref(), self.comments_extended.as_ref());
+        if let Ok(Some((_, entries))) = self.comment_companion(&COMMENT_IDS) {
+            occupied.extend(
+                entries
+                    .iter()
+                    .filter_map(|entry| entry.attributes.get("paraId"))
+                    .filter_map(|value| parse_para_id(value)),
+            );
+        }
+        occupied
+    }
 }
 
 pub(crate) fn allocate_para_id_from_occupied(occupied: &mut HashSet<u32>) -> Result<String> {

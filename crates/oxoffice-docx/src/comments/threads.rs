@@ -349,8 +349,7 @@ impl Document {
                 .comments[parent_index],
         )
         .map(str::to_owned);
-        let mut occupied =
-            occupied_para_ids(self.comments.as_ref(), self.comments_extended.as_ref());
+        let mut occupied = self.occupied_comment_para_ids();
         let parent_para_id = match existing_parent_para_id {
             Some(para_id) => para_id,
             None => allocate_para_id_from_occupied(&mut occupied)?,
@@ -521,7 +520,7 @@ impl Document {
         .map(str::to_owned);
         let para_id = match existing_para_id {
             Some(para_id) => para_id,
-            None => allocate_para_id(self.comments.as_ref(), self.comments_extended.as_ref())?,
+            None => allocate_para_id_from_occupied(&mut self.occupied_comment_para_ids())?,
         };
         self.ensure_comment_models()?;
         self.ensure_comment_relationships()?;

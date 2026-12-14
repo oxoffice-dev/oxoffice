@@ -132,27 +132,11 @@ impl Document {
         let Some(owner) = self.glossary_part_name.as_deref() else {
             return Ok(None);
         };
+        // Companions without a comments part are what Word leaves when
+        // every comment is deleted: their entries belong to no comment.
         let Some(_part) = self
             .comment_relationship_part_at(owner, oxoffice_opc::relationship::rel_types::COMMENTS)?
         else {
-            if self
-                .package
-                .get_part_rels(owner)
-                .iter()
-                .flat_map(|rels| &rels.items)
-                .any(|relationship| {
-                    matches!(
-                        relationship.rel_type.as_str(),
-                        COMMENTS_EXTENDED_REL_TYPE
-                            | COMMENTS_IDS_REL_TYPE
-                            | COMMENTS_EXTENSIBLE_REL_TYPE
-                    )
-                })
-            {
-                return Err(Error::Other(
-                    "glossary comment companions have no owned definitions relationship".into(),
-                ));
-            }
             return Ok(None);
         };
         self.comment_definition_entries_at(owner)?;
@@ -395,7 +379,7 @@ impl Document {
                 "comment paragraph publication changes definition ownership".into(),
             ));
         }
-        let mut occupied = occupied_para_ids(Some(old), self.comments_extended.as_ref());
+        let mut occupied = self.occupied_comment_para_ids();
         occupied.extend(
             next.comments
                 .iter()
@@ -638,17 +622,18 @@ impl Document {
                         "comment companion {key} {value} is ambiguous"
                     )));
                 }
-                let id = if key == "paraId" {
+                // An entry belongs to the comment whose last paragraph it
+                // names, or to the durable id of such an entry. Any other
+                // entry is one Word left behind when it deleted the comment
+                // or a paragraph of it: it belongs to no comment, is kept as
+                // written, and its ids stay taken for new comments.
+                let Some(&id) = (if key == "paraId" {
                     by_para.get(&value)
                 } else {
                     by_durable.get(&value)
-                }
-                .copied()
-                .ok_or_else(|| {
-                    Error::Other(format!(
-                        "comment companion {key} {value} has unprovable linkage"
-                    ))
-                })?;
+                }) else {
+                    continue;
+                };
                 if relationship == COMMENTS_EXTENDED_REL_TYPE
                     && let Some(parent) = entry.attributes.get("paraIdParent")
                 {
