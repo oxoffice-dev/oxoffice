@@ -59,8 +59,11 @@ where the schema allows one`), `misplaced_xml_child` (`w:rPr comes after w:t
 in w:r, where the schema puts it first`, and a child after `w:sectPr`),
 `invalid_xml_child` (a child the parent does not allow), and
 `missing_xml_child`. Every other check gets its own kind (listed on the
-type). The path names elements as written, with their position among all
-the parent's elements: `/w:document[1]/w:body[1]/w:p[3]/w:br[2]`. Python
+type). The path names each element with its position among all the
+parent's elements: `/w:document[1]/w:body[1]/w:p[3]/w:br[2]`. A name has
+the usual prefix of its namespace (`w`, `m`, `r`, `mc`, `a`, `wp`, ...),
+whatever prefix the part writes, else `{uri}local`, so two equivalent
+writings of a document give one path. Python
 `ValidationFinding` has the same three properties.
 
 ### Rewrites

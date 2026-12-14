@@ -1022,10 +1022,10 @@ mod system {
                 &[],
             ),
             (
-                "the run takes the break's own prefix",
+                "the run takes the break's own prefix, the path names it w:br",
                 page_break,
                 (
-                    &[("wrap_in_run", "/w:document[1]/w:body[1]/w:p[1]/x:br[2]")],
+                    &[("wrap_in_run", "/w:document[1]/w:body[1]/w:p[1]/w:br[2]")],
                     Some(format!(
                         r#"<w:p xmlns:x="{W}"><w:r><w:t>One</w:t></w:r><x:r><x:br x:type="text&#87;rapping"/></x:r><w:r><w:t>Two</w:t></w:r></w:p>"#
                     )),

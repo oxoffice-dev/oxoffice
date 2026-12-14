@@ -31,9 +31,11 @@ pub struct ValidationFinding {
     /// about one part.
     pub part: Option<String>,
     /// The element the finding is about, when the check reads elements: the
-    /// names from the part's root down, as the part writes them, each with
-    /// its position among its parent's elements, from 1
-    /// (`/w:document[1]/w:body[1]/w:p[3]/w:br[2]`).
+    /// names from the part's root down, each with its position among its
+    /// parent's elements, from 1 (`/w:document[1]/w:body[1]/w:p[3]/w:br[2]`).
+    /// A name has the usual prefix of its namespace (`w`, `m`, `r`, `mc`,
+    /// `a`, `wp`, ...), whatever prefix the part writes, else `{uri}local`:
+    /// two writings of one document give one path.
     pub path: Option<String>,
     pub message: String,
 }
@@ -366,6 +368,70 @@ enum SchemaNamespace {
     Foreign,
 }
 
+/// An element's name as a finding's path names it: the usual prefix of its
+/// namespace, whatever prefix the part writes, else `{uri}local` (no prefix
+/// when the element is in no namespace).
+fn path_name(uri: Option<&[u8]>, local: &str) -> String {
+    const PREFIXES: [(&str, &str); 16] = [
+        (W_NS, "w"),
+        (M_NS, "m"),
+        (
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            "r",
+        ),
+        (
+            "http://schemas.openxmlformats.org/markup-compatibility/2006",
+            "mc",
+        ),
+        (drawing_ns::A, "a"),
+        (
+            "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+            "wp",
+        ),
+        (
+            "http://schemas.openxmlformats.org/drawingml/2006/picture",
+            "pic",
+        ),
+        (
+            "http://schemas.microsoft.com/office/word/2010/wordml",
+            "w14",
+        ),
+        (
+            "http://schemas.microsoft.com/office/word/2012/wordml",
+            "w15",
+        ),
+        (
+            "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+            "wps",
+        ),
+        (
+            "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
+            "wpg",
+        ),
+        (
+            "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas",
+            "wpc",
+        ),
+        ("urn:schemas-microsoft-com:vml", "v"),
+        ("urn:schemas-microsoft-com:office:office", "o"),
+        ("urn:schemas-microsoft-com:office:word", "w10"),
+        (
+            "http://schemas.openxmlformats.org/drawingml/2006/chart",
+            "c",
+        ),
+    ];
+    let Some(uri) = uri else {
+        return local.to_owned();
+    };
+    match PREFIXES
+        .iter()
+        .find(|(namespace, _)| namespace.as_bytes() == uri)
+    {
+        Some((_, prefix)) => format!("{prefix}:{local}"),
+        None => format!("{{{}}}{local}", String::from_utf8_lossy(uri)),
+    }
+}
+
 impl SchemaNamespace {
     fn resolved(namespace: &ResolveResult<'_>) -> Self {
         match namespace {
@@ -404,10 +470,11 @@ struct StoryScanFrame {
     section_seen: bool,
     radical_degree: bool,
     radical_expression: bool,
-    /// Where the element starts in the part (its `<`), the length of its
-    /// qualified name, and its position among its parent's elements, from 1.
+    /// Where the element starts in the part (its `<`), its name as a path
+    /// names it ([`path_name`]), and its position among its parent's
+    /// elements, from 1.
     start: usize,
-    name_len: usize,
+    name: String,
     position: usize,
     /// How many elements it holds so far, of every namespace.
     elements: usize,
@@ -461,20 +528,15 @@ struct StoryScanContext<'a> {
 }
 
 impl StoryScanContext<'_> {
-    /// The path of an element under the open elements `open`: each name as
-    /// the part writes it, with its position.
-    fn path(&self, open: &[StoryScanFrame], last: Option<(usize, usize, usize)>) -> String {
+    /// The path of an element under the open elements `open`: each name
+    /// with its position.
+    fn path(&self, open: &[StoryScanFrame], last: Option<(&str, usize)>) -> String {
         let mut path = String::new();
-        for (start, name_len, position) in open
+        for (name, position) in open
             .iter()
-            .map(|frame| (frame.start, frame.name_len, frame.position))
+            .map(|frame| (frame.name.as_str(), frame.position))
             .chain(last)
         {
-            let name = self
-                .xml
-                .get(start + 1..start + 1 + name_len)
-                .filter(|_| self.xml.get(start) == Some(&b'<'))
-                .map_or("?".into(), String::from_utf8_lossy);
             path.push_str(&format!("/{name}[{position}]"));
         }
         path
@@ -571,7 +633,7 @@ impl StoryScanContext<'_> {
     /// Closes `frame`, which ends at `end` in the part; `open` holds the
     /// elements around it.
     fn close(&mut self, open: &mut [StoryScanFrame], frame: StoryScanFrame, end: usize) {
-        let here = Some((frame.start, frame.name_len, frame.position));
+        let here = Some((frame.name.as_str(), frame.position));
         if frame.stray_break {
             self.rewrites.stray_breaks.push(PlacedElement {
                 range: frame.start..end,
@@ -622,19 +684,20 @@ impl StoryScanContext<'_> {
         &mut self,
         reader: &NsReader<&[u8]>,
         element: &BytesStart<'_>,
-        namespace: SchemaNamespace,
+        (namespace, uri): (SchemaNamespace, Option<&[u8]>),
         open: &mut Vec<StoryScanFrame>,
         (start, end): (usize, Option<usize>),
     ) -> std::result::Result<(), String> {
         let local = std::str::from_utf8(element.local_name().as_ref())
             .map_err(|error| error.to_string())?
             .to_owned();
+        let name = path_name(uri, &local);
         let opaque =
             open.last().is_some_and(|frame| frame.opaque) || namespace == SchemaNamespace::Foreign;
         let deleted = open.last().is_some_and(|frame| frame.deleted)
             || (!opaque && namespace == SchemaNamespace::Word && local == "del");
         let position = open.last().map_or(1, |parent| parent.elements + 1);
-        let here = Some((start, element.name().as_ref().len(), position));
+        let here = Some((name.as_str(), position));
         let (mut stray_break, mut properties) = (false, None);
         if let Some(parent) = open.last_mut() {
             parent.elements += 1;
@@ -812,7 +875,7 @@ impl StoryScanContext<'_> {
             radical_degree: false,
             radical_expression: false,
             start,
-            name_len: element.name().as_ref().len(),
+            name,
             position,
             elements: 0,
             last_child: None,
@@ -879,16 +942,26 @@ pub(super) fn document_story_scan(
     let mut buffer = Vec::new();
     loop {
         let start = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        let Ok((namespace, event)) = reader.read_resolved_event_into(&mut buffer) else {
+        let Ok((resolved, event)) = reader.read_resolved_event_into(&mut buffer) else {
             break;
         };
-        let namespace = SchemaNamespace::resolved(&namespace);
+        let namespace = SchemaNamespace::resolved(&resolved);
+        let uri = match resolved {
+            ResolveResult::Bound(Namespace(uri)) => Some(uri.to_vec()),
+            _ => None,
+        };
         let end = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
         match event {
             Event::Start(ref element) | Event::Empty(ref element) => {
                 let empty = matches!(event, Event::Empty(_)).then_some(end);
                 if context
-                    .element(&reader, element, namespace, &mut open, (start, empty))
+                    .element(
+                        &reader,
+                        element,
+                        (namespace, uri.as_deref()),
+                        &mut open,
+                        (start, empty),
+                    )
                     .is_err()
                 {
                     break;
