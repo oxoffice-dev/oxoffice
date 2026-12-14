@@ -27,9 +27,21 @@ impl OrderedRawChildren {
             .map(|child| child.xml.as_slice())
     }
 
+    /// Returns how many raw children have been recorded.
+    pub fn len(&self) -> usize {
+        self.children.len()
+    }
+
     /// Returns whether no raw children have been recorded.
     pub fn is_empty(&self) -> bool {
         self.children.is_empty()
+    }
+
+    /// Returns every preserved child with its boundary, in recording order.
+    pub fn entries(&self) -> impl Iterator<Item = (usize, &[u8])> {
+        self.children
+            .iter()
+            .map(|child| (child.boundary, child.xml.as_slice()))
     }
 
     /// Returns every preserved child in recording order.
