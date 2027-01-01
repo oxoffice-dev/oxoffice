@@ -340,7 +340,7 @@ jobs:
           mkdir -p conda/dist/licenses
           cp LICENSE NOTICE crates/oxoffice-layout/fonts/LICENSE-* crates/oxoffice-layout/fonts/NOTICE-* \
             crates/oxoffice-pdf/assets/LICENSE-sRGB2014 conda/dist/licenses/
-      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
           pixi-version: v0.84.2
           run-install: false
@@ -527,7 +527,7 @@ jobs:
           echo "::error::the push was refused 5 times (main kept moving, or a rule refused it): nothing was pushed"
           exit 1
       - name: Publish
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: v${{ inputs.version }}
           name: oxoffice v${{ inputs.version }}
